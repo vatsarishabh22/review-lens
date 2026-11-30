@@ -16,7 +16,7 @@ flowchart LR
 | Step | What happens | git / GitHub's API |
 |---|---|---|
 | List | Open PRs, the ones waiting on you first (your login is in their `reviewRequests`), [stacks](#stacks) grouped. Without an account for the host, remote branches instead (and say so). | the account: `gh auth token --hostname <host>` (gh's sign-in, kept in memory) · GraphQL `viewer{login} repository{pullRequests(states:OPEN,first:100,orderBy:CREATED_AT DESC){number title headRefName headRefOid baseRefName author{login name} body additions deletions changedFiles updatedAt reviewRequests{requestedReviewer{login}} isCrossRepository}}` (`gh pr list`'s own query) and, alongside, each PR's `commits(last:100){commit{oid}}` · without an account: `git branch -r --format=%(refname:lstrip=2)` and `git symbolic-ref --short refs/remotes/origin/HEAD` (default `origin/main`) |
-| Fetch | A PR's head into a private ref, plus its base, plus its stack parent's head when it has one. A branch: fetch the remote. Then the commits since the merge base, or since the parent's head. | `git fetch --no-tags origin +pull/<n>/head:refs/review-lens/pr-<n> +refs/heads/<base>:refs/remotes/origin/<base>` · a PR in another repository (a fork's parent): `git fetch --no-tags <its URL> +<head ref>:refs/review-lens/<key> +refs/heads/<base>:refs/review-lens/<key>-into`, plus its stack parent's head the same way into `refs/review-lens/<parent key>`; `<head ref>` is the host's (`pull/<n>/head` on GitHub, `refs/merge-requests/<iid>/head` on GitLab); the base is read from `refs/review-lens/<key>-into` · branch: `git fetch --no-tags origin` · `git merge-base <base> <head>` · `git log --format=%H%x09%an%x09%ct%x09%s <mergeBase>..<head>` |
+| Fetch | A PR's head into a private ref, plus its base, plus its stack parent's head when it has one. A branch: fetch the remote. Then the commits since the merge base, or since the parent's head. | `git fetch --no-tags origin +pull/<n>/head:refs/review-lens/pr-<n> +refs/heads/<base>:refs/remotes/origin/<base>` · a PR in a repository other than `origin`'s (a fork's parent, or the `upstream` gh picks): `git fetch --no-tags <its URL> +<head ref>:refs/review-lens/<key> +refs/heads/<base>:refs/review-lens/<key>-into`, plus its stack parent's head the same way into `refs/review-lens/<parent key>`; `<head ref>` is the host's (`pull/<n>/head` on GitHub, `refs/merge-requests/<iid>/head` on GitLab); the base is read from `refs/review-lens/<key>-into` · branch: `git fetch --no-tags origin` · `git merge-base <base> <head>` · `git log --format=%H%x09%an%x09%ct%x09%s <mergeBase>..<head>` |
 | Scope | No pick, or every commit: `from = mergeBase`, or for a PR in a stack the parent's head (see [Stacks](#stacks)). A contiguous pick: `from = <oldest picked>^`, `to = <newest picked>`. "Since your last review": `from = seenHead`, `to = head`, offered only when `seenHead` is still in the PR's history and newer commits exist. Starting or re-scoping sets `seenHead = head`. | |
 | Start | 1. Write `active.json` **first**, so a crash can always get back. 2. Park the work if the tree is dirty: tracked files (the editor's settings folder included, since teams commit files there and a PR can change them) and untracked files, except untracked files in the editor's settings folder (its scratch, rewritten constantly). 3. Check out the review branch **at the scope's end** (`range.to`), so the files on disk are exactly what the scope shows. On any failure: go back, restore, delete `active.json`. | `git status --porcelain` minus `?? .idea/…` lines · `git stash push --include-untracked -m "review-lens: parked from <ref> for <label>" -- . ":(exclude,literal)<each path of git ls-files --others --exclude-standard -- .idea>"` · `git checkout -B review/<key> <range.to>` |
 | Read | Full files at `range.to`, changed lines marked against `range.from`. PR files are read-only. Blame on the caret line only when a commit in the scope last changed it. | `git diff --raw -z --no-abbrev -M <from> <to>` · `git diff --numstat -z -M <from> <to>` · `git show <rev>:<path>` · `git blame --porcelain <to> -- <path>` · `git rev-list <from>..<to>` |
@@ -158,17 +158,23 @@ listed, first match wins:
 A fork that takes PRs of its own opens on the parent's list: the switch covers it (a known limit; counting open PRs on
 both would cost a call per load).
 
-The listed repository is the one every call names: list, fetch, threads, Viewed, Finish, checks, compare. Its URL is
-origin's with the path swapped (same scheme, SSH alias and user): `git ls-remote git@github-personal:<parent>.git`
+The listed repository is the one every call names: list, fetch, threads, Viewed, Finish, checks, compare. It is
+fetched through the remote on `origin`'s host that names it (an `upstream`, with its own URL and credentials), else at
+origin's URL with the path swapped (same scheme, SSH alias and user): `git ls-remote git@github-personal:<parent>.git`
 answered (5.2 s, measured), so no `upstream` remote is needed. The account rule (`spec/gitlab.md`, "Picking the
 host") reads "can see" on the listed repository and "can push" on `origin`: in a fork nobody pushes to the parent
 (measured: neither of two accounts can push there; on the fork, one can and the other can't).
 
-A PR from a repository other than the default one (see [The state](#the-state)) keeps that repository in its target
-(`target.repo`, its full path) and a code for it in its key, so a switch never sends a saved review to a
-same-numbered PR elsewhere; its base and stack parent are fetched into private refs, never `refs/remotes/origin/*`,
-which belong to the fork. `stacks.json` names the repository it lists
-(`repo`): a list of another repository replaces it whole, so no PR number from one repository is read against another.
+A PR from a repository other than `origin`'s keeps that repository in its target (`target.repo`, its full path, and
+`base` the base branch's bare name), so the review reads the same base however the remotes change later, and its
+threads, Viewed and Finish refuse, naming both, once the list shows another repository (the repository itself,
+in any case, whichever remote names it; a target without `repo` is origin's); its base and
+stack parent are fetched into private refs, never `refs/remotes/origin/*`, which belong to the fork (measured on a fork
+3 commits behind its parent: a base from `origin` showed those 3 commits as the PR's, 5 for its 2). One outside
+origin's repository (see [The state](#the-state)) also has a code in its key, so adding an `upstream` or a switch never
+sends a saved review to a same-numbered PR elsewhere. `stacks.json` names the repository it lists (`repo`): a list of
+another repository drops its `parents`, so no PR number from one repository is read against another (`counts` are
+keyed by commit ids and stay).
 
 ### Running at the same time
 
@@ -223,14 +229,16 @@ Everything lives in `.git/review-lens/`, outside the working tree, as JSON. The 
 |---|---|---|
 | `active.json` | From Start to Exit | The review in progress: target, head, `review/<key>` branch, the ref to go back to, the stash message (or `null`) |
 | `<key>.json` | Kept across reviews | One PR's scope (`range`, `scopeLabel`), ticks (`reviewed`, `unsent`), `seenHead` for "since your last review", `parentHead`: its stack parent's head at its last load (see [Stacks](#stacks)), `drafts`, `checked`: the impact map's ticks per changed function, kept with a hash of its text ([impact.md](impact.md)), and `verdict`: the last event GitHub accepted (`COMMENT`, `APPROVE`, `REQUEST_CHANGES`), absent until one is posted |
-| `stacks.json` | Rewritten at each list | `parents`: what the last list saw, PR number → its parent's `number`, that parent's `head` then, and `onBranch` when it is stacked the host's way (see [Stacks](#stacks)); `counts`: each stacked PR's own file count, keyed by `<parent head>..<head>`. Two commit ids fix the answer, so an entry never goes stale; a push makes a new key, and keys no PR in the list uses any more are dropped. See [Stacks](#stacks) |
+| `stacks.json` | Rewritten at each list | `repo`: the listed repository's full path; `parents`: what the last list saw, PR number → its parent's `number`, that parent's `head` then, and `onBranch` when it is stacked the host's way (see [Stacks](#stacks)); `counts`: each stacked PR's own file count, keyed by `<parent head>..<head>`. Two commit ids fix the answer, so an entry never goes stale; a push makes a new key, and keys no PR in the list uses any more are dropped. See [Stacks](#stacks) |
 
-`<key>` is `pr-<number>` for a PR in the default repository, `pr-<number>-<code>` for a PR in any other (a fork's
-parent, see [Forks](#forks)), or `branch-<name>` for a branch, with anything outside `[A-Za-z0-9._-]` replaced by `_`.
+`<key>` is `pr-<number>` for a PR in `origin`'s repository, `pr-<number>-<code>` for a PR in any other (a fork's
+parent or the `upstream` gh lists, see [Forks](#forks)), or `branch-<name>` for a branch, with anything outside `[A-Za-z0-9._-]` replaced by `_`.
 `<code>` is the first 8 hex digits of the SHA-1 of `<host>/<repository path>`, lowercased (github.com's
 `acme-platform-engineering/invoice-ledger-service` → `c1d2479c`); a code never collides the way joined names do
-(GitLab's `my_team/app` and `my/team_app` → `1194ea87` and `0989e0ae`). The default repository is the one gh listed
-before forks were, among the remotes on `origin`'s host: ranked by name `upstream`, `github`, `origin` in any case, then the rest by name: the first `gh-resolved` marker's, else the first remote's, each remote's URL as git uses it (`insteadOf` applied) (gh 2.103.3, measured), so a `pr-<number>` written then still names its PR.
+(GitLab's `my_team/app` and `my/team_app` → `1194ea87` and `0989e0ae`). A key never follows gh's default repository,
+which moves when an `upstream` is added; before forks every PR was fetched from `origin` (`pull/<number>/head`), so a
+`pr-<number>` written then names origin's PR. ponytail: repointing `origin` itself (`git remote set-url`) still shares a
+`pr-<number>` between the two repositories.
 The prefixes keep a branch named `active`, `stacks` or `pr-7` from overwriting another file.
 
 ### The Finish review payload
@@ -261,7 +269,7 @@ GitHub client. Change a rule here first, then in every editor, in the same PR.
 | `since-last-review` | "Since your last review" range, or none |
 | `viewed-merge`, `viewed-sync` | One checklist from this laptop's ticks and the host's Viewed answer; re-sending queued ticks |
 | `finish-selection` | Which comments and replies Finish posts |
-| `state-key` | `pr-<n>` / `pr-<n>-<code>` (a PR outside the default repository, see [Forks](#forks)) / `branch-<name>` |
+| `state-key` | `pr-<n>` / `pr-<n>-<code>` (a PR outside origin's repository, see [Forks](#forks)) / `branch-<name>` |
 | `badge` | ⭐ / ✅ / 🔄 |
 | `git-changes`, `git-blame` | `git diff --raw/--numstat -z`, `git blame --porcelain` |
 | `suggestion` | A comment body's text and suggestion blocks |

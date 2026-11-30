@@ -38,7 +38,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github ─▶ core   (onl
 
 | Layer (package) | Files | Owns |
 |---|---|---|
-| **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (list, head ref, threads, slot, one-call Finish, checks, optional Viewed sync) and its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
+| **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (the server and repository every call names, list, head ref, threads, slot, one-call Finish, checks, optional Viewed sync) and its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
 | | `ReviewLifecycle` | Park → check out `review/<key>` → exit and restore. `active.json` |
 | | `ReviewMeta` | One PR's state, `<key>.json`: range, scope label, viewed blobs, unsent ticks, drafts, impact ticks; the viewed merge |
 | | `ReviewScope` | Commit pick → `ScopeRange(from, to)` and its label; state keys |

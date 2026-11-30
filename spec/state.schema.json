@@ -15,8 +15,8 @@
       "properties": {
         "key": {
           "type": "string",
-          "pattern": "^(pr-[0-9]+|branch-[A-Za-z0-9._-]+)$",
-          "description": "pr-<number>, or branch-<name> with anything outside [A-Za-z0-9._-] replaced by _"
+          "pattern": "^(pr-[0-9]+(-[0-9a-f]{8})?|branch-[A-Za-z0-9._-]+)$",
+          "description": "pr-<number>, pr-<number>-<code> outside the default repository, or branch-<name> with anything outside [A-Za-z0-9._-] replaced by _"
         },
         "label": {
           "type": "string"
@@ -29,6 +29,10 @@
         },
         "head": {
           "type": "string"
+        },
+        "repo": {
+          "type": "string",
+          "description": "The listed repository's full path (owner/repo), only when it isn't origin's; base is then the base branch's bare name, read from refs/review-lens/<key>-into"
         },
         "base": {
           "type": "string"
@@ -238,6 +242,10 @@
       ],
       "description": "stacks.json: the parents the last list saw, and each stacked PR's own file count by <parent head>..<head> (spec/README.md, Stacks)",
       "properties": {
+        "repo": {
+          "type": "string",
+          "description": "The listed repository's full path (acme/shop); a list of another repository drops parents (spec/README.md, Forks). Absent in files written before forks"
+        },
         "counts": {
           "type": "object",
           "propertyNames": {

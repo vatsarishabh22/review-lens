@@ -62,12 +62,12 @@ flowchart LR
 | **IntelliJ IDEA, PyCharm, WebStorm, GoLand** and the other JetBrains IDEs (2026.1+) | **[Install and use →](jetbrains/README.md)** |
 | **VS Code**, Cursor, Windsurf | [Coming soon](vscode/README.md) |
 
-You'll need **git**, and the **[GitHub CLI](https://cli.github.com/)** signed in (`gh auth login`).
+You'll need **git**, and the **[GitHub CLI](https://cli.github.com/)** 2.17 or later signed in (`gh auth login`).
 
 ## Your data
 
 Review Lens keeps its state in your repository's `.git/review-lens/` folder, and your parked work in a named git
-stash. It talks only to GitHub, through `gh`.
+stash. It talks only to GitHub's API, signed in with your `gh` account.
 
 ## Contributing
 

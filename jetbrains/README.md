@@ -41,7 +41,7 @@ Then go to **Settings → Plugins → ⚙ → Install Plugin from Disk…**, pic
 
 </details>
 
-**You'll need** git, and the [GitHub CLI](https://cli.github.com/) signed in (`gh auth login`). Without `gh`, you can
+**You'll need** git, and the [GitHub CLI](https://cli.github.com/) 2.17 or later signed in (`gh auth login`). Without `gh`, you can
 still review remote branches.
 
 ## Use it
@@ -125,7 +125,9 @@ finishing. Come back any time: **Resume review** keeps your ticks and drafts.
 
 | You see | Do this |
 |---|---|
-| "Couldn't get pull requests from GitHub · showing branches" | `gh` is missing, signed out or offline. Run `gh auth status`. |
+| "Couldn't get pull requests from GitHub · showing branches" | `gh` is missing, signed out or offline. Run `gh auth status`. When GitHub gives a reason (for example "Bad credentials"), the list shows it instead. |
+| "gh didn't answer in 10 s; check for a keychain prompt" | Your keychain may be asking whether `gh` can read its token. Allow it, then try again. |
+| "Your proxy asks for a password" or "Your proxy refused the connection" | Set the proxy and its password in the IDE's proxy settings (HTTP Proxy). A shell `HTTPS_PROXY` is used only when it is an `http://` proxy and the IDE names none. |
 | "Back on *your-branch*" or "Finished #*N*": "your changes need a hand" | Your parked work conflicted with the branch. It's safe in the stash `review-lens: parked from …`. Resolve it, or run `git stash pop`. |
 | "…Your comments are kept as drafts" | GitHub refused the review, and the message gives its reason (for example, a comment on a line that no longer exists). Fix that comment and finish again. Nothing was lost. |
 | "You have a review in progress on GitHub…" in Finish review | Your unsubmitted review on github.com takes new comments only at the PR's latest push. Pick **All commits** in Scope ▾, or submit that review on GitHub first. |
