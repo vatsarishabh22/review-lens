@@ -1,8 +1,12 @@
 package io.github.vatsarishabh22.reviewlens.host.github
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.sun.net.httpserver.HttpServer
 import io.github.vatsarishabh22.reviewlens.core.*
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Test
 import java.net.InetSocketAddress
 import java.util.Collections
 
@@ -10,7 +14,7 @@ import java.util.Collections
  * Finish against a local GitHub: whatever kind of failure a step hits, a write that may have landed is read back before
  * anything is undone (a half-made review left behind is adopted by the next Finish, which posts it twice).
  */
-class FinishFailureTest : BasePlatformTestCase() {
+class FinishFailureTest {
     private val sent = Collections.synchronizedList(mutableListOf<String>())
     private lateinit var server: HttpServer
 
@@ -25,30 +29,44 @@ class FinishFailureTest : BasePlatformTestCase() {
             start()
         }
         val root = "http://127.0.0.1:${server.address.port}"
-        return GitHubClient(GitHubApi("github.com", "t", rest = root, graphqlUrl = "$root/graphql"), GitHubRepo("acme", "shop"))
+        // its own client: the IDE's needs a running IDE, which this plain test doesn't start
+        return GitHubClient(GitHubApi("github.com", "t", rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient()), GitHubRepo("acme", "shop"))
     }
 
-    override fun tearDown() {
-        server.stop(0)
-        super.tearDown()
+    @After
+    fun stop() {
+        if (::server.isInitialized) server.stop(0)
     }
 
     private fun slot(pending: String) = "reviews(states:PENDING" to
         """{"data":{"repository":{"pullRequest":{"id":"PR_1","headRefOid":"h1","viewerDidAuthor":false,"reviews":{"nodes":[$pending]}}}}}"""
     private val reply = Draft("a.py", 3, "a1", "agreed", replyTo = "PRRT_1")
 
-    fun `test a fresh review whose reply came back unreadable is read back, found pending, and undone`() {
+    @Test
+    fun `a fresh review whose reply came back unreadable is read back, found pending, and undone`() {
         val client = github(slot(""),
             "addPullRequestReview(" to """{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"PRR_new"}}}}""",
             "addPullRequestReviewThreadReply" to """{"data":{"addPullRequestReviewThreadReply":null}}""",
             "node(id:" to """{"data":{"node":{"state":"PENDING","comments":{"totalCount":1}}}}""",
             "deletePullRequestReview(" to """{"data":{"deletePullRequestReview":{"pullRequestReview":{"id":"PRR_new"}}}}""")
         val e = try { client.submitReview(1, "h1", "ok", Verdict.COMMENT, emptyList(), listOf(reply)); null } catch (e: CliException) { e }
-        assertEquals("GitHub didn't answer in time. Nothing was posted", e?.message)
+        assertEquals("GitHub's answer couldn't be read. Nothing was posted", e?.message)
         assertTrue("read back, then undone", sent.any { "node(id:" in it } && sent.any { "deletePullRequestReview(" in it })
     }
 
-    fun `test an adopted review whose answer breaks the parser is read back and never undone`() {
+    @Test
+    fun `GitHub's own timeout reason ends the balloon once, its period not doubled`() {
+        val client = github(slot(""),
+            "addPullRequestReview(" to """{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"PRR_new"}}}}""",
+            "addPullRequestReviewThreadReply" to """{"data":null,"errors":[{"message":"Something went wrong. This may be the result of a timeout."}]}""",
+            "node(id:" to """{"data":{"node":{"state":"PENDING","comments":{"totalCount":1}}}}""",
+            "deletePullRequestReview(" to """{"data":{"deletePullRequestReview":{"pullRequestReview":{"id":"PRR_new"}}}}""")
+        val e = try { client.submitReview(1, "h1", "ok", Verdict.COMMENT, emptyList(), listOf(reply)); null } catch (e: CliException) { e }
+        assertEquals("Something went wrong. This may be the result of a timeout. Nothing was posted", e?.message)
+    }
+
+    @Test
+    fun `an adopted review whose answer breaks the parser is read back and never undone`() {
         val client = github(slot("""{"id":"PRR_9","comments":{"totalCount":1}}"""),
             "addPullRequestReviewThread(" to """{"data":{"addPullRequestReviewThread":{"thread":{"comments":{"nodes":null}}}}}""",
             "node(id:" to """{"data":{"node":{"state":"PENDING","comments":{"totalCount":2}}}}""")

@@ -50,6 +50,8 @@ class ReviewHostTest {
         val markers = "remote.my.fork.gh-resolved base\nremote.ghost.gh-resolved base\n"
         assertEquals(listOf(Remote("my.fork", "https://github.com/x/shop", "base"), Remote("origin", "git@github.com:me/shop.git")), parseRemotes(urls, markers))
         assertEquals(emptyList<Remote>(), parseRemotes("", ""))
+        assertEquals("a partial clone's filter after (fetch), measured", listOf(Remote("origin", "https://github.com/x/shop")),
+            parseRemotes("origin\thttps://github.com/x/shop (fetch) [blob:none]\norigin\thttps://github.com/x/shop (push)\n", ""))
     }
 
     /** gh reads a remote's URL as git uses it, measured: `gh:cli/cli` under `url."https://github.com/".insteadOf gh:` is cli/cli. */
@@ -87,9 +89,11 @@ class ReviewHostTest {
 
     @Test
     fun `a gh too old for auth token is told apart from one with no account`() {
-        assertTrue(ghTooOld("unknown flag: --hostname")) // an unknown subcommand given --hostname, measured on gh 2.103
-        assertTrue(ghTooOld("unknown command \"token\" for \"gh auth\""))
-        assertFalse(ghTooOld("no oauth token found for gitlab.com"))
+        val old = "Update gh to 2.17 or later to reach GitHub"
+        assertEquals(old, ReviewHosts.noTokenWhy(CliException("unknown flag: --hostname"))) // an unknown subcommand given --hostname, measured on gh 2.103
+        assertEquals(old, ReviewHosts.noTokenWhy(CliException("unknown command \"token\" for \"gh auth\"")))
+        assertEquals("gh didn't answer in 10 s; check for a keychain prompt", ReviewHosts.noTokenWhy(CliException("gh didn't answer in 10 s", timedOut = true)))
+        assertEquals("no account: sign in", null, ReviewHosts.noTokenWhy(CliException("no oauth token found for github.com")))
     }
 
     @Test
@@ -110,6 +114,16 @@ class ReviewHostTest {
         fun git(vararg args: String) = check(ProcessBuilder("git", *args).directory(dir.toFile()).start().waitFor() == 0)
         git("init", "-q"); git("remote", "add", "origin", "/srv/git/shop.git")
         assertNull(ReviewHosts.refresh(GitClient(dir)))
+    }
+
+    @Test
+    fun `a host that can't list its PRs says its own reason over the branches`() {
+        val dir = Files.createTempDirectory("review-lens-list")
+        check(ProcessBuilder("git", "init", "-q").directory(dir.toFile()).start().waitFor() == 0)
+        val refused = object : ReviewHost by github { override fun openPullRequests() = throw CliException("Bad credentials") }
+        val listing = ReviewTargets(GitClient(dir)) { refused }.list()
+        assertTrue(listing.branchesOnly)
+        assertEquals("Bad credentials", listing.why)
     }
 
     @Test

@@ -20,17 +20,20 @@ data class Listing(
 )
 
 /** What the Review panel lists: open PRs, or remote branches when this repo has no reachable GitHub. Runs CLIs: call off EDT. */
-class ReviewTargets(private val git: GitClient) {
+class ReviewTargets(private val git: GitClient, private val pick: () -> ReviewHost? = { ReviewHosts.refresh(git) }) {
 
     fun list(): Listing {
         // picked again on every load, so signing in or out shows; no host signed in for origin, or no answer: branches stand in
-        val host = ReviewHosts.refresh(git)
-        val prs = host?.let { runCatching { it.openPullRequests() }.getOrNull() }
-        if (prs == null) return Listing(branches(), branchesOnly = true, ReviewHosts.nameOf(git), why = ReviewHosts.whyNot(git))
+        val host = pick()
+        val answer = host?.let { runCatching { it.openPullRequests() } }
+        val prs = answer?.getOrNull()
+        // the host's own reason (a refused token, an untrusted certificate) is one the user can act on
+        if (prs == null) return Listing(branches(), branchesOnly = true, ReviewHosts.nameOf(git), why = ReviewHosts.whyNot(git) ?: (answer?.exceptionOrNull() as? CliException)?.message)
         // what this list sees is written down, so a parent pushed to before the next list is said to have moved, not guessed
-        val parents = StackStore(git).observe(prs)
+        val parents = StackStore(git).observe(prs, host.repository)
+        val repo = listedRepo(git.originUrl(), host.repository)
         val targets = prs.map { pr ->
-            ListedTarget(ReviewTarget.forPr(pr.number, pr.title, pr.head, "${GitClient.REMOTE}/${pr.base}"), pr.title, pr, parents[pr.number])
+            ListedTarget(ReviewTarget.forPr(pr.number, pr.title, pr.head, ReviewTarget.baseOn(pr.base, repo), repo, host.server), pr.title, pr, parents[pr.number])
         }
         val byNumber = targets.associateBy { it.pr!!.number }
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }

@@ -10,7 +10,7 @@ import java.util.concurrent.Executors
  * A command or host call that failed; [stdout] keeps what it printed or the host's answer. [timedOut] when it was
  * stopped unanswered, so what it did on the other side is unknown.
  */
-class CliException(message: String, val stdout: String = "", val stderr: String = "", val timedOut: Boolean = false) : RuntimeException(message)
+open class CliException(message: String, val stdout: String = "", val stderr: String = "", val timedOut: Boolean = false) : RuntimeException(message)
 
 /** The first line of [stderr] without git's `fatal:` / `error:` prefix, e.g. "Could not read from remote repository." */
 fun cliReason(stderr: String, program: String): String =

@@ -1,4 +1,5 @@
 {
+  "repo": "acme/shop",
   "parents": {
     "4": {
       "number": 3,

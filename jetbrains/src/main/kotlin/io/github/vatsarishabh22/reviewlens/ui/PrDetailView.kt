@@ -122,7 +122,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         content.add(vgap(10))
         content.add(titleText(target.title, pr?.let { ReviewTarget.refOf(it.number) }, JBFont.label().biggerOn(2f)))
         content.add(vgap(6))
-        val base = target.target.base.removePrefix("${GitClient.REMOTE}/")
+        val base = target.target.baseBranch
         if (pr != null) {
             content.add(row(JBLabel(pr.author.name, AvatarIcon(pr.author.name, pr.author.login, 18), SwingConstants.LEFT)
                 .apply { foreground = ReviewColors.muted; font = JBFont.small() }, mutedLabel("wants to merge"), gap = 4))
@@ -185,7 +185,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
             fetchFailed -> null to "Couldn't fetch the PR from ${ReviewHosts.nameOf(session?.git)}."
             loaded == null -> JBLabel("Fetching the PR from ${ReviewHosts.nameOf(session?.git)}…", AnimatedIcon.Default.INSTANCE, SwingConstants.LEFT)
                 .apply { foreground = ReviewColors.muted; font = JBFont.small() } to null
-            loaded!!.commits.isEmpty() -> null to "Nothing to review: no commits beyond ${listed!!.target.base}."
+            loaded!!.commits.isEmpty() -> null to "Nothing to review: no commits beyond ${listed!!.target.baseBranch}."
             else -> null to "Opens the PR in this window, read-only."
         }
         if (!ready) start.toolTipText = hint ?: status?.text
@@ -269,7 +269,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
             background = ReviewColors.surface
             alignmentX = LEFT_ALIGNMENT
         }
-        val base = listed!!.target.base.removePrefix("${GitClient.REMOTE}/")
+        val base = listed!!.target.baseBranch
         val all = JRadioButton().apply { isSelected = picked.isEmpty() && !sinceChosen; isOpaque = false }
         val whole = loaded.parent?.let { "Everything this PR adds on top of ${ReviewTarget.refOf(it)}" } ?: "The whole PR against $base"
         box.add(scopeRow(all, stack(JBLabel("All commits").apply { font = JBFont.label().asBold() }, mutedLabel(whole))) {

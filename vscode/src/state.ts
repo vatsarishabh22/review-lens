@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export interface ReviewTarget { key: string; label: string; prNumber?: number | null; head: string; base: string }
+export interface ReviewTarget { key: string; label: string; prNumber?: number | null; head: string; base: string; repo?: string }
 export interface ActiveReview { target: ReviewTarget; head: string; reviewBranch: string; originalRef: string; stashMessage?: string | null }
 /** A pending comment on `line`, or on `startLine`..`line` when lines were selected (spec/README.md, Comment). */
 export interface Draft { path: string; startLine?: number | null; line: number; blob: string; body: string; posted?: boolean; replyTo?: string | null }
@@ -27,7 +27,7 @@ function pick<T>(o: Json, keys: string[]): T {
   return Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, o[k]])) as T;
 }
 
-const target = (o: Json) => pick<ReviewTarget>(o, ["key", "label", "prNumber", "head", "base"]);
+const target = (o: Json) => pick<ReviewTarget>(o, ["key", "label", "prNumber", "head", "base", "repo"]);
 
 export function parseActive(o: Json): ActiveReview {
   return { ...pick<ActiveReview>(o, ["head", "reviewBranch", "originalRef", "stashMessage"]), target: target(o.target) };

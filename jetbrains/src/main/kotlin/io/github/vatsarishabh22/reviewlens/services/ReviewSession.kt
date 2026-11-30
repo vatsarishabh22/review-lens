@@ -13,30 +13,33 @@ data class LoadedTarget(
     val parent: Int? = null, val note: String? = null, val parentHead: String? = null,
 )
 
-/** Fetches a target and starts, re-scopes or ends its review in this checkout. Git calls block: run off EDT. */
-class ReviewSession(val git: GitClient) {
+/** Fetches a target and starts, re-scopes or ends its review in this checkout, on [host] (the target's). Git calls block: run off EDT. */
+class ReviewSession(val git: GitClient, private val host: (ReviewTarget) -> ReviewHost = { ReviewHosts.forReview(git, it) }) {
 
     val lifecycle = ReviewLifecycle(git)
 
     /** Fetches [target] (and its stack [parent]'s head with it, when the PR is compared from it) and lists what it adds. */
     fun load(target: ReviewTarget, parent: StackParent? = null): LoadedTarget {
         val n = target.prNumber ?: return git.fetchAll().let { local(target, git.revParse(target.head)) }
-        val host = ReviewHosts.required(git)
+        val host = host(target)
         val from = parent?.takeUnless { it.moved || it.onBranch }
-        val head = git.revParse(git.fetchReview(host.headRef(n), target.key, target.base.removePrefix("${GitClient.REMOTE}/"),
-            from?.let { host.headRef(it.number) to ReviewTarget.keyOf(it.number) }))
-        return loaded(target, head, parent, from?.let { git.revParse(git.reviewRef(ReviewTarget.keyOf(it.number))) })
+        // a PR in another repository is fetched from it, the way origin is reached (spec/README.md, Forks)
+        val source = target.repo?.let { repo -> ReviewHosts.fetchSource(git, repo) ?: throw CliException("Can't reach $repo: origin names no repository") }
+        val parentKey = from?.let { ReviewTarget.keyOf(it.number, target.repo, host.server) }
+        val head = git.revParse(git.fetchReview(host.headRef(n), target.key, target.baseBranch,
+            from?.let { host.headRef(it.number) to parentKey!! }, source, target.repo?.let { baseInto(target) }))
+        return loaded(target, head, parent, parentKey?.let { git.revParse(git.reviewRef(it)) })
     }
 
     /** What [target] at [head] adds: from its merge base, or in a stack from its [parent]'s head [parentHead] (null when it moved). No network. */
     fun loaded(target: ReviewTarget, head: String, parent: StackParent?, parentHead: String?): LoadedTarget {
-        val mergeBase = git.mergeBase(target.base, head)
+        val mergeBase = git.mergeBase(baseRef(target), head)
         // stacked the host's way, git already compares from where the PR left its parent's branch
         if (parent == null || parent.onBranch) return LoadedTarget(target, head, mergeBase, git.commits(mergeBase, head), parent?.number)
         val from = parentHead?.let { ownStart(target, it, head, mergeBase) }
         if (from != null) return LoadedTarget(target, head, from, git.commits(from, head), parent.number, parentHead = parentHead)
         val p = ReviewTarget.refOf(parent.number)
-        val base = target.base.removePrefix("${GitClient.REMOTE}/")
+        val base = target.baseBranch
         val note = if (parentHead == null || !git.isAncestor(parentHead, head)) "$p changed after this PR was built on it, so for now it is compared with $base: $p's changes show here too."
             else "This PR took a newer $base than $p, and the two don't merge cleanly, so it is compared with $base: $p's changes show here too."
         return LoadedTarget(target, head, mergeBase, git.commits(mergeBase, head), note = note)
@@ -50,10 +53,16 @@ class ReviewSession(val git: GitClient) {
     fun current(target: ReviewTarget): Pair<ReviewTarget, StackParent?> {
         val n = target.prNumber ?: return target to null
         val store = StackStore(git)
-        return runCatching { ReviewHosts.required(git).openPullRequests() }
-            .map { prs -> rebased(target, prs) to store.observe(prs)[n] }
-            .getOrElse { target to store.parents()[n]?.let { StackParent(it.number, onBranch = it.onBranch) } }
+        return runCatching { host(target).let { it.repository to it.openPullRequests() } }
+            .map { (repository, prs) -> rebased(target, prs) to store.observe(prs, repository)[n] }
+            .getOrElse { target to store.parentsIn(ReviewHosts.repositoryOf(git, target))[n]?.let { StackParent(it.number, onBranch = it.onBranch) } }
     }
+
+    /** Where a PR in another repository keeps its base, fetched from there, as no `origin/` ref holds it (spec/README.md, Forks). */
+    private fun baseInto(target: ReviewTarget) = git.reviewRef("${target.key}-into")
+
+    /** What the merge base is read from: [baseInto] for another repository's PR, else [ReviewTarget.base] as git resolves it (`origin/main`). */
+    private fun baseRef(target: ReviewTarget) = if (target.repo == null) target.base else baseInto(target)
 
     /**
      * Where a stacked PR's own changes start (spec/README.md, Stacks): its parent's head, or that merged with the newer
@@ -70,7 +79,7 @@ class ReviewSession(val git: GitClient) {
      * [loaded] when it still applies: the review bar's scope menu, no network.
      */
     fun local(target: ReviewTarget, head: String, parentHead: String? = null): LoadedTarget {
-        val mergeBase = git.mergeBase(target.base, head)
+        val mergeBase = git.mergeBase(baseRef(target), head)
         val from = parentHead?.let { ownStart(target, it, head, mergeBase) }
         return LoadedTarget(target, head, from ?: mergeBase, git.commits(from ?: mergeBase, head), parentHead = parentHead.takeIf { from != null })
     }
@@ -100,4 +109,4 @@ class ReviewSession(val git: GitClient) {
 
 /** [target] on the base branch its PR has now among [prs]; as saved when it isn't listed (closed, or not a PR). */
 fun rebased(target: ReviewTarget, prs: List<PullRequest>): ReviewTarget =
-    prs.firstOrNull { it.number == target.prNumber }?.let { target.copy(base = "${GitClient.REMOTE}/${it.base}") } ?: target
+    prs.firstOrNull { it.number == target.prNumber }?.let { target.onBase(it.base) } ?: target

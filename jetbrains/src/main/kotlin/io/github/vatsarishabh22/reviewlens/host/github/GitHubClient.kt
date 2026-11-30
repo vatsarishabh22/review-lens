@@ -10,6 +10,8 @@ data class GitHubRepo(val owner: String, val name: String)
 /** GitHub over its API ([api]), for [repo], the repository `gh` would pick in this checkout ([ReviewHosts]). */
 class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : ReviewHost, ViewedSync {
     override val name = "GitHub"
+    override val repository get() = "${repo.owner}/${repo.name}"
+    override val server get() = api.host
 
     override val viewed: ViewedSync get() = this
 
@@ -88,7 +90,7 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
                 else added.all { delete(deleteCommentBody(it), "deletePullRequestReviewComment.pullRequestReview") }
             throw when {
                 !undone -> CliException(CANT_TELL)
-                e.timedOut -> CliException("GitHub didn't answer in time. Nothing was posted")
+                e.timedOut -> CliException("${e.message.orEmpty().trimEnd('.')}. Nothing was posted")
                 else -> e
             }
         }

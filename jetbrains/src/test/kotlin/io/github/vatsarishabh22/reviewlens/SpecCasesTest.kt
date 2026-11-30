@@ -84,7 +84,7 @@ class SpecCasesTest(private val rule: String) {
                 val scope = g.changes("changes")
                 JsonObject().apply { add("comments", tree(toPost(drafts, scope).map { it.body })); add("replies", tree(repliesToPost(drafts, threads).map { it.body })) }
             },
-            "state-key" to { g -> tree(g["pr"]?.let { ReviewTarget.forPr(it.asInt, "t", "h", "origin/main").key } ?: ReviewTarget.forBranch(g.str("branch")!!, "origin/main").key) },
+            "state-key" to { g -> tree(g["pr"]?.let { ReviewTarget.forPr(it.asInt, "t", "h", "origin/main", g.str("repo"), g.str("host")).key } ?: ReviewTarget.forBranch(g.str("branch")!!, "origin/main").key) },
             "badge" to { g -> tree(badgeOf(g.map("reviewed"), g.change("change")).symbol) },
             "git-changes" to { g ->
                 tree(parseChanges(g.str("raw")!!, g.str("numstat")!!).map { c ->

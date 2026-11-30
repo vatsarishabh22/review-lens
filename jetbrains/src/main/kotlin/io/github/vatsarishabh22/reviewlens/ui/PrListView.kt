@@ -78,6 +78,7 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
         scrolled = emptyMap() // a new listing opens each stack at its next PR
         fallbackNote.isVisible = listing.branchesOnly
         fallbackNote.text = "${listing.why ?: "Couldn't get pull requests from ${listing.hostName}"} · showing branches"
+        fallbackNote.toolTipText = fallbackNote.text // GitHub's reason can be longer than the panel is wide
         empty.text = if (listing.branchesOnly) "No branches to review" else "No open pull requests"
         rebuild()
     }

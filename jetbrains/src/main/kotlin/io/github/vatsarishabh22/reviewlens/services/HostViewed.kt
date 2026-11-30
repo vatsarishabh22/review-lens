@@ -44,6 +44,7 @@ class HostViewed internal constructor(
     /** The review's files on the host, read at load; null when unknown (a branch, or the host didn't answer). */
     @Volatile private var hostFiles: Set<String>? = null
     private val failureShown = AtomicBoolean()
+    private val movedShown = AtomicBoolean()
 
     /** What a load heard from the host: kept by [adopt] only while that load holds the busy state, so a stale one changes nothing. */
     data class View(val reviewId: String?, val hostFiles: Set<String>?, val keepsViewed: Boolean, val status: Status, val failure: Failure? = null)
@@ -68,7 +69,7 @@ class HostViewed internal constructor(
         val keeps = host == null || host.viewed != null // unknown while no host answers: ticks queue for when one does
         val viewed = host?.viewed
         if (host != null && viewed == null) return meta to local.copy(keepsViewed = false) // a host with no Viewed checkboxes
-        return runCatching { (viewed ?: throw ReviewHosts.notSignedIn(git)).viewedStates(number) }.fold(
+        return runCatching { (viewed ?: throw ReviewHosts.notSignedIn(git)).also { ReviewHosts.sameRepository(git, host!!, meta.target) }.viewedStates(number) }.fold(
             onSuccess = { states -> syncViewed(meta, states.files, changes) to View(states.pullRequestId, states.files.keys, keeps, Status.HOST) },
             onFailure = { meta to View(null, null, keeps, Status.FAILED, Failure(ReviewHosts.nameOf(git), it)) },
         )
@@ -132,12 +133,17 @@ class HostViewed internal constructor(
 
     private fun current() = inFlight.filter { it.reviewId == reviewId }
 
-    /** Says once per session that the ticks stay on the laptop, so a failed sync is never silent. */
+    /**
+     * Says once per session that the ticks stay on the laptop, so a failed sync is never silent; a moved repository once
+     * on its own, as waiting for the host to come back never sends them.
+     */
     private fun warnOnce(failure: Failure) {
-        if (!failureShown.compareAndSet(false, true)) return // the pool's send and a load can fail at once
+        val moved = failure.error as? RepositoryMoved
+        if (!(if (moved != null) movedShown else failureShown).compareAndSet(false, true)) return // a send and a load can fail at once
         thisLogger().info("Host viewed sync failed", failure.error)
         val name = failure.host
-        warn("Can't reach $name right now", "Your viewed ticks are kept on this laptop and sent when $name is back.")
+        if (moved != null) warn("Viewed ticks not sent to $name", "${moved.message}. Your viewed ticks are kept on this laptop.")
+        else warn("Can't reach $name right now", "Your viewed ticks are kept on this laptop and sent when $name is back.")
     }
 
     companion object {

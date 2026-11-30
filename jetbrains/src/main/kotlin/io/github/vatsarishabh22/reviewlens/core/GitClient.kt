@@ -12,12 +12,13 @@ class GitClient(val root: Path) {
     fun reviewRef(key: String) = "refs/review-lens/$key"
 
     /**
-     * Fetches a review's [head] (the host's refspec source) into [reviewRef], plus its [base] branch, and a stack
-     * [parent]'s head (its refspec source and state key) in the same call; returns the review's ref.
+     * Fetches a review's [head] (the host's refspec source) into [reviewRef], plus its [base] branch, and a stack [parent]'s
+     * head (its refspec source and state key) in the same call, from [url] with the base [into] a private ref, or else
+     * from `origin` with the base in `origin/`; returns the review's ref.
      */
-    fun fetchReview(head: String, key: String, base: String, parent: Pair<String, String>? = null): String {
+    fun fetchReview(head: String, key: String, base: String, parent: Pair<String, String>? = null, url: String? = null, into: String? = null): String {
         val ref = reviewRef(key)
-        git("fetch", "--no-tags", REMOTE, "+$head:$ref", "+refs/heads/$base:refs/remotes/$REMOTE/$base",
+        git("fetch", "--no-tags", url ?: REMOTE, "+$head:$ref", "+refs/heads/$base:${into ?: "refs/remotes/$REMOTE/$base"}",
             *listOfNotNull(parent?.let { (source, parentKey) -> "+$source:${reviewRef(parentKey)}" }).toTypedArray())
         return ref
     }

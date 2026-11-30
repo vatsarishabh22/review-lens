@@ -10,7 +10,7 @@ import java.nio.file.Files
  */
 class StackStore(private val git: GitClient) {
     /** The file's shape. Gson leaves a missing map null whatever its default, hence the nullable fields. */
-    private class Saved(val parents: Map<Int, SeenParent>? = null, val counts: Map<String, Int>? = null)
+    private class Saved(val repo: String? = null, val parents: Map<Int, SeenParent>? = null, val counts: Map<String, Int>? = null)
 
     private val file get() = git.gitDir.resolve("review-lens/stacks.json")
 
@@ -20,9 +20,19 @@ class StackStore(private val git: GitClient) {
 
     fun counts(): Map<String, Int> = saved().counts.orEmpty()
 
-    /** Each open PR's parent by the exact fact and the notes ([stackView]), writing down what it saw for the next list. */
-    fun observe(prs: List<PullRequest>): Map<Int, StackParent> = update { saved ->
-        stackView(prs, saved.parents.orEmpty()).let { Saved(it.seen, saved.counts) to it.parents }
+    /** The repository the last list was of (`acme/shop`); null in a file written before forks. */
+    fun repo(): String? = saved().repo
+
+    /** [parents] when the last list was of [repo]; none otherwise, as its PR numbers name other PRs (spec/README.md, Forks). */
+    fun parentsIn(repo: String?): Map<Int, SeenParent> = saved().takeIf { it.repo.equals(repo, ignoreCase = true) }?.parents.orEmpty()
+
+    /**
+     * Each open PR's parent by the exact fact and the notes ([stackView]), writing down what it saw for the next list of
+     * [repo]; what a list of another repository saw is dropped, as its PR numbers name other PRs (spec/README.md, Forks).
+     */
+    fun observe(prs: List<PullRequest>, repo: String): Map<Int, StackParent> = update { saved ->
+        val seen = saved.parents.orEmpty().takeIf { saved.repo.equals(repo, ignoreCase = true) }.orEmpty()
+        stackView(prs, seen).let { Saved(repo, it.seen, saved.counts) to it.parents }
     }
 
     /**
@@ -32,7 +42,7 @@ class StackStore(private val git: GitClient) {
     fun fill(keys: Collection<String>, compare: (from: String, to: String) -> Int): Map<String, Int> {
         val kept = counts().filterKeys { it in keys }
         val counts = kept + askAll(keys.filter { it !in kept }) { key -> compare(key.substringBefore(".."), key.substringAfter("..")) }
-        update { saved -> Saved(saved.parents, counts) to Unit }
+        update { saved -> Saved(saved.repo, saved.parents, counts) to Unit }
         return counts
     }
 
@@ -42,7 +52,7 @@ class StackStore(private val git: GitClient) {
      */
     private fun <T> update(change: (Saved) -> Pair<Saved, T>): T = synchronized(LOCK) {
         val (next, result) = change(saved())
-        writeWhole(file, GSON.toJson(Saved(next.parents.orEmpty(), next.counts.orEmpty())))
+        writeWhole(file, GSON.toJson(Saved(next.repo, next.parents.orEmpty(), next.counts.orEmpty())))
         result
     }
 

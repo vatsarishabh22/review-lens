@@ -1,5 +1,7 @@
 package io.github.vatsarishabh22.reviewlens.core
 
+import java.security.MessageDigest
+
 data class Commit(val sha: String, val subject: String, val author: String = "", val time: Long = 0) {
     val label get() = "${sha.take(7)}  $subject"
 }
@@ -7,8 +9,17 @@ data class Commit(val sha: String, val subject: String, val author: String = "",
 /** The review shows changes from [from] to [to]; the checkout sits at the PR head. */
 data class ScopeRange(val from: String, val to: String)
 
-/** What is under review: a PR (listed by the host) or a plain remote branch (no host account). */
-data class ReviewTarget(val key: String, val label: String, val prNumber: Int?, val head: String, val base: String) {
+/**
+ * What is under review: a PR (listed by the host) or a plain remote branch (no host account). [repo] is the listed repository's full path when it isn't `origin`'s (a fork's parent): its
+ * [base] is then the branch's bare name, fetched into a private ref, as no `origin/` ref holds it (spec/README.md, Forks).
+ */
+data class ReviewTarget(val key: String, val label: String, val prNumber: Int?, val head: String, val base: String, val repo: String? = null) {
+    /** The base branch's name on its repository (`main`). */
+    val baseBranch get() = if (repo == null) base.removePrefix("${GitClient.REMOTE}/") else base
+
+    /** This target on base [branch], kept on the repository it is in. */
+    fun onBase(branch: String) = copy(base = baseOn(branch, repo))
+
     /** How the host names this review in text (`#7`), or null for a branch. */
     val ref get() = prNumber?.let { refOf(it) }
 
@@ -17,11 +28,24 @@ data class ReviewTarget(val key: String, val label: String, val prNumber: Int?, 
 
     companion object {
         fun refOf(number: Int) = "#$number"
-        fun keyOf(number: Int) = "pr-$number"
+
+        /**
+         * PR [number]'s key: `pr-7` in origin's repository, `pr-7-<code>` in [repo] on [server] (spec/README.md, The state),
+         * so a PR of another repository never shares a saved review with origin's of the same number.
+         */
+        fun keyOf(number: Int, repo: String? = null, server: String? = null): String {
+            if (repo == null) return "pr-$number"
+            val sha = MessageDigest.getInstance("SHA-1").digest("${requireNotNull(server)}/$repo".lowercase().toByteArray())
+            return "pr-$number-" + sha.take(4).joinToString("") { "%02x".format(it) }
+        }
 
         // [key] names the state file `.git/review-lens/<key>.json`: the pr- and branch- prefixes keep a branch named
         // "active" or "pr-7" from overwriting the review in progress or another PR's state.
-        fun forPr(number: Int, title: String, head: String, base: String) = ReviewTarget(keyOf(number), "${refOf(number)} $title", number, head, base)
+        fun forPr(number: Int, title: String, head: String, base: String, repo: String? = null, server: String? = null) =
+            ReviewTarget(keyOf(number, repo, server), "${refOf(number)} $title", number, head, base, repo)
+
+        /** [ReviewTarget.base] for [branch]: `origin/<branch>`, or the bare name in another repository ([repo]). */
+        fun baseOn(branch: String, repo: String?) = if (repo == null) "${GitClient.REMOTE}/$branch" else branch
 
         fun forBranch(remoteBranch: String, base: String) = ReviewTarget(
             "branch-" + remoteBranch.removePrefix("${GitClient.REMOTE}/").replace(Regex("[^A-Za-z0-9._-]"), "_"), remoteBranch, null, remoteBranch, base)

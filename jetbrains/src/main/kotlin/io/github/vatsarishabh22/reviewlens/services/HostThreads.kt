@@ -27,7 +27,7 @@ class HostThreads internal constructor(
     private val onEdt: (() -> Unit) -> Unit,
 ) {
     constructor(project: Project) : this(
-        host = { ReviewHosts.required(ReviewService.of(project).git ?: throw CliException("No review in progress")) },
+        host = { ReviewService.of(project).let { r -> ReviewHosts.forReview(r.git ?: throw CliException("No review in progress"), r.meta?.target ?: throw CliException("No review in progress")) } },
         number = { ReviewService.of(project).meta?.target?.prNumber },
         pool = { ApplicationManager.getApplication().executeOnPooledThread(it) },
         onEdt = { ApplicationManager.getApplication().invokeLater(it, project.disposed) },

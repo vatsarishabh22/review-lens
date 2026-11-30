@@ -38,7 +38,7 @@ class SpecFixturesTest {
     fun `the stacked PRs' counts load whole`() {
         val text = install("stacks.json")
         val store = StackStore(git)
-        assertSameJson(text, mapOf("parents" to store.parents(), "counts" to store.counts()))
+        assertSameJson(text, mapOf("repo" to store.repo(), "parents" to store.parents(), "counts" to store.counts()))
     }
 
     @Test

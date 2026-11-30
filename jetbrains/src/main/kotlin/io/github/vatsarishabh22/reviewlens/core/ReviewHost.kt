@@ -9,6 +9,12 @@ interface ReviewHost {
     /** How the UI names the host: "Submit to GitHub". */
     val name: String
 
+    /** The host's name (`github.com`), which with [repository] names the repository across hosts (a state key's code). */
+    val server: String
+
+    /** The full path of the repository every call names (`acme/shop`): `origin`'s, or in a fork the one listed instead. */
+    val repository: String
+
     fun openPullRequests(): List<PullRequest>
 
     /** The refspec source that fetches review [number]'s head (`pull/7/head` on GitHub). */

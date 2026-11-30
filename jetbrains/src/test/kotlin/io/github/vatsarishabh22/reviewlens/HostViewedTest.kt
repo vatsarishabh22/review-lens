@@ -24,6 +24,8 @@ class HostViewedTest {
         override val name = "TestHost"
         override fun openPullRequests() = emptyList<PullRequest>()
         override fun headRef(number: Int) = ""
+        override val repository = "acme/shop"
+        override val server = "github.com"
         override fun reviewThreads(number: Int) = emptyList<ReviewThread>()
         override fun reviewSlot(number: Int): ReviewSlot = error("unused")
         override fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>) = Unit
@@ -33,6 +35,24 @@ class HostViewedTest {
         override fun editComment(commentId: String, body: String) = Unit
         override fun deleteComment(commentId: String) = Unit
         override val viewed = viewed
+    }
+
+    @Test
+    fun `a moved repository is said even after the host was said to be unreachable`() {
+        answer = null
+        val viewed = synced(host(viewedSync))
+        viewed.fold(git, pr, listOf(a, b))
+        answer = ViewedStates("PR_1", emptyMap())
+        viewed.fold(git, pr.copy(target = pr.target.copy(repo = "me/shop")), listOf(a, b))
+        assertEquals(listOf("Can't reach your code host right now", "Viewed ticks not sent to your code host"), warned)
+    }
+
+    @Test
+    fun `a review whose repository the host no longer lists says so, not that the host is unreachable`() {
+        val viewed = synced(host(viewedSync))
+        viewed.fold(git, pr.copy(target = pr.target.copy(repo = "me/shop")), listOf(a, b))
+        assertEquals(HostViewed.Status.FAILED, viewed.status)
+        assertEquals(listOf("Viewed ticks not sent to your code host"), warned)
     }
 
     /** A load that is the newest: what the host said is kept at once. */
