@@ -5,10 +5,14 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.util.EnvironmentUtil
 import com.intellij.util.net.ssl.CertificateManager
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import java.net.Authenticator
 import java.net.ConnectException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.SocketAddress
 import java.net.ProxySelector
 import java.net.URI
 import java.net.UnknownHostException
@@ -29,7 +33,7 @@ import javax.net.ssl.SSLHandshakeException
  * keep-alive connection, measured, and a re-sent Finish posts twice. The IDE's proxy and trusted certificates apply.
  */
 class GitHubApi(
-    private val host: String, private val token: String,
+    val host: String, private val token: String,
     private val rest: String = apiRoots(host).first,
     private val graphqlUrl: String = apiRoots(host).second,
     private val http: HttpClient = ideClient,
@@ -85,7 +89,7 @@ class GitHubApi(
             call.get(waitMs.toLong(), TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             call.cancel(true)
-            logger<GitHubApi>().info("GitHub call stopped after $timeoutMs ms")
+            logger<GitHubApi>().info("GitHub call stopped after $waitMs ms")
             throw stopped("GitHub didn't answer in ${timeoutMs / 1000} s")
         } catch (e: InterruptedException) {
             call.cancel(true)
@@ -97,11 +101,14 @@ class GitHubApi(
             // never sent: no connection, or no secure one (an untrusted certificate, often a company proxy's)
             if (cause is ConnectException || cause is HttpConnectTimeoutException || cause is UnknownHostException || cause?.cause is UnresolvedAddressException) throw CliException("Can't reach $host")
             if (cause is SSLHandshakeException) throw CliException("Can't connect securely to $host: the IDE doesn't trust its certificate")
+            // a proxy that refused the tunnel never passed the call on (the JDK's words, measured on a 403 to CONNECT)
+            if (cause?.message.orEmpty().startsWith("Tunnel failed")) throw CliException("Your proxy refused the connection to $host")
             throw stopped("GitHub's answer was cut off")
         }
         val body = response.body()
         // GitHub failed or its gateway gave up waiting: the call may have done its work, or still finish there
         if (response.statusCode() >= 500) throw stopped("GitHub didn't finish answering (${response.statusCode()})")
+        if (response.statusCode() == 407) throw CliException("Your proxy asks for a password: set it in the IDE's proxy settings") // the proxy's, before any call (measured)
         if (response.statusCode() !in 200..299) throw CliException(githubRefusal(body) ?: "GitHub answered ${response.statusCode()}", stdout = body)
         return runCatching { JsonParser.parseString(body) }.getOrNull()?.takeUnless { it.isJsonNull } ?: throw unread()
     }
@@ -112,13 +119,42 @@ class GitHubApi(
     private fun unread() = stopped("GitHub's answer couldn't be read")
 
     private companion object {
-        // the IDE installs its proxy settings as the JDK defaults (measured in the sandbox); its authenticator answers a
-        // proxy's 407 only, as GitHub's 401 carries no challenge (measured on api.github.com)
+        // the IDE installs its proxy settings as the JDK defaults (measured in the sandbox), and the shell's proxy stands in
+        // when they name none; its authenticator answers a proxy's 407 only, as GitHub's 401 carries no challenge (measured)
         val ideClient: HttpClient by lazy {
-            HttpClient.newBuilder().proxy(ProxySelector.getDefault()).apply { Authenticator.getDefault()?.let(::authenticator) }
+            HttpClient.newBuilder().proxy(ShellProxySelector(ProxySelector.getDefault(), EnvironmentUtil::getValue)).apply { Authenticator.getDefault()?.let(::authenticator) }
                 .sslContext(CertificateManager.getInstance().sslContext).connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build()
         }
     }
+}
+
+/**
+ * The IDE's proxy ([ide]), else the shell's `HTTPS_PROXY` (or `https_proxy`) as gh used it: the IDE answers DIRECT on its
+ * default setting even with the variable set (measured in the sandbox), and git, run with the shell's environment, goes
+ * through it. [env] reads the shell's environment. A closed set, anything else is the IDE's answer: an `http://` (or
+ * bare `host:port`) proxy, for an `https` call to a host that isn't loopback, `NO_PROXY` entries matched as a host or a
+ * domain (`.d` below d only, a port ignored), names in any case, the first variable set and not empty. ponytail: the
+ * JDK client speaks to HTTP proxies only (a `socks5://` or `https://` one is logged and skipped); a proxy password in the
+ * URL is not sent, the IDE's own settings carry one; an IDE proxy whose "No proxy for" list names the host answers DIRECT
+ * there too, so the shell's proxy is used for it.
+ */
+internal class ShellProxySelector(private val ide: ProxySelector, private val env: (String) -> String?) : ProxySelector() {
+    private val skipped = java.util.concurrent.atomic.AtomicBoolean()
+
+    override fun select(uri: URI): List<Proxy> {
+        val chosen = ide.select(uri)
+        if (chosen.any { it.type() != Proxy.Type.DIRECT }) return chosen
+        fun first(vararg names: String) = names.firstNotNullOfOrNull { env(it)?.trim()?.ifEmpty { null } }
+        val host = uri.host?.lowercase()?.takeIf { uri.scheme.equals("https", ignoreCase = true) && it != "localhost" && !it.startsWith("127.") && it != "[::1]" } ?: return chosen
+        val raw = first("HTTPS_PROXY", "https_proxy") ?: return chosen
+        val noProxy = first("NO_PROXY", "no_proxy").orEmpty().lowercase().split(',').map { it.trim().substringBefore(':') }.filter(String::isNotEmpty)
+        if (noProxy.any { it == "*" || it.removePrefix("*").let { d -> if (d.startsWith('.')) host.endsWith(d) else host == d || host.endsWith(".$d") } }) return chosen
+        val proxy = runCatching { URI(if ("://" in raw) raw else "http://$raw") }.getOrNull()?.takeIf { it.host != null && it.scheme.equals("http", ignoreCase = true) }
+            ?: return chosen.also { if (skipped.compareAndSet(false, true)) logger<GitHubApi>().info("HTTPS_PROXY isn't an http:// proxy, not used: ${raw.substringAfterLast('@')}") }
+        return listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host, if (proxy.port > 0) proxy.port else 80)))
+    }
+
+    override fun connectFailed(uri: URI, address: SocketAddress, e: java.io.IOException) = ide.connectFailed(uri, address, e)
 }
 
 /**

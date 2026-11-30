@@ -5,6 +5,7 @@ import io.github.vatsarishabh22.reviewlens.core.CliException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetSocketAddress
@@ -220,5 +221,60 @@ class GitHubApiTest {
         socket.close()
         assertTrue(e.timedOut)
         assertEquals(listOf("""{"n":1}""", """{"n":2}"""), received.toList())
+    }
+
+    /** The IDE answers DIRECT on its default setting even with HTTPS_PROXY set (measured in the sandbox); gh used the variable. */
+    @Test
+    fun `the shell's HTTPS_PROXY stands in when the IDE names no proxy, NO_PROXY hosts skipped`() {
+        val direct = object : java.net.ProxySelector() {
+            override fun select(uri: java.net.URI) = listOf(java.net.Proxy.NO_PROXY)
+            override fun connectFailed(uri: java.net.URI, sa: java.net.SocketAddress, e: java.io.IOException) = Unit
+        }
+        fun via(env: Map<String, String>, url: String = "https://api.github.com/graphql") =
+            ShellProxySelector(direct, env::get).select(java.net.URI(url)).single().address()?.toString()
+        assertEquals("proxy.corp/<unresolved>:3128", via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128")))
+        assertEquals("proxy.corp/<unresolved>:3128", via(mapOf("https_proxy" to "proxy.corp:3128")))
+        assertEquals("proxy.corp/<unresolved>:80", via(mapOf("HTTPS_PROXY" to "http://proxy.corp")))
+        assertEquals(null, via(emptyMap()))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128", "NO_PROXY" to "localhost, .github.com")))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128", "no_proxy" to "*")))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128", "NO_PROXY" to "git.acme.com"), "https://git.acme.com/api/v3"))
+        assertEquals("proxy.corp/<unresolved>:3128", via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128", "NO_PROXY" to "hub.com")))
+        // as Go reads them: an empty variable hides nothing, any case, a leading dot only below the domain
+        assertEquals("proxy.corp/<unresolved>:3128", via(mapOf("HTTPS_PROXY" to "", "https_proxy" to "http://proxy.corp:3128")))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128", "NO_PROXY" to " ", "no_proxy" to "github.com")))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128", "NO_PROXY" to "API.GitHub.com")))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128", "NO_PROXY" to "*.github.com")))
+        assertEquals("proxy.corp/<unresolved>:3128", via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128", "NO_PROXY" to ".github.com"), "https://github.com/api/v3"))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128", "NO_PROXY" to "github.com"), "https://github.com/api/v3"))
+        // the closed set: only an http:// proxy, only for an https call to a host that isn't loopback; a port in NO_PROXY ignored
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "socks5://127.0.0.1:1080")))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "https://proxy.corp")))
+        assertEquals("proxy.corp/<unresolved>:3128", via(mapOf("HTTPS_PROXY" to "HTTP://proxy.corp:3128")))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128"), "http://api.github.com/graphql"))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128"), "https://localhost:8443/graphql"))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128"), "https://127.0.0.1:8443/graphql"))
+        assertEquals(null, via(mapOf("HTTPS_PROXY" to "http://proxy.corp:3128", "NO_PROXY" to "api.github.com:443")))
+        val ide = object : java.net.ProxySelector() {
+            override fun select(uri: java.net.URI) = listOf(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress.createUnresolved("ide.proxy", 8080)))
+            override fun connectFailed(uri: java.net.URI, sa: java.net.SocketAddress, e: java.io.IOException) = Unit
+        }
+        assertEquals("the IDE's own proxy wins", "ide.proxy/<unresolved>:8080",
+            ShellProxySelector(ide, mapOf("HTTPS_PROXY" to "http://proxy.corp:3128")::get).select(java.net.URI("https://api.github.com")).single().address().toString())
+    }
+
+    /** A proxy's no is said as the proxy's, and never as "may have reached GitHub": the call never left it (measured: 407, 403). */
+    @Test
+    fun `a proxy that refuses the call is never sent, and says so`() {
+        for ((answer, said) in listOf("407 Proxy Authentication Required" to "Your proxy asks for a password: set it in the IDE's proxy settings",
+            "403 Forbidden" to "Your proxy refused the connection to github.example")) {
+            java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress()).use { proxy ->
+                kotlin.concurrent.thread { proxy.accept().use { c -> c.getInputStream().read(ByteArray(4096)); c.getOutputStream().write("HTTP/1.1 $answer\r\nContent-Length: 0\r\n\r\n".toByteArray()) } }
+                val http = java.net.http.HttpClient.newBuilder().proxy(java.net.ProxySelector.of(java.net.InetSocketAddress("127.0.0.1", proxy.localPort))).build()
+                val e = assertThrows(CliException::class.java) { GitHubApi("github.example", "t", http = http).get("repos/acme/shop", 5_000) }
+                assertEquals(said, e.message)
+                assertFalse(answer, e.timedOut)
+            }
+        }
     }
 }
