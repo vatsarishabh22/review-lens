@@ -32,21 +32,23 @@ Try reviews on a throwaway clone, never on a working copy you care about.
 `src/main/kotlin/io/github/vatsarishabh22/reviewlens/`, one package per layer. A layer uses only the ones below it:
 
 ```
-ui ─▶ services ─▶ host ─▶ core        host/github ─▶ core   (only host/ imports host/<name>/)
+ui ─▶ services ─▶ host ─▶ core        host/github ─▶ host/http ─▶ core   (only ReviewHosts imports host/<name>/)
           └─────▶ impact ─▶ core       core uses no IntelliJ but its process runner, logger and the platform's Gson
 ```
 
 | Layer (package) | Files | Owns |
 |---|---|---|
-| **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (the server and repository every call names, the same account on another repository, list, head ref, threads, slot, one-call Finish, checks, optional Viewed sync) and its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
+| **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (the server and repository every call names, the same account on another repository, list, head ref, a stacked review's own file count) and the groups a host has or leaves null: `threads` (`ThreadSync`), `finish` (`FinishSync`: slot, one-call Finish), `checks` (`ChecksSource`), `viewed` (`ViewedSync`); its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
+| | `HostKind`, `TokenSource` | One kind of host (GitHub, later GitLab): which servers it claims and how it connects a checkout (`Pick`); where an account's token comes from and what replaces one the server refused (gh's today, later glab's or the plugin's own sign-in) |
 | | `ReviewLifecycle` | Park → check out `review/<key>` → exit and restore. `active.json` |
 | | `ReviewMeta` | One PR's state, `<key>.json`: range, scope label, viewed blobs, unsent ticks, drafts, impact ticks; the viewed merge |
 | | `ReviewScope` | Commit pick → `ScopeRange(from, to)` and its label; state keys |
 | | `ReviewComments`, `Remarks` | Drafts, the outbox Finish posts, suggestion blocks; the Comments tab's rows and filters |
-| | `GitClient`, `Cli`, `GitParsers` | Thin `git` wrapper and its output parsers |
+| | `GitClient`, `Cli`, `GitParsers`, `GitRemotes` | Thin `git` wrapper and its output parsers; remotes and the repository path in a URL |
 | | `ReviewThreads`, `Stacks`, `StackStore`, `ListedPick` | Threads as the host gives them; a PR's stack and where it is kept; a fork's pick of the listed repository |
-| **Host** `host/` | `ReviewHosts` | Picks `origin`'s host ([spec/gitlab.md](../spec/gitlab.md)): the only file that imports a host's package |
-| | `github/GitHubClient`, `github/GitHubApi`, `github/GitHubWire` | GitHub's host: its calls, the HTTPS transport (one bounded `send`; the JDK client, which never re-sends a write), its Finish rules (`GitHubSlot`), and its GraphQL and parsers |
+| **Host** `host/` | `ReviewHosts` | Picks `origin`'s host ([spec/gitlab.md](../spec/gitlab.md)) from the registered `HostKind`s: the only file that imports a host's package |
+| | `http/HostHttp` | The HTTPS transport every host shares: one bounded `send` (the JDK client, which never re-sends a write), every failure never sent, refused or may have landed, one re-send on a 401 with the `TokenSource`'s replacement, the IDE's proxy (else the shell's) and certificates. A host's own headers and refusal words are its `HostDialect` |
+| | `github/GitHubKind`, `github/GitHubClient`, `github/GitHubApi`, `github/GitHubWire` | GitHub's host: how it connects (gh's token, gh's repository, a fork's switch), its calls, its GraphQL rules on `HostHttp`, its Finish rules (`GitHubSlot`), and its GraphQL and parsers |
 | **Services** `services/` | `ReviewSession` | Fetch a target (a PR via the host's head ref, or a branch), start or re-scope a review |
 | | `ReviewService` | Project service: the review in progress, its changed files, ticks and badges |
 | | `HostViewed` | The host's Viewed checkboxes: folded in at load, each tick sent, failures queued |
@@ -66,9 +68,12 @@ ui ─▶ services ─▶ host ─▶ core        host/github ─▶ core   (onl
 
 Principles the code follows:
 - **One owner per concern.** A rule lives in one place, and everything else asks that owner.
-- **An interface only where a second implementation is planned:** `ReviewHost` (GitLab, 0.2.0) and `ImpactLanguage`
-  (one per language). Each layer imports only the layers below it, and only `host/` imports a host's package;
-  `LayersTest` fails otherwise. A service never opens UI: it calls an action by its id (`ReviewLens.FinishReview`).
+- **An interface only where a second implementation is planned:** `ReviewHost`, `HostKind`, `HostDialect` (GitLab,
+  0.2.0), `TokenSource` (glab's token, then the plugin's own sign-in) and `ImpactLanguage` (one per language). Each layer
+  imports only the layers below it, and only `ReviewHosts` imports a host's package; `LayersTest` fails otherwise.
+- **A host does all it promises.** A group it doesn't have (`threads`, `finish`, `checks`, `viewed`) is null, never a
+  method that throws "not built yet": the services read it as not read (so your posted drafts keep showing), never as a failed read. Leaving
+  its notes out and greying Finish for such a host come with the first one (GitLab). A service never opens UI: it calls an action by its id (`ReviewLens.FinishReview`).
 - **Views only draw.** What a list shows and what a popup says are plain functions with tests (`remarks`, `finishWords`).
 - **Stable platform APIs only.** The JetBrains review toolkit (`collaboration-tools`) is experimental, so it isn't
   used.
