@@ -65,6 +65,20 @@ class FinishFailureTest {
         assertEquals("Something went wrong. This may be the result of a timeout. Nothing was posted", e?.message)
     }
 
+    /** Measured on rl-thread-test#1 (2026-12-01): a comment on a line outside the diff answers `thread: null` and no error. */
+    @Test
+    fun `a comment GitHub didn't take on an adopted review says why, and undoes only what this Finish added`() {
+        val client = github(slot("""{"id":"PRR_9","comments":{"totalCount":1}}"""),
+            "\"line\":3" to """{"data":{"addPullRequestReviewThread":{"thread":{"comments":{"nodes":[{"id":"PRRC_new"}]}}}}}""",
+            "\"line\":99" to """{"data":{"addPullRequestReviewThread":{"thread":null}}}""",
+            "deletePullRequestReviewComment" to """{"data":{"deletePullRequestReviewComment":{"pullRequestReview":{"id":"PRR_9"}}}}""")
+        val e = try { client.submitReview(1, "h1", "", Verdict.COMMENT, listOf(Draft("a.py", 3, "a1", "why?"), Draft("a.py", 99, "a1", "and?")), emptyList()); null } catch (e: CliException) { e }
+        assertEquals("GitHub didn't take your comment on a.py line 99: that line may not be in the pull request's changes", e?.message)
+        assertFalse("a refusal, never a can't-tell", e!!.timedOut)
+        assertEquals("the comment this Finish added is deleted, the one from github.com kept", 1, sent.count { "deletePullRequestReviewComment" in it && "PRRC_new" in it })
+        assertFalse("nothing to read back after a refusal", sent.any { "node(id:" in it })
+    }
+
     @Test
     fun `an adopted review whose answer breaks the parser is read back and never undone`() {
         val client = github(slot("""{"id":"PRR_9","comments":{"totalCount":1}}"""),

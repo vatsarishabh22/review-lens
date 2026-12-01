@@ -38,12 +38,18 @@ class SpecFixturesTest {
     fun `the stacked PRs' counts load whole`() {
         val text = install("stacks.json")
         val store = StackStore(git)
-        assertSameJson(text, mapOf("repo" to store.repo(), "parents" to store.parents(), "counts" to store.counts()))
+        assertSameJson(text, mapOf("seen" to listOf("acme/shop", "me/shop").associateWith(store::parentsIn), "counts" to mapOf("acme/shop" to store.counts("acme/shop"))))
+    }
+
+    @Test
+    fun `a fork's pick of the listed repository loads whole`() {
+        val text = install("listed.json")
+        assertSameJson(text, mapOf("repo" to ListedPick(git).repo()))
     }
 
     @Test
     fun `every PR and branch state file loads whole`() {
-        val files = Files.list(fixtures).use { s -> s.map { it.fileName.toString() }.filter { it != "active.json" && it != "stacks.json" }.toList() }
+        val files = Files.list(fixtures).use { s -> s.map { it.fileName.toString() }.filter { it != "active.json" && it != "stacks.json" && it != "listed.json" }.toList() }
         assertTrue("no fixtures found in $fixtures", files.isNotEmpty())
         for (name in files) assertSameJson(install(name), ReviewMeta.load(git, name.removeSuffix(".json"))!!)
     }

@@ -28,6 +28,7 @@ class HostThreadsTest {
         override fun headRef(number: Int) = ""
         override val repository = "acme/shop"
         override val server = "github.com"
+        override fun on(repository: String) = this
         override fun reviewThreads(number: Int): List<ReviewThread> { calls += "reload"; whileReading(); return answer ?: throw CliException("offline") }
         override fun reviewSlot(number: Int): ReviewSlot = slot ?: throw CliException("not read here")
         override fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>) = Unit

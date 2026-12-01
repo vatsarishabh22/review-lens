@@ -44,7 +44,7 @@ class GitHubWireTest {
         assertEquals("a team request names nobody", false, parsePullRequests(list("core"))[1].requested)
         assertEquals(listOf(false, true), listOf(a.fromFork, b.fromFork))
         assertEquals("viewer unknown: nothing waits", false, parsePullRequests(list(null))[1].requested)
-        assertThrows(IllegalArgumentException::class.java) { parsePullRequests(json("""{"repository":null}""")) }
+        assertEquals("its reason reaches the list", "GitHub did not return this repository", assertThrows(CliException::class.java) { parsePullRequests(json("""{"repository":null}""")) }.message)
     }
 
     private fun vars(body: String) = Gson().fromJson(body, JsonObject::class.java).also { assertTrue(it["query"].asString.startsWith("mutation")) }["variables"].asJsonObject
@@ -150,8 +150,8 @@ class GitHubWireTest {
         val body = viewedBody("PR_1", linkedMapOf("a.kt" to true, "dir/b \"q\".kt" to false))
         val vars = vars(body)
         assertEquals(listOf("PR_1", "a.kt", "dir/b \"q\".kt"), listOf("id", "p0", "p1").map { vars[it].asString })
-        assertEquals("mutation(\$id:ID!,\$p0:String!,\$p1:String!){m0:markFileAsViewed(input:{pullRequestId:\$id,path:\$p0}){clientMutationId} " +
-            "m1:unmarkFileAsViewed(input:{pullRequestId:\$id,path:\$p1}){clientMutationId}}", Gson().fromJson(body, JsonObject::class.java)["query"].asString)
+        assertEquals("mutation(\$id:ID!,\$p0:String!,\$p1:String!){m0:markFileAsViewed(input:{pullRequestId:\$id,path:\$p0}){pullRequest{id}} " +
+            "m1:unmarkFileAsViewed(input:{pullRequestId:\$id,path:\$p1}){pullRequest{id}}}", Gson().fromJson(body, JsonObject::class.java)["query"].asString)
     }
 
     @Test

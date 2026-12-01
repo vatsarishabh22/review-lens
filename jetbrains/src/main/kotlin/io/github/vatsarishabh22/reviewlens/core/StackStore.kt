@@ -1,6 +1,7 @@
 package io.github.vatsarishabh22.reviewlens.core
 
 import com.google.gson.GsonBuilder
+import com.intellij.openapi.diagnostic.logger
 import java.nio.file.Files
 
 /**
@@ -9,50 +10,54 @@ import java.nio.file.Files
  * CLIs: call off EDT.
  */
 class StackStore(private val git: GitClient) {
-    /** The file's shape. Gson leaves a missing map null whatever its default, hence the nullable fields. */
-    private class Saved(val repo: String? = null, val parents: Map<Int, SeenParent>? = null, val counts: Map<String, Int>? = null)
+    /**
+     * The file's shape, by listed repository (lower case `acme/shop`), so switching a fork's list between it and its parent
+     * keeps both: [seen], PR number → its parent then; [counts], stack key → files. A file from 0.1.5 (one unnamed
+     * repository's `parents`, flat `counts`) reads as empty: whose notes they were is unknown, and read against the
+     * wrong repository's PR numbers they would make up a stack. Gson leaves a missing map null, hence the nullable fields.
+     */
+    private data class Saved(val seen: Map<String, Map<Int, SeenParent>>? = null, val counts: Map<String, Map<String, Int>>? = null)
 
     private val file get() = git.gitDir.resolve("review-lens/stacks.json")
 
     private fun saved(): Saved = runCatching { GSON.fromJson(Files.readString(file), Saved::class.java) }.getOrNull() ?: Saved()
 
-    fun parents(): Map<Int, SeenParent> = saved().parents.orEmpty()
+    /** The counts kept for [repo]'s list (`acme/shop`, any case). */
+    fun counts(repo: String): Map<String, Int> = saved().counts?.get(repo.lowercase()).orEmpty()
 
-    fun counts(): Map<String, Int> = saved().counts.orEmpty()
-
-    /** The repository the last list was of (`acme/shop`); null in a file written before forks. */
-    fun repo(): String? = saved().repo
-
-    /** [parents] when the last list was of [repo]; none otherwise, as its PR numbers name other PRs (spec/README.md, Forks). */
-    fun parentsIn(repo: String?): Map<Int, SeenParent> = saved().takeIf { it.repo.equals(repo, ignoreCase = true) }?.parents.orEmpty()
+    /** What the last list of [repo] (`acme/shop`, any case) saw; none for a local origin, which lists no PRs. */
+    fun parentsIn(repo: String?): Map<Int, SeenParent> = repo?.let { saved().seen?.get(it.lowercase()) }.orEmpty()
 
     /**
      * Each open PR's parent by the exact fact and the notes ([stackView]), writing down what it saw for the next list of
-     * [repo]; what a list of another repository saw is dropped, as its PR numbers name other PRs (spec/README.md, Forks).
+     * [repo]; another repository's notes are kept apart, as its PR numbers name other PRs (spec/README.md, Forks).
      */
     fun observe(prs: List<PullRequest>, repo: String): Map<Int, StackParent> = update { saved ->
-        val seen = saved.parents.orEmpty().takeIf { saved.repo.equals(repo, ignoreCase = true) }.orEmpty()
-        stackView(prs, seen).let { Saved(repo, it.seen, saved.counts) to it.parents }
+        val all = saved.seen.orEmpty()
+        stackView(prs, all[repo.lowercase()].orEmpty()).let { saved.copy(seen = all + (repo.lowercase() to it.seen)) to it.parents }
     }
 
     /**
-     * The counts for [keys]: kept ones as they are, the rest asked of [compare] all at once; a key it can't answer is
-     * left out. Saves only [keys]'s counts, so the keys of PRs that moved on drop out.
+     * The counts for [repo]'s [keys]: kept ones as they are, the rest asked of [compare] all at once; a key it can't answer
+     * is left out. Saves only [keys]'s counts for [repo], so the keys of PRs that moved on drop out and another
+     * repository's stay.
      */
-    fun fill(keys: Collection<String>, compare: (from: String, to: String) -> Int): Map<String, Int> {
-        val kept = counts().filterKeys { it in keys }
+    fun fill(repo: String, keys: Collection<String>, compare: (from: String, to: String) -> Int): Map<String, Int> {
+        val kept = counts(repo).filterKeys { it in keys }
         val counts = kept + askAll(keys.filter { it !in kept }) { key -> compare(key.substringBefore(".."), key.substringAfter("..")) }
-        update { saved -> Saved(saved.repo, saved.parents, counts) to Unit }
+        update { saved -> saved.copy(counts = saved.counts.orEmpty() + (repo.lowercase() to counts)) to Unit }
         return counts
     }
 
     /**
      * One read-modify-write at a time (a list's notes and a count fill run on different threads), the file replaced
-     * whole by a move, so a reader never sees it half written and neither write drops the other's half.
+     * whole by a move, so a reader never sees it half written and neither write drops the other's half. The file is
+     * a cache of what lists saw: one that can't be written is logged and skipped, and the result still returned.
      */
     private fun <T> update(change: (Saved) -> Pair<Saved, T>): T = synchronized(LOCK) {
         val (next, result) = change(saved())
-        writeWhole(file, GSON.toJson(Saved(next.repo, next.parents.orEmpty(), next.counts.orEmpty())))
+        runCatching { writeWhole(file, GSON.toJson(next.copy(seen = next.seen.orEmpty(), counts = next.counts.orEmpty()))) }
+            .onFailure { logger<StackStore>().info("stacks.json not written", it) }
         result
     }
 

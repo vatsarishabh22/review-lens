@@ -10,17 +10,24 @@ import java.nio.file.Files
 
 /** The review's Viewed ticks on the host: folded in at load, sent as they are made, each batch in one call, and a failure said once. The merge rules are spec/cases/viewed-*.json. */
 class HostViewedTest {
-    private val git = GitClient(Files.createTempDirectory("review-lens-viewed"))
+    // a checkout whose origin names a repository: a review on origin's own PR names that one (ReviewHosts.onRepositoryOf)
+    private val git = GitClient(Files.createTempDirectory("review-lens-viewed").also { dir ->
+        listOf(listOf("init", "-q"), listOf("remote", "add", "origin", "git@github.com:acme/shop.git"))
+            .forEach { check(ProcessBuilder(listOf("git") + it).directory(dir.toFile()).start().waitFor() == 0) }
+    })
     private val warned = mutableListOf<String>()
     private val sent = mutableListOf<String>()
     private var answer: ViewedStates? = ViewedStates("PR_1", mapOf("a.kt" to ViewedState.VIEWED, "b.kt" to ViewedState.UNVIEWED))
     private var takes = true
 
     private val viewedSync = object : ViewedSync {
-        override fun viewedStates(number: Int) = answer ?: throw CliException("offline")
-        override fun setViewed(reviewId: String, ticks: Map<String, Boolean>) { sent += "$reviewId $ticks"; if (!takes) throw CliException("offline") }
+        override fun viewedStates(number: Int) = answer ?: throw CliException("offline", unsent = true)
+        override fun setViewed(reviewId: String, ticks: Map<String, Boolean>) { sent += "$reviewId $ticks"; if (!takes) throw CliException("offline", unsent = true) }
     }
-    private fun host(viewed: ViewedSync?) = object : ReviewHost {
+    /** The repositories a review asked its host for (`on`), whatever the list showed. */
+    private val asked = mutableListOf<String>()
+    private fun host(viewed: ViewedSync?): ReviewHost = object : ReviewHost {
+        override fun on(repository: String): ReviewHost = also { asked += repository }
         override val name = "TestHost"
         override fun openPullRequests() = emptyList<PullRequest>()
         override fun headRef(number: Int) = ""
@@ -38,21 +45,47 @@ class HostViewedTest {
     }
 
     @Test
-    fun `a moved repository is said even after the host was said to be unreachable`() {
-        answer = null
-        val viewed = synced(host(viewedSync))
-        viewed.fold(git, pr, listOf(a, b))
-        answer = ViewedStates("PR_1", emptyMap())
+    fun `a review's Viewed is read on its own repository whatever the list shows`() {
+        val viewed = synced(host(viewedSync)) // the list's host names acme/shop
         viewed.fold(git, pr.copy(target = pr.target.copy(repo = "me/shop")), listOf(a, b))
-        assertEquals(listOf("Can't reach your code host right now", "Viewed ticks not sent to your code host"), warned)
+        assertEquals(listOf("me/shop"), asked)
+        assertEquals(HostViewed.Status.HOST, viewed.status)
+        assertEquals(emptyList<String>(), warned)
+    }
+
+    /** A tick goes where the load read the review, never to the account's pick, which names the listed repository. */
+    @Test
+    fun `a review's ticks go to its own repository whatever the list shows`() {
+        val own = mutableListOf<String>()
+        val onItsRepository = object : ViewedSync by viewedSync { override fun setViewed(reviewId: String, ticks: Map<String, Boolean>) { own += "$reviewId $ticks" } }
+        val listed = object : ReviewHost by host(viewedSync) { override fun on(repository: String) = host(onItsRepository).also { asked += repository } }
+        val viewed = synced(listed)
+        viewed.fold(git, pr.copy(target = pr.target.copy(repo = "me/shop")), listOf(a, b))
+        viewed.send(git, mapOf("a.kt" to true)) {}
+        assertEquals(listOf("PR_1 {a.kt=true}") to emptyList<String>(), own to sent)
     }
 
     @Test
-    fun `a review whose repository the host no longer lists says so, not that the host is unreachable`() {
-        val viewed = synced(host(viewedSync))
-        viewed.fold(git, pr.copy(target = pr.target.copy(repo = "me/shop")), listOf(a, b))
+    fun `a review whose repository the host can't name loads with the sync failed, never on the listed repository`() {
+        val viewed = synced(object : ReviewHost by host(viewedSync) { override fun on(repository: String): ReviewHost = throw CliException("$repository isn't a GitHub repository") })
+        viewed.fold(git, pr.copy(target = pr.target.copy(repo = "group/sub/app")), listOf(a, b))
         assertEquals(HostViewed.Status.FAILED, viewed.status)
-        assertEquals(listOf("Viewed ticks not sent to your code host"), warned)
+        viewed.send(git, mapOf("a.kt" to true)) {}
+        assertEquals("no tick reached any repository", emptyList<String>(), sent)
+    }
+
+    /** A refusal is said with its reason (trying again won't help); a host that can't be reached promises the ticks for later. */
+    @Test
+    fun `a refused sync says GitHub's reason, an unreachable one says the ticks go later`() {
+        val said = mutableListOf<String>()
+        fun failing(e: CliException) = HostViewed({ host(object : ViewedSync by viewedSync { override fun viewedStates(number: Int) = throw e }) }, { it() }, { t, x -> said += "$t | $x" })
+            .fold(git, pr, listOf(a, b))
+        failing(CliException("Could not resolve to a repository with the name 'acme/shop'."))
+        failing(CliException("Can't reach github.com", unsent = true))
+        failing(CliException("GitHub didn't answer in 20 s", timedOut = true))
+        assertEquals(listOf("your code host didn't take your viewed ticks | Could not resolve to a repository with the name 'acme/shop'. They are kept on this laptop.",
+            "Can't reach your code host right now | Your viewed ticks are kept on this laptop and sent when your code host is back.",
+            "Can't reach your code host right now | Your viewed ticks are kept on this laptop and sent when your code host is back."), said)
     }
 
     /** A load that is the newest: what the host said is kept at once. */

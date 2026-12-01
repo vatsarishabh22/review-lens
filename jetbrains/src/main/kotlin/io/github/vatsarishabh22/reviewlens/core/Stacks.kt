@@ -6,7 +6,7 @@ package io.github.vatsarishabh22.reviewlens.core
  */
 data class StackParent(val number: Int, val moved: Boolean = false, val onBranch: Boolean = false)
 
-/** What a list saw: the PR's parent, that parent's head then, and whether it is stacked the host's way (`stacks.json`'s `parents`). */
+/** What a list saw: the PR's parent, that parent's head then, and whether it is stacked the host's way (`stacks.json`'s `seen`, under the listed repository). */
 data class SeenParent(val number: Int, val head: String, val onBranch: Boolean = false)
 
 /** Each open PR's parent (spec/README.md, Stacks), and what to write down for the next list. */

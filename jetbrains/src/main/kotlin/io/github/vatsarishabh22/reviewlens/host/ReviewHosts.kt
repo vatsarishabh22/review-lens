@@ -6,15 +6,33 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * What a pick found: the [host] (none means the branch list), [why] there is none when the user can act on it (an old
+ * `gh`), and for a list, what the header's [switch] offers (spec/README.md, Forks).
+ */
+data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Switch = Switch())
+
+/**
  * Picks a checkout's host as spec/gitlab.md says: `origin`'s host, then the account signed in to it (`gh`'s, read once
- * per pick and kept in memory only). GitHub is the only one yet; none means the branch list. Remembered per checkout;
- * the PR list picks again on every load, so signing in or out shows there.
+ * per pick and kept in memory only). GitHub is the only one yet; none means the branch list. Two picks, two jobs: a
+ * review's calls need the account only, as each names its own repository ([forReview]); only a list load ([forList])
+ * decides which repository is listed. Remembered per checkout; the list picks again on every load, so signing in or out
+ * shows there.
  */
 object ReviewHosts {
-    private val picked = ConcurrentHashMap<Path, Picked>()
-    private class Picked(val host: ReviewHost?, val why: String? = null)
+    private val picked = ConcurrentHashMap<Path, Pick>()
 
-    fun of(git: GitClient): ReviewHost? = picked.getOrPut(git.root) { pick(git) }.host
+    /** Each origin's fork answer this session, by account: a fork's parent doesn't change; null inside when it isn't one. */
+    private class Looked(val fork: Fork?)
+    private val forks = ConcurrentHashMap<String, Looked>()
+
+    /**
+     * The host and account for [git]'s calls; a pick that found none is tried again, as a review never reloads the list (a
+     * keychain prompt allowed since, a sign-in). ponytail: two calls at once may both pick; a pick is a `gh auth token`,
+     * so a lock isn't worth it. A miss is never kept, so the next call after a prompt is allowed works (measured: 1.8 s);
+     * while a prompt waits, each call waits out gh's 10 s (measured: a reload 20 s, a Finish's reads 20 s). Keeping a miss
+     * per action would save 10 to 20 s in that rare state, at the cost of an action passed through every service.
+     */
+    fun of(git: GitClient): ReviewHost? = picked[git.root]?.host ?: pick(git, list = false).also { picked[git.root] = it }.host
 
     /**
      * The picked host's [ReviewHost.name] for UI text, read without picking (picking runs `ssh`/`gh`, never on EDT). The PR
@@ -22,36 +40,31 @@ object ReviewHosts {
      */
     fun nameOf(git: GitClient?): String = git?.let { picked[it.root]?.host?.name } ?: "your code host"
 
-    /**
-     * [of] for a call that can't go on without the host; the balloon's title already says which call. A pick that found
-     * none is tried again, as a review never reloads the list (a keychain prompt allowed since, a sign-in).
-     * ponytail: two calls at once may both pick; a pick is a `gh auth token`, so a lock isn't worth it.
-     */
-    fun required(git: GitClient): ReviewHost = of(git) ?: refresh(git) ?: throw notSignedIn(git)
+    /** [of] for a call that can't go on without the host; the balloon's title already says which call. */
+    fun required(git: GitClient): ReviewHost = of(git) ?: throw notSignedIn(git)
 
     /**
-     * [required] for the review of [target]: refused when the host now lists another repository than the review was
-     * started on (the remotes or `gh repo set-default` changed), as its threads, Viewed and Finish would name another PR.
+     * [required] for the review of [target], naming its own repository (spec/README.md, Forks): whatever the list shows
+     * now (a switch, an upstream added, a lookup that failed), its threads, Viewed and Finish reach the PR it was started on.
      */
-    fun forReview(git: GitClient, target: ReviewTarget): ReviewHost = required(git).also { sameRepository(git, it, target) }
+    fun forReview(git: GitClient, target: ReviewTarget): ReviewHost = onRepositoryOf(git, required(git), target)
+
+    /**
+     * [host] naming [target]'s repository: its own, else origin's. None to name (origin removed, renamed or a local path
+     * since the review started) is refused, never the last pick in its place: that may be the listed parent, whose #7 is
+     * another pull request.
+     */
+    fun onRepositoryOf(git: GitClient, host: ReviewHost, target: ReviewTarget): ReviewHost =
+        host.on(repositoryOf(git, target) ?: throw CliException("Can't tell which repository this review is on: `origin` no longer names one"))
 
     /** The repository [target] is in (`acme/shop`): its own, else origin's; null for a local-path origin. */
     fun repositoryOf(git: GitClient, target: ReviewTarget): String? = target.repo ?: git.originUrl()?.let(::remotePath)
 
-    /** Throws unless [host] lists the repository [target] is in (spec/README.md, Forks). */
-    fun sameRepository(git: GitClient, host: ReviewHost, target: ReviewTarget) {
-        // the repository itself, as GitHub's paths ignore case: which remote names it may change without moving the review
-        val was = repositoryOf(git, target) ?: return // a local-path origin names none to compare
-        if (!was.equals(host.repository, ignoreCase = true)) throw RepositoryMoved("This review is on $was, and the list now shows ${host.repository}. Exit the review and start it again")
-    }
-
     /** No host for [git]: the reason the last pick found (an old `gh`), else sign in. */
-    fun notSignedIn(git: GitClient) = noHost(whyNot(git))
+    fun notSignedIn(git: GitClient) = noHost(picked[git.root]?.why)
 
-    fun refresh(git: GitClient): ReviewHost? = pick(git).also { picked[git.root] = it }.host
-
-    /** Why the last pick found no host, when the reason is one the user can act on (an old `gh`); null otherwise. */
-    fun whyNot(git: GitClient): String? = picked[git.root]?.why
+    /** A list load's pick, whole: the host naming the repository to list, origin's fork and why there is no host. */
+    fun forList(git: GitClient): Pick = pick(git, list = true).also { picked[git.root] = it }
 
     /**
      * Where [repo] is fetched from (spec/README.md, Forks): the remote on origin's host that names it, with its own URL and
@@ -63,23 +76,71 @@ object ReviewHosts {
     /** origin's host (an SSH alias resolved to its real name) and the remotes on it, as gh reads them; null for a local origin. */
     private fun originsHost(git: GitClient): Pair<String, List<Remote>>? {
         val aliases = HashMap<String, String>()
-        fun hostOf(remote: RemoteHost) = if (remote.ssh) aliases.getOrPut(remote.name) { sshHostname(git.root, remote.name) } else remote.name
+        fun hostOf(remote: RemoteHost) = resolvedHost(remote) { alias -> aliases.getOrPut(alias) { sshHostname(git.root, alias) } }
         val host = hostOf(remoteHost(git.originUrl() ?: return null) ?: return null)
         return host to parseRemotes(git.remoteUrls(), git.remoteMarkers()).filter { r -> remoteHost(r.url)?.let(::hostOf) == host }
     }
 
-    private fun pick(git: GitClient): Picked {
-        val none = Picked(null)
+    /** gh's token for [host] now; stopped after [timeoutMs] (10 s at most), as a keychain prompt nobody answers would hold it. */
+    private fun ghToken(git: GitClient, host: String, timeoutMs: Int = 10_000) =
+        runCli(git.root, "gh", "auth", "token", "--hostname", host, timeoutMs = minOf(timeoutMs, 10_000)).ifEmpty { null }
+
+    /** The host and account for [git], on gh's repository; for a [list], on the repository it lists, with origin's fork. */
+    private fun pick(git: GitClient, list: Boolean): Pick {
+        val none = Pick(null)
         val (host, remotes) = originsHost(git) ?: return none
         // the token is gh's account for this host; never logged (runCli logs only a failure's stderr)
         val token = try {
-            runCli(git.root, "gh", "auth", "token", "--hostname", host, timeoutMs = 10_000).ifEmpty { null } // a keychain prompt nobody answers
+            ghToken(git, host)
         } catch (e: Exception) { // no account for the host, or gh not installed ("Cannot run program"), too old or stuck
-            noTokenWhy(e)?.let { return Picked(null, it) }
+            noTokenWhy(e)?.let { return Pick(null, it) }
             null
         } ?: return none
-        val repo = ghDefaultRepo(remotes) ?: return none
-        return Picked(GitHubClient(GitHubApi(host, token), repo))
+        val gh = ghDefaultRepo(remotes) ?: return none
+        val api = GitHubApi(host, token, reread = { left -> runCatching { ghToken(git, host, left) }.getOrNull() })
+        if (!list) return Pick(GitHubClient(api, gh))
+        val origin = git.originUrl()?.let(::remotePath)
+        val looked = origin?.let(GitHubRepo::of)?.let { forkOf("$host/${it.path.lowercase()}/${token.hashCode()}") { GitHubClient(api, it).fork() } }
+        val (repo, switch) = listedOf(gh, ghChose(remotes, gh, origin), looked, ListedPick(git).repo(), origin)
+        return Pick(GitHubClient(api, repo), switch = switch)
+    }
+
+    /**
+     * origin's fork answer ([lookup], under its own short time limit), asked whatever gh chose, so the header can switch
+     * from any list of the fork or its parent. Kept by [key] (host, path, account: another account may read a parent this
+     * one can't) only when it is final: a parent, or not a fork. A failure, or a parent this account can't read, is asked
+     * again at the next list.
+     */
+    internal fun forkOf(key: String, lookup: () -> Fork?): Result<Fork?> {
+        forks[key]?.let { return Result.success(it.fork) }
+        return runCatching(lookup).onSuccess { if (it == null || it.parent != null) forks[key] = Looked(it) }
+    }
+
+    /**
+     * The repository to list and its header's switch (spec/README.md, Forks): [listedRepo] from the fork lookup ([looked],
+     * null for a local origin), except your [pick] as it is while the lookup got no answer, which leaves the list
+     * unconfirmed whatever it shows; gh's [gh] offered beside the rest when it is none of them.
+     */
+    internal fun listedOf(gh: GitHubRepo, chose: Boolean, looked: Result<Fork?>?, pick: String?, origin: String?): Pair<GitHubRepo, Switch> {
+        val fork = looked?.getOrNull()
+        val unconfirmed = looked?.isFailure == true
+        val repo = pick?.takeIf { unconfirmed }?.let(GitHubRepo::of) ?: listedRepo(gh, chose, fork, pick, origin)
+        val ghDefault = gh.path.takeIf { p -> listOfNotNull(origin, fork?.parent, repo.path.takeIf { unconfirmed }).none { it.equals(p, ignoreCase = true) } }
+        return repo to Switch(fork, ghDefault, unconfirmed)
+    }
+
+    /** Whether gh chose [gh] over [origin]'s own repository: a `set-default` marker (even one naming origin), or a remote ranked above it. */
+    internal fun ghChose(remotes: List<Remote>, gh: GitHubRepo, origin: String?) = remotes.any { it.resolved != null } || !gh.path.equals(origin, ignoreCase = true)
+
+    /**
+     * The repository to list (spec/README.md, Forks): your [pick] when it names [origin] (known without a lookup) or
+     * [fork]'s parent; else gh's [gh] when gh [chose] it (a marker, or a remote ranked above origin); else the fork's
+     * parent; else origin, [gh].
+     */
+    internal fun listedRepo(gh: GitHubRepo, chose: Boolean, fork: Fork?, pick: String?, origin: String?): GitHubRepo {
+        listOfNotNull(origin, fork?.parent).firstOrNull { it.equals(pick, ignoreCase = true) }?.let(GitHubRepo::of)?.let { return it }
+        if (chose || fork == null) return gh
+        return fork.parent?.let(GitHubRepo::of) ?: gh
     }
 
     /**
@@ -97,21 +158,25 @@ object ReviewHosts {
         runCatching { parseSshHostname(runCli(root, "ssh", "-G", alias, timeoutMs = 10_000)) }.getOrNull()?.let(::sshHost) ?: alias
 }
 
-/** A review's host now lists another repository than the one it was started on ([ReviewHosts.sameRepository]). */
-class RepositoryMoved(message: String) : CliException(message)
-
 /** The failure of a call that needs a host none was picked for: [why] when the pick said one (an old `gh`), else sign in. */
-fun noHost(why: String?) = CliException(why ?: "Sign in to this repository's host")
+fun noHost(why: String?) = CliException(why ?: "Sign in to this repository's host", unsent = true)
 
 /** A remote's host [name], and whether it is reached over SSH (so it may be an `~/.ssh/config` alias). */
 data class RemoteHost(val name: String, val ssh: Boolean)
 
-/** The host in a remote URL: `https://`, `ssh://` and scp-like `git@host:owner/repo`; null for a local path or `file://`. */
+/**
+ * The host in a remote URL as written: `https://`, `ssh://` and scp-like `git@host:owner/repo`; null for a local path
+ * or `file://`. Its case is kept, as ssh matches an alias's `Host` line case-sensitively (measured: `GitHub-Work`
+ * resolved, `github-work` didn't); [resolvedHost] lowercases.
+ */
 fun remoteHost(url: String): RemoteHost? {
     // file:///path has no host to match; a scp-like URL is `host:path` with no slash after the colon (C:/ is a path)
     Regex("^([a-z+]+)://(?:[^@/]*@)?([^/:]+)").find(url)?.let { return RemoteHost(it.groupValues[2], it.groupValues[1].contains("ssh")) }
     return Regex("^(?:[^@/]+@)?([^/:]+):(?!/)").find(url)?.let { RemoteHost(it.groupValues[1], true) }
 }
+
+/** The host [remote] reaches, an SSH alias resolved by [ssh] as written, then in lower case, as gh reads one (`GitHub.com` is github.com). */
+fun resolvedHost(remote: RemoteHost, ssh: (String) -> String): String = (if (remote.ssh) ssh(remote.name) else remote.name).lowercase()
 
 /** A remote: its [name], [url], and the repository `gh repo set-default` chose there ([resolved]: `base` or `owner/repo`). */
 data class Remote(val name: String, val url: String, val resolved: String? = null)
@@ -144,9 +209,9 @@ fun ghDefaultRepo(remotes: List<Remote>): GitHubRepo? {
     val rank = listOf("upstream", "github", "origin")
     val ranked = remotes.sortedWith(compareBy({ rank.indexOf(it.name.lowercase()).let { i -> if (i < 0) rank.size else i } }, { it.name }))
     ranked.firstNotNullOfOrNull { r ->
-        if (r.resolved == "base") remotePath(r.url)?.let(::repoOf) else r.resolved?.split('/')?.takeLast(2)?.joinToString("/")?.let(::repoOf)
+        if (r.resolved == "base") remotePath(r.url)?.let(GitHubRepo::of) else r.resolved?.split('/')?.takeLast(2)?.joinToString("/")?.let(GitHubRepo::of)
     }?.let { return it }
-    return ranked.firstNotNullOfOrNull { remotePath(it.url)?.let(::repoOf) }
+    return ranked.firstNotNullOfOrNull { remotePath(it.url)?.let(GitHubRepo::of) }
 }
 
 /**
@@ -168,8 +233,6 @@ fun withPath(url: String, path: String): String? {
     return url.substring(0, at) + path + url.substring(at + old.length)
 }
 
-/** `acme/shop` as a [GitHubRepo]; anything but two parts is no GitHub repository. */
-private fun repoOf(path: String) = path.split('/').takeIf { it.size == 2 && it.none(String::isEmpty) }?.let { (owner, name) -> GitHubRepo(owner, name) }
 
 /** The host an SSH HostName serves: GitHub's SSH over port 443 (`ssh.github.com`, GitHub's documented setup) is github.com. */
 fun sshHost(hostname: String): String = if (hostname == "ssh.github.com") "github.com" else hostname

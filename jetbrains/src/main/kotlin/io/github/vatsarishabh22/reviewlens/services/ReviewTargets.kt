@@ -17,18 +17,29 @@ data class Listing(
     val stacks: List<List<ListedTarget>> = emptyList(), val stackKeys: Map<Int, String> = emptyMap(),
     /** Why the host listed nothing, when the user can act on it ("Update gh …"). */
     val why: String? = null,
+    /** What the header's switch offers, and [listed], the repository shown (spec/README.md, Forks). */
+    val switch: Switch = Switch(), val listed: String? = null,
+    /** The host that listed these PRs: what follows from the list (counts, changed since) asks it, never a newer pick. */
+    val host: ReviewHost? = null,
 )
 
 /** What the Review panel lists: open PRs, or remote branches when this repo has no reachable GitHub. Runs CLIs: call off EDT. */
-class ReviewTargets(private val git: GitClient, private val pick: () -> ReviewHost? = { ReviewHosts.refresh(git) }) {
+class ReviewTargets(
+    private val git: GitClient,
+    /** The list's pick, whole ([ReviewHosts.forList]). */
+    private val pick: () -> Pick = { ReviewHosts.forList(git) },
+) {
 
+    /** Lists from one pick, so the host, fork and reason shown are one load's. */
     fun list(): Listing {
         // picked again on every load, so signing in or out shows; no host signed in for origin, or no answer: branches stand in
-        val host = pick()
+        val picked = pick()
+        val host = picked.host
         val answer = host?.let { runCatching { it.openPullRequests() } }
         val prs = answer?.getOrNull()
         // the host's own reason (a refused token, an untrusted certificate) is one the user can act on
-        if (prs == null) return Listing(branches(), branchesOnly = true, ReviewHosts.nameOf(git), why = ReviewHosts.whyNot(git) ?: (answer?.exceptionOrNull() as? CliException)?.message)
+        if (prs == null) return Listing(branches(), branchesOnly = true, host?.name ?: ReviewHosts.nameOf(null), why = picked.why ?: (answer?.exceptionOrNull() as? CliException)?.message,
+            switch = picked.switch, listed = host?.repository, host = host)
         // what this list sees is written down, so a parent pushed to before the next list is said to have moved, not guessed
         val parents = StackStore(git).observe(prs, host.repository)
         val repo = listedRepo(git.originUrl(), host.repository)
@@ -37,7 +48,7 @@ class ReviewTargets(private val git: GitClient, private val pick: () -> ReviewHo
         }
         val byNumber = targets.associateBy { it.pr!!.number }
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }
-        return Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents))
+        return Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host)
     }
 
     /**

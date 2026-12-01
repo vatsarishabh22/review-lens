@@ -33,25 +33,48 @@ import javax.net.ssl.SSLHandshakeException
  * keep-alive connection, measured, and a re-sent Finish posts twice. The IDE's proxy and trusted certificates apply.
  */
 class GitHubApi(
-    val host: String, private val token: String,
+    val host: String, token: String,
     private val rest: String = apiRoots(host).first,
     private val graphqlUrl: String = apiRoots(host).second,
     private val http: HttpClient = ideClient,
+    /**
+     * gh's token for [host] now, read in at most the milliseconds given: read again once when GitHub answers 401 (a token
+     * revoked, a new sign-in mid-review), within the call's own time.
+     */
+    private val reread: ((Int) -> String?)? = null,
 ) {
+    @Volatile private var token = token
 
     /**
      * One GraphQL call's `data`, waiting at most [waitMs] of its [timeoutMs]. An error in a 200 is GitHub saying no when it
      * has a `type` (`NOT_FOUND`), or `locations`/`extensions`, which every error raised before running carries (parse,
-     * field, variable, measured); one with none is GitHub's documented "may be the result of a timeout" and may have landed.
+     * field, variable, measured), and nothing came back beside it ([ran]); one with none of the three is GitHub's
+     * documented "may be the result of a timeout", and either may have landed.
      */
     fun graphql(body: String, timeoutMs: Int, waitMs: Int = timeoutMs): JsonObject {
         val answer = send(HttpRequest.newBuilder(URI(graphqlUrl)).POST(HttpRequest.BodyPublishers.ofString(body)), timeoutMs, waitMs) as? JsonObject ?: throw unread()
         if (answer.has("errors")) {
             val reason = githubRefusal(answer.toString()) ?: "GitHub refused the call"
-            val refused = (answer.get("errors") as? JsonArray)?.all { e -> listOf("type", "locations", "extensions").any { (e as? JsonObject)?.has(it) == true } } == true
-            throw if (refused) CliException(reason) else stopped(reason)
+            val typed = (answer.get("errors") as? JsonArray)?.all { e -> listOf("type", "locations", "extensions").any { (e as? JsonObject)?.has(it) == true } } == true
+            throw if (typed && !ran(answer)) CliException(reason) else stopped(reason)
         }
         return answer.get("data")?.takeIf { it.isJsonObject }?.asJsonObject ?: throw unread()
+    }
+
+    /**
+     * Whether anything came back beside the call's errors: a value (an id) anywhere in `data`, so one of several aliased
+     * writes went through (two Viewed ticks, one refused, measured: `m0:{pullRequest:{id}}, m1:null`). A refused write
+     * answers null, or an object of nulls, and a refused read the same (measured: a missing PR answers
+     * `repository:{pullRequest:null}`), so neither ran; every write therefore asks for an id.
+     */
+    private fun ran(answer: JsonObject): Boolean {
+        fun valued(e: JsonElement?): Boolean = when {
+            e == null || e.isJsonNull -> false
+            e.isJsonObject -> e.asJsonObject.entrySet().any { valued(it.value) }
+            e.isJsonArray -> e.asJsonArray.any(::valued)
+            else -> true
+        }
+        return valued(answer.get("data"))
     }
 
     /**
@@ -81,9 +104,12 @@ class GitHubApi(
      * Every failure is one of three: never sent (nothing happened on GitHub), refused (GitHub said no), or `timedOut` (it may
      * have reached GitHub and no whole answer came back, so a write is read back before anything is undone).
      */
-    private fun send(request: HttpRequest.Builder, timeoutMs: Int, waitMs: Int = timeoutMs): JsonElement {
-        val call = http.sendAsync(request.header("Authorization", "bearer $token").header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28").header("User-Agent", "Review-Lens").header("Content-Type", "application/json").build(),
+    private fun send(request: HttpRequest.Builder, timeoutMs: Int, waitMs: Int = timeoutMs, again: Boolean = false): JsonElement {
+        // this call's own token and deadline: another call may swap the token meanwhile, and a re-send waits only what is left
+        val sent = token
+        val deadline = System.nanoTime() + waitMs * 1_000_000L
+        val call = http.sendAsync(request.setHeader("Authorization", "bearer $sent").setHeader("Accept", "application/vnd.github+json")
+            .setHeader("X-GitHub-Api-Version", "2022-11-28").setHeader("User-Agent", "Review-Lens").setHeader("Content-Type", "application/json").build(),
             HttpResponse.BodyHandlers.ofString())
         val response = try {
             call.get(waitMs.toLong(), TimeUnit.MILLISECONDS)
@@ -99,16 +125,24 @@ class GitHubApi(
             val cause = e.cause
             logger<GitHubApi>().info("GitHub call failed: $cause")
             // never sent: no connection, or no secure one (an untrusted certificate, often a company proxy's)
-            if (cause is ConnectException || cause is HttpConnectTimeoutException || cause is UnknownHostException || cause?.cause is UnresolvedAddressException) throw CliException("Can't reach $host")
-            if (cause is SSLHandshakeException) throw CliException("Can't connect securely to $host: the IDE doesn't trust its certificate")
+            if (cause is ConnectException || cause is HttpConnectTimeoutException || cause is UnknownHostException || cause?.cause is UnresolvedAddressException) throw CliException("Can't reach $host", unsent = true)
+            if (cause is SSLHandshakeException) throw CliException("Can't connect securely to $host: the IDE doesn't trust its certificate", unsent = true)
             // a proxy that refused the tunnel never passed the call on (the JDK's words, measured on a 403 to CONNECT)
-            if (cause?.message.orEmpty().startsWith("Tunnel failed")) throw CliException("Your proxy refused the connection to $host")
+            if (cause?.message.orEmpty().startsWith("Tunnel failed")) throw CliException("Your proxy refused the connection to $host", unsent = true)
             throw stopped("GitHub's answer was cut off")
         }
         val body = response.body()
         // GitHub failed or its gateway gave up waiting: the call may have done its work, or still finish there
         if (response.statusCode() >= 500) throw stopped("GitHub didn't finish answering (${response.statusCode()})")
-        if (response.statusCode() == 407) throw CliException("Your proxy asks for a password: set it in the IDE's proxy settings") // the proxy's, before any call (measured)
+        // a 401 did nothing on GitHub, a write too: sent once more with gh's token now, when it isn't the one refused (a
+        // call refused alongside may have read it already), the read and the re-send both within this call's time
+        fun left() = ((deadline - System.nanoTime()) / 1_000_000).toInt()
+        val reading = left()
+        if (response.statusCode() == 401 && !again && reading > 0) (reread?.invoke(reading) ?: token).takeIf { it != sent }?.let { now ->
+            token = now
+            left().let { resend -> if (resend > 0) return send(request, timeoutMs, resend, again = true) } // else never sent again: nothing happened
+        }
+        if (response.statusCode() == 407) throw CliException("Your proxy asks for a password: set it in the IDE's proxy settings", unsent = true) // the proxy's, before any call (measured)
         if (response.statusCode() !in 200..299) throw CliException(githubRefusal(body) ?: "GitHub answered ${response.statusCode()}", stdout = body)
         return runCatching { JsonParser.parseString(body) }.getOrNull()?.takeUnless { it.isJsonNull } ?: throw unread()
     }

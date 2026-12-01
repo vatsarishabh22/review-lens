@@ -16,6 +16,6 @@ class HostBoundaryTest {
         val api = Files.readAllLines(github.resolve("GitHubApi.kt")).map { it.trim() }
         assertEquals(1, api.count { "sendAsync(" in it })
         check(api.any { it.startsWith("call.get(waitMs") }) // a wall-clock stop, however the answer trickles in
-        assertEquals("the token goes into the Authorization header and nowhere else", 1, api.count { "\$token" in it })
+        assertEquals("the token goes into the Authorization header and nowhere else", 1, api.count { "\$token" in it || "\$sent" in it })
     }
 }

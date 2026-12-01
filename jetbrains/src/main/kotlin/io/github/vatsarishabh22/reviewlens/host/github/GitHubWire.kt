@@ -31,7 +31,7 @@ internal const val PULL_REQUESTS_QUERY = "query(\$owner:String!,\$name:String!){
  */
 fun parsePullRequests(data: JsonObject): List<PullRequest> {
     val viewer = data.at("viewer")?.get("login")?.asString
-    val nodes = data.at("repository.pullRequests")?.getAsJsonArray("nodes") ?: throw IllegalArgumentException("GitHub did not return this repository")
+    val nodes = data.at("repository.pullRequests")?.getAsJsonArray("nodes") ?: throw CliException("GitHub did not return this repository")
     return Gson().fromJson(nodes, Array<GhPullRequest>::class.java).map {
         val author = it.author?.login ?: "ghost" // a deleted account
         PullRequest(it.number, it.title, it.headRefName, it.headRefOid, it.baseRefName, Person(author, it.author?.name?.ifBlank { null } ?: author),
@@ -71,6 +71,9 @@ fun parseReviewRead(data: JsonObject): ReviewRead {
     require(!state.isNullOrEmpty()) { "GitHub did not return this review" }
     return ReviewRead(state == "PENDING", review.at("comments")?.get("totalCount")?.asInt ?: 0)
 }
+
+/** Whether a repository is a fork, and its direct parent (null when the viewer can't read it), measured: one call. */
+internal const val FORK_QUERY = "query(\$owner:String!,\$name:String!){repository(owner:\$owner,name:\$name){isFork parent{nameWithOwner}}}"
 
 internal const val REVIEW_READ_QUERY = "query(\$id:ID!){node(id:\$id){... on PullRequestReview{state comments{totalCount}}}}"
 
@@ -160,7 +163,7 @@ fun editCommentBody(commentId: String, body: String) = graphqlBody(UPDATE_COMMEN
  * ponytail: one call however many files; measured to 300 (2.5 s), split into chunks if a PR past that is ever refused.
  */
 fun viewedBody(pullRequestId: String, ticks: Map<String, Boolean>): String {
-    val calls = ticks.entries.mapIndexed { i, (_, viewed) -> "m$i:${if (viewed) "markFileAsViewed" else "unmarkFileAsViewed"}(input:{pullRequestId:\$id,path:\$p$i}){clientMutationId}" }
+    val calls = ticks.entries.mapIndexed { i, (_, viewed) -> "m$i:${if (viewed) "markFileAsViewed" else "unmarkFileAsViewed"}(input:{pullRequestId:\$id,path:\$p$i}){pullRequest{id}}" }
     return graphqlBody("mutation(\$id:ID!${ticks.keys.indices.joinToString("") { ",\$p$it:String!" }}){${calls.joinToString(" ")}}",
         mapOf("id" to pullRequestId) + ticks.keys.mapIndexed { i, path -> "p$i" to path })
 }

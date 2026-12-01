@@ -27,8 +27,10 @@ class ReviewHostTest {
     }
 
     @Test
-    fun `the host in every remote URL shape, SSH ones marked so an alias can be resolved`() {
+    fun `the host in every remote URL shape as written, SSH ones marked so an alias can be resolved`() {
         assertEquals(RemoteHost("github.com", false), remoteHost("https://github.com/acme/shop.git"))
+        assertEquals(RemoteHost("GitHub.com", false), remoteHost("https://GitHub.com/acme/shop.git"))
+        assertEquals(RemoteHost("GITHUB.COM", true), remoteHost("git@GITHUB.COM:acme/shop.git"))
         assertEquals(RemoteHost("github.example.com", false), remoteHost("https://token@github.example.com:8443/acme/shop"))
         assertEquals(RemoteHost("github.com", true), remoteHost("ssh://git@github.com:22/acme/shop.git"))
         assertEquals(RemoteHost("github.com", true), remoteHost("git@github.com:acme/shop.git"))
@@ -81,6 +83,16 @@ class ReviewHostTest {
         assertNull("a GitLab subgroup path is no GitHub repository", ghDefaultRepo(listOf(Remote("origin", "https://gitlab.com/group/sub/app.git"))))
     }
 
+    /** ssh matches a `Host` alias in its case (measured: `ssh -G GitHub-Work` gave github.com, `github-work` itself). */
+    @Test
+    fun `an SSH alias is resolved as written, and any host compared in lower case, as gh reads it`() {
+        val ssh = { alias: String -> if (alias == "GitHub-Work") "github.com" else alias } // ssh -G, case-sensitive
+        assertEquals("github.com", resolvedHost(remoteHost("git@GitHub-Work:acme/shop.git")!!, ssh))
+        assertEquals("github.com", resolvedHost(remoteHost("git@GITHUB.COM:acme/shop.git")!!, ssh))
+        assertEquals("github.com", resolvedHost(remoteHost("https://GitHub.com/acme/shop.git")!!, ssh))
+        assertEquals("an unknown alias, lowered", "github-work", resolvedHost(remoteHost("git@github-WORK:acme/shop.git")!!, ssh))
+    }
+
     @Test
     fun `GitHub's SSH over port 443 is github_com, other hosts stay as they are`() {
         assertEquals("github.com", sshHost("ssh.github.com"))
@@ -113,7 +125,7 @@ class ReviewHostTest {
         val dir = Files.createTempDirectory("review-lens-host")
         fun git(vararg args: String) = check(ProcessBuilder("git", *args).directory(dir.toFile()).start().waitFor() == 0)
         git("init", "-q"); git("remote", "add", "origin", "/srv/git/shop.git")
-        assertNull(ReviewHosts.refresh(GitClient(dir)))
+        assertNull(ReviewHosts.forList(GitClient(dir)).host)
     }
 
     @Test
@@ -121,7 +133,7 @@ class ReviewHostTest {
         val dir = Files.createTempDirectory("review-lens-list")
         check(ProcessBuilder("git", "init", "-q").directory(dir.toFile()).start().waitFor() == 0)
         val refused = object : ReviewHost by github { override fun openPullRequests() = throw CliException("Bad credentials") }
-        val listing = ReviewTargets(GitClient(dir)) { refused }.list()
+        val listing = ReviewTargets(GitClient(dir), pick = { Pick(refused) }).list()
         assertTrue(listing.branchesOnly)
         assertEquals("Bad credentials", listing.why)
     }

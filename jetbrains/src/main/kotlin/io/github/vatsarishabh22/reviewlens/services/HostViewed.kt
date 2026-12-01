@@ -37,17 +37,19 @@ class HostViewed internal constructor(
     }
 
     @Volatile var status = Status.LOCAL; private set
-    /** The host's id for the review, known once it answered at load: ticks go to it. */
-    @Volatile private var reviewId: String? = null
+    /** The review on the host, known once it answered at load: ticks go there, never to a newer pick. */
+    @Volatile private var synced: Synced? = null
     /** False once the host is known to keep no Viewed checkboxes: a tick is then local only, never queued. */
     @Volatile private var hostKeepsViewed = true
     /** The review's files on the host, read at load; null when unknown (a branch, or the host didn't answer). */
     @Volatile private var hostFiles: Set<String>? = null
     private val failureShown = AtomicBoolean()
-    private val movedShown = AtomicBoolean()
 
     /** What a load heard from the host: kept by [adopt] only while that load holds the busy state, so a stale one changes nothing. */
-    data class View(val reviewId: String?, val hostFiles: Set<String>?, val keepsViewed: Boolean, val status: Status, val failure: Failure? = null)
+    data class View(val synced: Synced?, val hostFiles: Set<String>?, val keepsViewed: Boolean, val status: Status, val failure: Failure? = null)
+
+    /** The host's [id] for a review and the [sync] that read it, on the review's own repository. */
+    data class Synced(val id: String, val sync: ViewedSync)
 
     /** Why [host] couldn't be reached: said once per session, by the load that is kept ([adopt]). */
     data class Failure(val host: String, val error: Throwable)
@@ -66,18 +68,20 @@ class HostViewed internal constructor(
         val local = View(null, null, keepsViewed = true, Status.LOCAL)
         val number = meta.target.prNumber ?: return meta to local
         val host = hostOf(git)
-        val keeps = host == null || host.viewed != null // unknown while no host answers: ticks queue for when one does
-        val viewed = host?.viewed
-        if (host != null && viewed == null) return meta to local.copy(keepsViewed = false) // a host with no Viewed checkboxes
-        return runCatching { (viewed ?: throw ReviewHosts.notSignedIn(git)).also { ReviewHosts.sameRepository(git, host!!, meta.target) }.viewedStates(number) }.fold(
-            onSuccess = { states -> syncViewed(meta, states.files, changes) to View(states.pullRequestId, states.files.keys, keeps, Status.HOST) },
-            onFailure = { meta to View(null, null, keeps, Status.FAILED, Failure(ReviewHosts.nameOf(git), it)) },
+        if (host != null && host.viewed == null) return meta to local.copy(keepsViewed = false) // a host with no Viewed checkboxes
+        // no host yet: ticks queue for when one answers
+        return runCatching {
+            val sync = ReviewHosts.onRepositoryOf(git, host ?: throw ReviewHosts.notSignedIn(git), meta.target).viewed ?: throw CliException("This host keeps no Viewed checkboxes")
+            sync.viewedStates(number).let { Synced(it.pullRequestId, sync) to it }
+        }.fold(
+            onSuccess = { (synced, states) -> syncViewed(meta, states.files, changes) to View(synced, states.files.keys, keepsViewed = true, Status.HOST) },
+            onFailure = { meta to View(null, null, keepsViewed = true, Status.FAILED, Failure(ReviewHosts.nameOf(git), it)) },
         )
     }
 
     /** Keeps what the load holding the busy state heard ([answer]). */
     fun adopt(view: View) {
-        reviewId = view.reviewId
+        synced = view.synced
         hostFiles = view.hostFiles
         hostKeepsViewed = view.keepsViewed
         status = view.status
@@ -99,15 +103,15 @@ class HostViewed internal constructor(
      * call still out was flipped again since, and only that later call can confirm what is queued for it.
      */
     fun send(git: GitClient, ticks: Map<String, Boolean>, done: (Map<String, Boolean>?) -> Unit) {
-        val id = reviewId ?: return
+        val (id, sync) = synced ?: return
         val call = Call(id, ticks.keys, clock())
         synchronized(inFlight) { inFlight.addLast(call) }
         pool {
-            val sent = runCatching { ((hostOf(git) ?: throw ReviewHosts.notSignedIn(git)).viewed ?: throw CliException("This host keeps no Viewed checkboxes")).setViewed(id, ticks) }
+            val sent = runCatching { sync.setViewed(id, ticks) }
             val later = synchronized(inFlight) { inFlight.remove(call); current().flatMap { it.paths }.toSet() }
             // a call for a review since left only answers that review's next load: its ticks stay in its unsent queue,
             // and its failure is that review's, never the status of the one under way
-            if (id == reviewId) {
+            if (id == synced?.id) {
                 sent.onFailure { status = Status.FAILED; warnOnce(Failure(ReviewHosts.nameOf(git), it)) }
                 done(if (sent.isSuccess) ticks - later else null)
             }
@@ -131,18 +135,18 @@ class HostViewed internal constructor(
     /** A file the host lists for the review, so it has a Viewed box there; any while the list is unknown. */
     private fun listed(path: String) = hostFiles?.contains(path) != false
 
-    private fun current() = inFlight.filter { it.reviewId == reviewId }
+    private fun current() = inFlight.filter { it.reviewId == synced?.id }
 
     /**
-     * Says once per session that the ticks stay on the laptop, so a failed sync is never silent; a moved repository once
-     * on its own, as waiting for the host to come back never sends them.
+     * Says once per session that the ticks stay on the laptop, so a failed sync is never silent: sent later when the
+     * host couldn't be reached or didn't answer, and the host's own reason when it said no, as trying again won't help.
      */
     private fun warnOnce(failure: Failure) {
-        val moved = failure.error as? RepositoryMoved
-        if (!(if (moved != null) movedShown else failureShown).compareAndSet(false, true)) return // a send and a load can fail at once
+        if (!failureShown.compareAndSet(false, true)) return // the pool's send and a load can fail at once
         thisLogger().info("Host viewed sync failed", failure.error)
         val name = failure.host
-        if (moved != null) warn("Viewed ticks not sent to $name", "${moved.message}. Your viewed ticks are kept on this laptop.")
+        val refused = (failure.error as? CliException)?.let { !it.timedOut && !it.unsent } ?: false
+        if (refused) warn("$name didn't take your viewed ticks", "${failure.error.message.orEmpty().trimEnd('.')}. They are kept on this laptop.")
         else warn("Can't reach $name right now", "Your viewed ticks are kept on this laptop and sent when $name is back.")
     }
 

@@ -237,51 +237,78 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "parents",
+        "seen",
         "counts"
       ],
-      "description": "stacks.json: the parents the last list saw, and each stacked PR's own file count by <parent head>..<head> (spec/README.md, Stacks)",
+      "description": "stacks.json: each listed repository's parents as the last list of it saw them, and its stacked PRs' own file counts by <parent head>..<head> (spec/README.md, Stacks); a file from 0.1.5 reads as empty",
       "properties": {
-        "repo": {
-          "type": "string",
-          "description": "The listed repository's full path (acme/shop); a list of another repository drops parents (spec/README.md, Forks). Absent in files written before forks"
+        "seen": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[^A-Z]+/[^A-Z]+$"
+          },
+          "description": "The listed repository's full path in lower case (acme/shop) -> what the last list of it saw, so a fork's list switched between it and its parent keeps both (spec/README.md, Forks)",
+          "additionalProperties": {
+            "$ref": "#/$defs/stackNotes"
+          }
         },
         "counts": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[0-9a-f]{40}\\.\\.[0-9a-f]{40}$"
+            "pattern": "^[^A-Z]+/[^A-Z]+$"
           },
-          "additionalProperties": {
-            "type": "integer",
-            "minimum": 0
-          }
-        },
-        "parents": {
-          "type": "object",
-          "propertyNames": {
-            "pattern": "^[0-9]+$"
-          },
-          "description": "PR number -> the parent the last list saw it built on, and that parent's head then",
+          "description": "The listed repository's full path in lower case, as in seen -> its stacked PRs' own file counts",
           "additionalProperties": {
             "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "number",
-              "head"
-            ],
-            "properties": {
-              "number": {
-                "type": "integer"
-              },
-              "head": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{40}$"
-              },
-              "onBranch": {
-                "type": "boolean",
-                "description": "stacked the host's way: never a moved parent"
-              }
+            "propertyNames": {
+              "pattern": "^[0-9a-f]{40}\\.\\.[0-9a-f]{40}$"
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
             }
+          }
+        }
+      }
+    },
+    "listed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo"
+      ],
+      "description": "listed.json: the repository you picked in a fork's list header (spec/README.md, Forks)",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Its full path (acme/shop)"
+        }
+      }
+    },
+    "stackNotes": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[0-9]+$"
+      },
+      "description": "PR number -> the parent the last list of this repository saw it built on, and that parent's head then",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "number",
+          "head"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "head": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "onBranch": {
+            "type": "boolean",
+            "description": "stacked the host's way: never a moved parent"
           }
         }
       }
@@ -293,6 +320,9 @@
     },
     {
       "$ref": "#/$defs/pr"
+    },
+    {
+      "$ref": "#/$defs/listed"
     },
     {
       "$ref": "#/$defs/stacks"

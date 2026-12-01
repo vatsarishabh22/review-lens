@@ -41,14 +41,15 @@ class ListSectionsTest {
     fun `after Finish the next PR leaves out the one just finished, even below it or not done, and none once the rest are or outside a stack`() {
         val commented = mapOf(stack[0].target.key to ReviewProgress(1, 3, Verdict.COMMENT))
         assertEquals(1, nextInStack(stack.map { StackRow(it, commented[it.target.key], 1) })?.listed?.pr?.number) // Commented isn't done
-        assertEquals(2, nextAfter(listOf(stack), commented, 1)) // yet it was just finished
-        assertEquals(1, nextAfter(listOf(stack), emptyMap(), 3)) // the lowest open, below the one finished
+        assertEquals(2, nextAfter(listOf(stack), commented, "pr-1")?.pr?.number) // yet it was just finished
+        assertEquals(1, nextAfter(listOf(stack), emptyMap(), "pr-3")?.pr?.number) // the lowest open, below the one finished
         val done = ReviewProgress(1, 1, Verdict.APPROVE)
-        assertEquals(null, nextAfter(listOf(stack), stack.take(2).associate { it.target.key to done }, 3))
-        assertEquals(null, nextAfter(listOf(stack), emptyMap(), 9)) // a PR in no stack
+        assertEquals(null, nextAfter(listOf(stack), stack.take(2).associate { it.target.key to done }, "pr-3")?.pr?.number)
+        assertEquals(null, nextAfter(listOf(stack), emptyMap(), "pr-9")?.pr?.number) // a PR in no stack
+        assertEquals("another repository's #1 is another PR", null, nextAfter(listOf(stack), emptyMap(), "pr-1-c1d2479c"))
         // a Commented one is never offered again, so two of them don't send you round; new commits make it news again
-        assertEquals(3, nextAfter(listOf(stack), commented, 2))
-        assertEquals(1, nextAfter(listOf(stack), mapOf(stack[0].target.key to ReviewProgress(1, 3, Verdict.COMMENT, headMoved = true)), 2))
+        assertEquals(3, nextAfter(listOf(stack), commented, "pr-2")?.pr?.number)
+        assertEquals(1, nextAfter(listOf(stack), mapOf(stack[0].target.key to ReviewProgress(1, 3, Verdict.COMMENT, headMoved = true)), "pr-2")?.pr?.number)
     }
 
     @Test

@@ -90,13 +90,13 @@ fun beginReview(
  */
 fun finishReview(project: Project, summary: String, verdict: Verdict?, posted: () -> Unit, failed: (String) -> Unit) {
     val service = ReviewService.of(project)
-    val number = service.meta?.target?.prNumber ?: return
+    val finished = service.meta?.target?.takeIf { it.prNumber != null } ?: return
     val claim = claimed(project, ReviewService.Ending.POSTING, "Finish review") ?: return
-    if (verdict == null) { endReview(project, claim, number, "Marked as reviewed. Nothing was posted to ${service.hostName}."); return posted() }
+    if (verdict == null) { endReview(project, claim, finished, "Marked as reviewed. Nothing was posted to ${service.hostName}."); return posted() }
     // the host's refusal is the popup's to say, where the click was: caught here, so no second balloon says it too
     background(project, "Posting your review", { runCatching { ReviewDrafts.of(project).submit(summary, verdict) } }, current = { true }) { result ->
         result.onSuccess { sent ->
-            endReview(project, claim, number, "${verdict.posted} on ${service.hostName}${if (sent.isEmpty()) "" else " with $sent"}.")
+            endReview(project, claim, finished, "${verdict.posted} on ${service.hostName}${if (sent.isEmpty()) "" else " with $sent"}.")
             posted()
         }.onFailure { service.busy.release(claim); failed("${it.message}. Your comments are kept as drafts.") }
     }
@@ -124,7 +124,7 @@ fun exitReview(project: Project) {
  * (Exit's, or Finish's handed on) until its own completion. [finished] is the PR a Finish ended (null for Exit): it
  * titles the balloon instead of "Back on <branch>" and offers the next PR of its stack; [said] leads the message.
  */
-private fun endReview(project: Project, claim: Busy.Claim, finished: Int?, said: String) {
+private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarget?, said: String) {
     val service = ReviewService.of(project)
     val git = service.git
     val branch = service.active?.originalRef
@@ -141,14 +141,14 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: Int?, said:
         // The "Reviewing…" balloons offer Exit, which no longer applies.
         NotificationsManager.getNotificationsManager().getNotificationsOfType(Notification::class.java, project)
             .filter { it.groupId == TITLE }.forEach(Notification::expire)
-        val title = finished?.let { "Finished ${ReviewTarget.refOf(it)}" } ?: "Back on $branch"
+        val title = finished?.let { "Finished ${it.ref}" } ?: "Back on $branch"
         val lead = if (said.isEmpty()) "" else "$said "
         exited.changedStash?.let { stash ->
             val files = exited.changedDuringReview.joinToString(", ")
             notify(project, "Changed during the review", "$files changed while you reviewed (the IDE rewrites its settings). Kept in the stash \"$stash\", not applied.", NotificationType.WARNING)
         }
         var told = false
-        fun say(nextPr: Int?) {
+        fun say(nextPr: ListedTarget?) {
             if (told) return
             told = true
             val next = listOfNotNull(nextPr?.let { nextAction(project, it) }).toTypedArray()
@@ -170,7 +170,7 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: Int?, said:
         Timer(NEXT_WAIT_MS) { say(null) }.apply { isRepeats = false }.start()
         toolWindow.activate {
             val panel = ReviewPanel.of(project) ?: return@activate say(null)
-            panel.whenListed { listed -> say(if (listed) panel.nextInStackAfter(finished) else null) }
+            panel.whenListed { listed -> say(if (listed) panel.nextInStackAfter(finished.key) else null) }
         }
     }
 }
@@ -179,10 +179,10 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: Int?, said:
 private const val NEXT_WAIT_MS = 5_000
 
 /** "Review #n next →" in a Finish balloon: PR [number]'s detail; a click from the log once another review began does nothing. */
-private fun nextAction(project: Project, number: Int): AnAction = NotificationAction.createSimpleExpiring("Review ${ReviewTarget.refOf(number)} next →") {
+private fun nextAction(project: Project, next: ListedTarget): AnAction = NotificationAction.createSimpleExpiring("Review ${next.target.ref} next →") {
     if (ReviewService.of(project).isActive) return@createSimpleExpiring
     ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate(null)
-    ReviewPanel.of(project)?.openPr(number)
+    ReviewPanel.of(project)?.openKeyed(next.target.key)
 }
 
 /** After a checkout outside the IDE's own git calls, by the step holding [claim]: reload changed files and the changes view, then the review. */

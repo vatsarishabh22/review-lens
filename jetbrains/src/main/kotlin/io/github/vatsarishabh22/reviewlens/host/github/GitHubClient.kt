@@ -5,13 +5,23 @@ import com.intellij.openapi.application.ApplicationManager
 import io.github.vatsarishabh22.reviewlens.core.*
 
 /** A repository on GitHub: `acme/shop` is [owner] `acme`, [name] `shop`. */
-data class GitHubRepo(val owner: String, val name: String)
+data class GitHubRepo(val owner: String, val name: String) {
+    val path get() = "$owner/$name"
 
-/** GitHub over its API ([api]), for [repo], the repository `gh` would pick in this checkout ([ReviewHosts]). */
+    companion object {
+        /** `acme/shop` as a [GitHubRepo]; anything but two parts is no GitHub repository. */
+        fun of(path: String) = path.split('/').takeIf { it.size == 2 && it.none(String::isEmpty) }?.let { (owner, name) -> GitHubRepo(owner, name) }
+    }
+}
+
+/** GitHub over its API ([api]), for [repo]: the listed repository ([ReviewHosts.forList]), or a review's own ([on]). */
 class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : ReviewHost, ViewedSync {
     override val name = "GitHub"
-    override val repository get() = "${repo.owner}/${repo.name}"
+    override val repository get() = repo.path
     override val server get() = api.host
+    /** [repository] on this account; one GitHub can't name (not `owner/name`) is refused, never this one in its place. */
+    override fun on(repository: String): ReviewHost = (GitHubRepo.of(repository) ?: throw CliException("$repository isn't a GitHub repository"))
+        .let { if (it == repo) this else GitHubClient(api, it) }
 
     override val viewed: ViewedSync get() = this
 
@@ -32,6 +42,15 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
         val ids = commits.get()
         // a failed lookup, or a PR it didn't list, leaves the commits unknown: never "no commits", which reads as "no parent"
         return prs.map { it.copy(commits = ids[it.number]) }
+    }
+
+    /**
+     * [repository]'s fork and parent (spec/README.md, Forks); null when it isn't a fork. Every list waits on it, so 5 s at
+     * most: 4x the slowest measured (1.2 s), and one that fails is asked at the next list.
+     */
+    fun fork(): Fork? {
+        val r = api.graphql(graphqlBody(FORK_QUERY, here), 5_000).at("repository")?.takeIf { it.get("isFork")?.asBoolean == true } ?: return null
+        return Fork(repository, r.at("parent")?.get("nameWithOwner")?.asString)
     }
 
     /** This viewer's GitHub "Viewed" ticks for PR [number], every page. */
@@ -65,14 +84,18 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
         val added = mutableListOf<String>()
         var submitting = false
         try {
-            review = review ?: id(write(startReviewBody(slot.id, commit, comments)).at("addPullRequestReview.pullRequestReview"))
-            if (adopted != null) comments.forEach { added += id(write(addThreadBody(review, it)).at("addPullRequestReviewThread.thread.comments")?.getAsJsonArray("nodes")?.firstOrNull()?.asJsonObject) }
-            replies.forEach { added += id(write(replyBody(review, it)).at("addPullRequestReviewThreadReply.comment")) }
+            review = review ?: id(made(write(startReviewBody(slot.id, commit, comments)), "addPullRequestReview.pullRequestReview"))
+            if (adopted != null) comments.forEach { c ->
+                val thread = made(write(addThreadBody(review, c)), "addPullRequestReviewThread.thread",
+                    "GitHub didn't take your comment on ${c.path} ${span(c.startLine, c.line)}: that line may not be in the pull request's changes")
+                added += id(thread.at("comments")?.getAsJsonArray("nodes")?.firstOrNull()?.asJsonObject)
+            }
+            replies.forEach { added += id(made(write(replyBody(review, it)), "addPullRequestReviewThreadReply.comment")) }
             submitting = true
-            id(write(submitBody(review, verdict, summary)).at("submitPullRequestReview.pullRequestReview"))
+            id(made(write(submitBody(review, verdict, summary)), "submitPullRequestReview.pullRequestReview"))
         } catch (thrown: Exception) {
             // anything but GitHub's refusal may have landed: read back before undoing, whatever the failure's kind
-            val e = thrown as? CliException ?: CliException("GitHub's answer couldn't be read", timedOut = true)
+            val e = thrown as? CliException ?: unread()
             // a call stopped unanswered may still land after any read: a read proves what landed, never what didn't
             val expected = (slot.pending?.comments ?: comments.size) + added.size
             val posted = when {
@@ -100,15 +123,15 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
     private fun reviewRead(id: String): ReviewRead = parseReviewRead(read(REVIEW_READ_QUERY, mapOf("id" to id)))
 
     override fun resolveThread(threadId: String, resolved: Boolean) {
-        id(write(resolveBody(threadId, resolved)).at("${if (resolved) "resolveReviewThread" else "unresolveReviewThread"}.thread"))
+        id(made(write(resolveBody(threadId, resolved)), "${if (resolved) "resolveReviewThread" else "unresolveReviewThread"}.thread"))
     }
 
     override fun editComment(commentId: String, body: String) {
-        id(write(editCommentBody(commentId, body)).at("updatePullRequestReviewComment.pullRequestReviewComment"))
+        id(made(write(editCommentBody(commentId, body)), "updatePullRequestReviewComment.pullRequestReviewComment"))
     }
 
     override fun deleteComment(commentId: String) {
-        id(write(deleteCommentBody(commentId)).at("deletePullRequestReviewComment.pullRequestReview"))
+        id(made(write(deleteCommentBody(commentId)), "deletePullRequestReviewComment.pullRequestReview"))
     }
 
     /** A GraphQL read, stopped after [READ_TIMEOUT_MS] so a hung call never holds a step waiting on it (spec rule 7). */
@@ -117,11 +140,27 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
     /** One GraphQL write; a refusal throws GitHub's reason. */
     private fun write(body: String, timeoutMs: Int = WRITE_TIMEOUT_MS) = api.graphql(body, timeoutMs)
 
+    /** An answer that reached GitHub and can't be read: what the write did is unknown. */
+    private fun unread() = CliException("GitHub's answer couldn't be read", timedOut = true)
+
     /** The id of what a write made or touched; an answer without one reached GitHub and can't be read, so what it did is unknown. */
-    private fun id(made: JsonObject?): String = made?.string("id")?.ifEmpty { null } ?: throw CliException("GitHub's answer couldn't be read", timedOut = true)
+    private fun id(made: JsonObject?): String = made?.string("id")?.ifEmpty { null } ?: throw unread()
+
+    /**
+     * What a write's [answer] holds at [path]. A null inside the write's answer is GitHub saying no without an error, so
+     * nothing was made: [refused] (measured on rl-thread-test#1: a comment on a line outside the diff, or a file not in
+     * the pull request, answers `{"addPullRequestReviewThread":{"thread":null}}` and no error). The write's own field
+     * null with no error, never seen, or a path that isn't there, can't be read: what it did is unknown.
+     */
+    private fun made(answer: JsonObject, path: String, refused: String = "GitHub didn't make the change"): JsonObject =
+        path.split('.').foldIndexed(answer) { i, o, key ->
+            val next = o.get(key)
+            if (next != null && next.isJsonNull && i > 0) throw CliException(refused)
+            next as? JsonObject ?: throw unread()
+        }
 
     /** Whether a delete GraphQL [body] went through, its answer holding what it deleted from at [answer]. */
-    private fun delete(body: String, answer: String) = runCatching { id(write(body).at(answer)) }.isSuccess
+    private fun delete(body: String, answer: String) = runCatching { id(made(write(body), answer)) }.isSuccess
 
     // ponytail: GitHub lists up to 300 files in a compare; a stacked PR adding more counts 300 in the list
     override fun changedFiles(from: String, to: String): Int =

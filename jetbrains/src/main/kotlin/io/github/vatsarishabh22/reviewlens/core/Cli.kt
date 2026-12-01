@@ -8,9 +8,10 @@ import java.util.concurrent.Executors
 
 /**
  * A command or host call that failed; [stdout] keeps what it printed or the host's answer. [timedOut] when it was
- * stopped unanswered, so what it did on the other side is unknown.
+ * stopped unanswered, so what it did on the other side is unknown; [unsent] when it never got there (no connection, no
+ * account), so trying later may work. Neither: the other side said no (spec rule 7's three kinds).
  */
-open class CliException(message: String, val stdout: String = "", val stderr: String = "", val timedOut: Boolean = false) : RuntimeException(message)
+class CliException(message: String, val stdout: String = "", val stderr: String = "", val timedOut: Boolean = false, val unsent: Boolean = false) : RuntimeException(message)
 
 /** The first line of [stderr] without git's `fatal:` / `error:` prefix, e.g. "Could not read from remote repository." */
 fun cliReason(stderr: String, program: String): String =
@@ -24,10 +25,12 @@ fun cliReason(stderr: String, program: String): String =
 fun runCli(dir: Path, vararg command: String, trim: Boolean = true, timeoutMs: Int? = null): String {
     // CONSOLE parent env = the login-shell PATH, so Homebrew's gh/git resolve even when the IDE starts from Finder.
     val line = GeneralCommandLine(*command).withWorkingDirectory(dir)
-    val output = if (timeoutMs == null) ExecUtil.execAndGetOutput(line) else ExecUtil.execAndGetOutput(line, timeoutMs)
+    // ExecUtil waits forever on a limit of 0 or less (measured: 0 and -5 both waited out a 2 s sleep): 1 ms at least
+    val limit = timeoutMs?.coerceAtLeast(1)
+    val output = if (limit == null) ExecUtil.execAndGetOutput(line) else ExecUtil.execAndGetOutput(line, limit)
     // the reason rides in stderr too: callers that reword a failure keep a tool's own words from there
-    if (output.isTimeout) "${command.first()} didn't answer in ${timeoutMs!! / 1000} s".let {
-        logger<CliException>().info("${command.joinToString(" ")} stopped after $timeoutMs ms")
+    if (output.isTimeout) "${command.first()} didn't answer in ${if (limit!! >= 1000) "${limit / 1000} s" else "$limit ms"}".let {
+        logger<CliException>().info("${command.joinToString(" ")} stopped after $limit ms")
         throw CliException(it, stderr = it, timedOut = true)
     }
     if (output.exitCode != 0) {

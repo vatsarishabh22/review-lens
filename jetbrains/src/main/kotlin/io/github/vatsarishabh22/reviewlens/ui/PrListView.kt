@@ -9,6 +9,10 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.SearchTextField
+import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.util.text.StringUtil.escapeXmlEntities as escapeXml
+import com.intellij.openapi.ui.popup.PopupStep
+import com.intellij.openapi.ui.popup.util.BaseListPopupStep
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -16,7 +20,9 @@ import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.services.*
 import java.awt.BorderLayout
 import java.awt.Cursor
+import java.awt.Dimension
 import java.awt.Graphics
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JScrollPane
@@ -26,7 +32,7 @@ import javax.swing.event.DocumentEvent
  * "Waiting on you" over "Other open", filtered by the search box; picking a row opens its detail. Real components, not
  * a JList's painted stamps: a stack is a [StackCard] that scrolls on its own.
  */
-class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Unit) : JPanel(BorderLayout()) {
+class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Unit, private val onListFrom: (SwitchRow) -> Unit) : JPanel(BorderLayout()) {
 
     private val search = SearchTextField(false).apply { textEditor.emptyText.text = "Search pull requests" }
     private val rows = ScrollStack(JBUI.Borders.emptyBottom(8))
@@ -42,6 +48,21 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
     private val fallbackNote = mutedLabel("").apply {
         border = JBUI.Borders.empty(0, 12, 4, 12); isVisible = false
     }
+    /** In a fork: which repository is listed, and its switch (spec/README.md, Forks). */
+    private val repoWhat = mutedLabel()
+    private val repoName = JBLabel().apply { font = JBFont.small().asBold() }
+    // a borderless button holding the two lines, so the keyboard reaches the switch too
+    private val repoLine = object : JButton() {
+        // a button sizes itself by its own text; this one by the lines it holds, as wide as the panel
+        override fun getPreferredSize(): Dimension = layout.preferredLayoutSize(this)
+        override fun getMaximumSize() = Dimension(Int.MAX_VALUE, preferredSize.height)
+    }.apply {
+        layout = BorderLayout(); add(stack(repoWhat, repoName))
+        isContentAreaFilled = false; isBorderPainted = false; isVisible = false
+        border = JBUI.Borders.empty(6, 12, 0, 12); cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+    }
+    private var switchRows: List<SwitchRow> = emptyList()
+    private var listed: String? = null
 
     init {
         // IntelliJ's own toolbar button (hover highlight, tooltip): a bare icon was easy to miss
@@ -54,7 +75,8 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
             border = JBUI.Borders.empty(6, 10, 6, 6)
             add(search); add(refresh, BorderLayout.EAST)
         }
-        add(stack(bar, fallbackNote), BorderLayout.NORTH)
+        repoLine.addActionListener { repoPopup() }
+        add(stack(repoLine, bar, fallbackNote), BorderLayout.NORTH)
         add(ScrollPaneFactory.createScrollPane(rows, true).apply { horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER })
         search.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = rebuild()
@@ -63,12 +85,12 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
     }
 
     fun loading() {
-        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false
+        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false
         empty.text = "Loading pull requests…"; showEmpty()
     }
 
     fun failed() {
-        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false
+        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false
         empty.text = "Couldn't list pull requests"; showEmpty()
     }
 
@@ -76,6 +98,11 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
     fun show(listing: Listing, progress: Map<String, ReviewProgress>) {
         all = listing.targets; stacks = listing.stacks; stackKeys = listing.stackKeys; counts = emptyMap(); this.progress = progress
         scrolled = emptyMap() // a new listing opens each stack at its next PR
+        listed = listing.listed; switchRows = switchRows(listing.switch, listing.listed)
+        val what = switchRows.takeIf { it.isNotEmpty() && listing.listed != null }?.let { repoLineText(listing.switch.fork, listing.listed, listing.branchesOnly) }
+        repoLine.isVisible = what != null
+        what?.let { repoWhat.text = "$it ▾"; repoName.text = listing.listed; repoLine.toolTipText = listing.listed
+            repoLine.accessibleContext.accessibleName = "${repoWhat.text} ${listing.listed}" }
         fallbackNote.isVisible = listing.branchesOnly
         fallbackNote.text = "${listing.why ?: "Couldn't get pull requests from ${listing.hostName}"} · showing branches"
         fallbackNote.toolTipText = fallbackNote.text // GitHub's reason can be longer than the panel is wide
@@ -103,6 +130,22 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
 
     /** Whether the list counts [t]'s own files, not the host's: a PR still built on its parent's head. */
     fun stacked(t: ListedTarget) = t.pr?.number?.let { it in stackKeys } == true
+
+    /** "Pull requests from": [switchRows], a tick on the listed one; a greyed row can't be picked, the popup staying open, as in the prototype. */
+    private fun repoPopup() {
+        JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<SwitchRow>("Pull requests from", switchRows) {
+            override fun isSelectable(value: SwitchRow) = value.enabled
+            override fun getTextFor(value: SwitchRow): String {
+                val tick = if (value.repo.equals(listed, ignoreCase = true)) "✓" else "&nbsp;&nbsp;"
+                // one line: the platform's list popup sizes each row for one (two were clipped, seen in the sandbox)
+                return "<html>$tick&nbsp;<b>${escapeXml(value.name)}</b>&nbsp;&nbsp;<small>${value.note}</small></html>"
+            }
+            override fun onChosen(selectedValue: SwitchRow, finalChoice: Boolean): PopupStep<*>? {
+                onListFrom(selectedValue) // even the listed one: a pick is remembered, so a later upstream doesn't move it
+                return FINAL_CHOICE
+            }
+        }).showUnderneathOf(repoLine)
+    }
 
     private fun showEmpty() {
         rows.removeAll(); rows.add(empty); rows.revalidate(); rows.repaint()
@@ -175,4 +218,37 @@ private class PrRow(listed: ListedTarget, progress: ReviewProgress?, files: Int?
         if (hover) { g.color = ReviewColors.chip; g.fillRect(0, 0, width, height) }
         super.paintComponent(g)
     }
+}
+
+/**
+ * A row of the header's switch: [repo] null when the fork's parent can't be read; [forgets] for gh's default, which
+ * forgets your pick; a row not [enabled] is shown greyed.
+ */
+data class SwitchRow(val name: String, val note: String, val repo: String?, val forgets: Boolean = false, val enabled: Boolean = repo != null)
+
+/**
+ * What the switch offers (spec/README.md, Forks): the fork's parent and the fork, or while the lookup gets no answer your
+ * pick greyed ([listed]); gh's choice of a third repository beside either. None for a repository that isn't a fork.
+ */
+fun switchRows(switch: Switch, listed: String?): List<SwitchRow> {
+    val gh = listOfNotNull(switch.ghDefault?.let { SwitchRow(it, "gh's default (gh repo set-default)", it, forgets = true) })
+    val f = switch.fork
+    return when {
+        f != null -> listOf(SwitchRow(f.parent ?: "Its parent", f.parent?.let { "The repository this fork was made from" } ?: "The fork's parent can't be read", f.parent),
+            SwitchRow(f.origin, "This fork (origin)", f.origin)) + gh
+        switch.unconfirmed && listed != null -> listOf(SwitchRow(listed, "Fork not looked up yet", listed, enabled = false)) + gh
+        else -> emptyList()
+    }
+}
+
+/**
+ * The header line in a fork, over the listed repository's full path: which of the two it is (spec/README.md, Forks).
+ * When it is neither (gh's choice of a third, a parent that can't be read named by an `upstream`) or its PRs couldn't be
+ * had ([branchesOnly], the note under it saying why), it names only where they come from, so the switch is always there.
+ */
+fun repoLineText(fork: Fork?, listed: String?, branchesOnly: Boolean = false): String = when {
+    fork == null || branchesOnly || listOfNotNull(fork.origin, fork.parent).none { it.equals(listed, ignoreCase = true) } -> "Pull requests from"
+    fork.parent != null && fork.parent.equals(listed, ignoreCase = true) -> "Pull requests on the parent of this fork"
+    fork.parent == null -> "Pull requests on this fork · its parent can't be read"
+    else -> "Pull requests on this fork"
 }

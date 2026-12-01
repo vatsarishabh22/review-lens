@@ -27,6 +27,17 @@ class CliTest {
         assertTrue("stopped at the limit, not after the command", System.currentTimeMillis() - start < 5_000)
     }
 
+    /** ExecUtil reads a limit of 0 or less as none (measured); one worked out from a deadline can reach 0. */
+    @Test
+    fun `a time limit worked out to 0 or less still stops the command`() {
+        listOf(0, -5).forEach { limit ->
+            val start = System.currentTimeMillis()
+            val e = assertThrows(CliException::class.java) { runCli(dir, jvm, program, "sleep", timeoutMs = limit) }
+            assertTrue("limit $limit: stopped, not waited out", e.timedOut && System.currentTimeMillis() - start < 5_000)
+            assertEquals("the limit used, in ms under a second", "$jvm didn't answer in 1 ms", e.message)
+        }
+    }
+
     @Test
     fun `a command within its time limit answers`() {
         assertEquals("hi", runCli(dir, jvm, program, "hi", timeoutMs = 20_000))

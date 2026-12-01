@@ -36,10 +36,11 @@ fun nextInStack(rows: List<StackRow>): StackRow? = rows.firstOrNull { !it.done }
  * one isn't done, yet offering it again would send them round in circles) unless it has commits since; null when
  * [finished] sits in none of [stacks] or nothing is left.
  */
-fun nextAfter(stacks: List<List<ListedTarget>>, progress: Map<String, ReviewProgress>, finished: Int): Int? {
-    val stack = stacks.find { s -> s.any { it.pr?.number == finished } } ?: return null
-    val rows = stack.filter { it.pr?.number != finished }.map { StackRow(it, progress[it.target.key], null) }
-    return nextInStack(rows.filter { r -> r.progress.let { it?.verdict == null || it.newCommits } })?.listed?.pr?.number
+fun nextAfter(stacks: List<List<ListedTarget>>, progress: Map<String, ReviewProgress>, finished: String): ListedTarget? {
+    // by key: origin's #7 and a fork parent's #7 are two PRs
+    val stack = stacks.find { s -> s.any { it.target.key == finished } } ?: return null
+    val rows = stack.filter { it.target.key != finished }.map { StackRow(it, progress[it.target.key], null) }
+    return nextInStack(rows.filter { r -> r.progress.let { it?.verdict == null || it.newCommits } })?.listed
 }
 
 /** "on #p" for a row whose parent isn't the row above it: the second of two PRs on one parent. */

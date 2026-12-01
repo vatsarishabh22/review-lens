@@ -12,7 +12,10 @@ interface ReviewHost {
     /** The host's name (`github.com`), which with [repository] names the repository across hosts (a state key's code). */
     val server: String
 
-    /** The full path of the repository every call names (`acme/shop`): `origin`'s, or in a fork the one listed instead. */
+    /** The same host and account, naming [repository] (`acme/shop`) instead: a review's calls name its own repository. */
+    fun on(repository: String): ReviewHost
+
+    /** The full path of the repository every call names (`acme/shop`): the listed one for a list's host, a review's own through [on]. */
     val repository: String
 
     fun openPullRequests(): List<PullRequest>
@@ -101,3 +104,16 @@ data class PullRequest(
     val body: String = "", val additions: Int = 0, val deletions: Int = 0, val changedFiles: Int = 0, val updatedAt: String = "",
     val requested: Boolean = false, val commits: List<String>? = null, val fromFork: Boolean = false,
 )
+
+/**
+ * A fork's two repositories, for the list header's switch (spec/README.md, Forks): [origin]'s full path and its
+ * [parent]'s, null when the viewer can't read it (deleted, private to another account).
+ */
+data class Fork(val origin: String, val parent: String?)
+
+/**
+ * What the list header's switch can offer (spec/README.md, Forks): origin's [fork], null when it isn't one or the lookup
+ * got no answer; gh's choice of a third repository ([ghDefault]); [unconfirmed] while the lookup gets no answer, so the
+ * listed repository (your pick, or gh's) isn't confirmed as the fork or its parent.
+ */
+data class Switch(val fork: Fork? = null, val ghDefault: String? = null, val unconfirmed: Boolean = false)

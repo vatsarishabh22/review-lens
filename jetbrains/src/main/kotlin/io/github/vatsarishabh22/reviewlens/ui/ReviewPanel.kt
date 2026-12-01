@@ -29,7 +29,7 @@ class ReviewToolWindowFactory : ToolWindowFactory, DumbAware {
 class ReviewPanel(private val project: Project, private val toolWindow: ToolWindow) : JPanel(CardLayout()), Disposable {
 
     private val service = ReviewService.of(project)
-    private val list = PrListView(::openDetail, ::loadList)
+    private val list = PrListView(::openDetail, ::loadList, ::listFrom)
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
     private var git: GitClient? = null
@@ -61,6 +61,24 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Lists PRs (or branches) and which of them this reviewer has started before. */
     fun loadList() = whenListed {}
 
+    /**
+     * The fork header's switch: [row]'s repository remembered for this checkout (`listed.json`), or the pick forgotten for
+     * gh's default, then listed when it isn't already (spec/README.md, Forks).
+     */
+    private fun listFrom(row: SwitchRow) {
+        val git = git ?: return
+        background(project, "Switching to ${row.name}", { ListedPick(git).pick(row.repo.takeUnless { row.forgets }) }, current = { true }) {
+            notify(project, "Pull requests on ${row.name}", if (row.forgets) "gh's default: your pick is forgotten." else "Remembered for this project.")
+            if (!row.repo.equals(listing?.listed, ignoreCase = true)) listAgain()
+        }
+    }
+
+    /**
+     * Lists again after a pick a load on its way may have read before: as soon as that load is in, never joining it nor
+     * waiting on its "changed since" checks.
+     */
+    private fun listAgain() { if (waiting.busy) waiting.add { whenListed {} } else whenListed {} }
+
     /** Runs [then] (on EDT) once a listing started now, or the one already in flight, came in (true) or failed. */
     fun whenListed(then: (Boolean) -> Unit) {
         if (!waiting.add { listed -> if (listed) counted.add(then) else then(false) }) return
@@ -91,11 +109,11 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     /** A stacked PR's own size: the kept ones at once, the rest from the host, all at once, while the list is already up. */
     private fun fillStackCounts(git: GitClient, listing: Listing) {
-        if (listing.stackKeys.isEmpty()) return
+        val repo = listing.listed?.takeIf { listing.stackKeys.isNotEmpty() } ?: return
         val counts = StackStore(git)
-        list.counts(counts.counts())
+        list.counts(counts.counts(repo))
         background(project, "Counting stacked pull requests", {
-            ReviewHosts.of(git)?.let { host -> counts.fill(listing.stackKeys.values, host::changedFiles) }
+            listing.host?.let { host -> counts.fill(repo, listing.stackKeys.values, host::changedFiles) }
         }, current = { this.listing === listing }) { filled ->
             if (filled != null) list.counts(filled)
         }
@@ -112,7 +130,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         background(project, "Checking what changed since your reviews", {
             // ponytail: one call per moved PR, all at once; one aliased query if many PRs move between lists.
             // Quiet when the host can't be asked: the pills just keep "New commits"
-            val viewed = runCatching { ReviewHosts.of(git)?.viewed }.getOrNull()
+            val viewed = runCatching { listing.host?.viewed }.getOrNull()
             val targets = ReviewTargets(git)
             if (viewed == null) emptyMap() else askAll(moved) { targets.changedSince(it, viewed) }.mapKeys { it.key.target.key }
         }, current = { true }, failed = done) { changed ->
@@ -127,11 +145,16 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     }
 
     /** The PR to review after [finished], when [finished] sits in a stack of the last listing; null otherwise. */
-    fun nextInStackAfter(finished: Int): Int? = listing?.let { nextAfter(it.stacks, progress, finished) }
+    fun nextInStackAfter(finished: String): ListedTarget? = listing?.let { nextAfter(it.stacks, progress, finished) }
 
-    /** Opens PR [number]'s detail, as the last listing has it, where Start review says what it parks before it does. */
+    /** Opens PR [number]'s detail, as the last listing has it (one repository), where Start review says what it parks first. */
     fun openPr(number: Int) {
         listing?.targets?.find { it.pr?.number == number }?.let(::openDetail)
+    }
+
+    /** Opens the detail of the PR keyed [key], when the last listing has it: a Finish's next PR, never another repository's. */
+    fun openKeyed(key: String) {
+        listing?.targets?.find { it.target.key == key }?.let(::openDetail)
     }
 
     private fun openDetail(listed: ListedTarget) {
@@ -161,6 +184,9 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 /** Callers waiting on one load in flight: the first starts it, and [settle] answers each of them once. */
 class Waiters {
     private val waiting = mutableListOf<(Boolean) -> Unit>()
+
+    /** Whether a load is on its way. */
+    val busy get() = waiting.isNotEmpty()
 
     /** Adds [then]; true when it is the first, so the caller starts the load. */
     fun add(then: (Boolean) -> Unit): Boolean {

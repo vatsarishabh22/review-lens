@@ -2,6 +2,7 @@ package io.github.vatsarishabh22.reviewlens.host.github
 
 import com.sun.net.httpserver.HttpServer
 import io.github.vatsarishabh22.reviewlens.core.CliException
+import io.github.vatsarishabh22.reviewlens.core.Fork
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,16 +38,21 @@ class GitHubApiTest {
     // its own client: the IDE's needs a running IDE, which this plain test doesn't start
     private fun api(root: String) = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient())
 
+    /** A server's own pool, shut down after the test so a handler left waiting never outlives it. */
+    private var pool: java.util.concurrent.ExecutorService? = null
+
     @After
     fun stop() {
         if (::server.isInitialized) server.stop(0)
+        pool?.shutdownNow()
     }
 
     private fun fails(call: () -> Unit): CliException = try { call(); throw AssertionError("no failure") } catch (e: CliException) { e }
 
     @Test
     fun `a GraphQL refusal sent with a 200 throws GitHub's reason, the token in no message`() {
-        val api = serve(200 to """{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a PullRequest with the number of 999."}]}""")
+        // a refused write answers null beside its error (measured 2026-11-30: resolve, delete and submit on a bogus id, alone or aliased)
+        val api = serve(200 to """{"data":{"submitPullRequestReview":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a PullRequest with the number of 999."}]}""")
         val e = fails { api.graphql(graphqlBody("query{x}", emptyMap()), 5_000) }
         assertEquals("Could not resolve to a PullRequest with the number of 999.", e.message)
         assertFalse(e.timedOut)
@@ -75,6 +81,14 @@ class GitHubApiTest {
         server.stop(0)
         val mixed = """{"errors":[{"type":"NOT_FOUND","message":"a"},{"message":"b"}]}"""
         assertTrue("one untyped error is enough", fails { serve(200 to mixed).graphql("{}", 5_000) }.timedOut)
+        server.stop(0)
+        // measured on rl-thread-test#1 (2026-12-01): two Viewed ticks in one call, one on a path not in the PR
+        val partly = """{"data":{"m0":{"pullRequest":{"id":"PR_kwDOVPuvWc8AAAABJW6xFw"}},"m1":null},"errors":[{"type":"UNPROCESSABLE","path":["m1"],"locations":[{"line":1,"column":116}],"message":"Filepath must be part of pull request"}]}"""
+        assertTrue("an id came back beside the error: it ran", fails { serve(200 to partly).graphql("{}", 5_000) }.timedOut)
+        server.stop(0)
+        // measured the same day: a read of a missing PR answers an object of nulls, nothing came back, so a refusal
+        val missing = """{"data":{"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","path":["repository","pullRequest"],"locations":[{"line":1,"column":64}],"message":"Could not resolve to a PullRequest with the number of 999."}]}"""
+        assertFalse("an object of nulls is no answer", fails { serve(200 to missing).graphql("{}", 5_000) }.timedOut)
     }
 
     @Test
@@ -146,6 +160,7 @@ class GitHubApiTest {
         val e = fails { api("http://127.0.0.1:$port").graphql("{}", 5_000) }
         assertEquals("Can't reach github.com", e.message)
         assertFalse(e.timedOut)
+        assertTrue("never sent: trying later may work", e.unsent)
     }
 
     @Test
@@ -274,7 +289,72 @@ class GitHubApiTest {
                 val e = assertThrows(CliException::class.java) { GitHubApi("github.example", "t", http = http).get("repos/acme/shop", 5_000) }
                 assertEquals(said, e.message)
                 assertFalse(answer, e.timedOut)
+                assertTrue(answer, e.unsent)
             }
         }
+    }
+
+    /** One call says whether origin is a fork and names its parent; null when it isn't one (measured shapes, 2026-11-30). */
+    @Test
+    fun `a fork names its parent, one it can't read is null, and a repository that isn't a fork has none`() {
+        val api = serve(200 to """{"data":{"repository":{"isFork":true,"parent":{"nameWithOwner":"github-education-resources/GitHubGraduation-2022"}}}}""",
+            200 to """{"data":{"repository":{"isFork":true,"parent":null}}}""", 200 to """{"data":{"repository":{"isFork":false,"parent":null}}}""")
+        val client = GitHubClient(api, GitHubRepo("vatsarishabh22", "GitHubGraduation-2022"))
+        assertEquals(Fork("vatsarishabh22/GitHubGraduation-2022", "github-education-resources/GitHubGraduation-2022"), client.fork())
+        assertEquals(Fork("vatsarishabh22/GitHubGraduation-2022", null), client.fork())
+        assertEquals(null, client.fork())
+    }
+
+    /** A token revoked mid-review: gh's token is read again once on a 401, and the call sent once more with it. */
+    @Test
+    fun `a 401 is sent once more with gh's token now, and said when the token didn't change`() {
+        val bad = """{"message":"Bad credentials"}"""
+        var now = "t2"
+        serve(401 to bad, 200 to """{"data":{"x":1}}""", 401 to bad, 401 to bad)
+        val root = "http://127.0.0.1:${server.address.port}"
+        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), reread = { _ -> now })
+        assertEquals(1, api.graphql(graphqlBody("query{x}", emptyMap()), 5_000).get("x").asInt)
+        assertEquals(listOf("bearer $token", "bearer t2"), auth.toList())
+        now = "t2" // gh still has the token GitHub refused: said once, never sent again
+        assertEquals("Bad credentials", fails { api.graphql(graphqlBody("query{x}", emptyMap()), 5_000) }.message)
+        assertEquals(3, auth.size)
+    }
+
+    /** Two calls refused at once after a sign-in: the second finds the token already swapped by the first and still re-sends. */
+    @Test
+    fun `two calls refused at once both re-send with the new token`() {
+        val retried = java.util.concurrent.CountDownLatch(1)
+        val refusals = java.util.concurrent.atomic.AtomicInteger()
+        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = java.util.concurrent.Executors.newCachedThreadPool().also { pool = it }
+            createContext("/") { x ->
+                x.requestBody.readAllBytes(); val bearer = x.requestHeaders.getFirst("Authorization"); auth += bearer
+                // the second refusal waits until the first call's re-send arrived, so it finds the token swapped
+                val (status, body) = if (bearer == "bearer $token") { if (refusals.incrementAndGet() == 2) retried.await(5, java.util.concurrent.TimeUnit.SECONDS); 401 to "{}" }
+                    else { retried.countDown(); 200 to """{"data":{"x":1}}""" }
+                x.sendResponseHeaders(status, body.length.toLong()); x.responseBody.use { it.write(body.toByteArray()) }
+            }
+            start()
+        }
+        val root = "http://127.0.0.1:${server.address.port}"
+        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), reread = { _ -> "t2" })
+        val answers = Collections.synchronizedList(mutableListOf<Int>())
+        listOf(thread { answers += api.graphql("{}", 5_000).get("x").asInt }, thread { answers += api.graphql("{}", 5_000).get("x").asInt }).forEach { it.join() }
+        assertEquals(listOf(1, 1), answers)
+        assertEquals(2, auth.count { it == "bearer t2" })
+    }
+
+    /** Spec rule 7: the re-read and the re-send wait within the call's one limit, never a new one. */
+    @Test
+    fun `a 401's token re-read gets only the call's time left, and one that outlasts it is said, never sent again`() {
+        serve(401 to """{"message":"Bad credentials"}""", 200 to """{"data":{"x":1}}""")
+        val root = "http://127.0.0.1:${server.address.port}"
+        var given = 0
+        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), reread = { left -> given = left; Thread.sleep(3_500); "t2" })
+        val e = fails { api.graphql("{}", 3_000) }
+        assertTrue("the re-read is told the time left, $given ms", given in 1..3_000)
+        assertEquals("Bad credentials", e.message)
+        assertFalse("nothing happened on GitHub", e.timedOut)
+        assertEquals(1, auth.size)
     }
 }
