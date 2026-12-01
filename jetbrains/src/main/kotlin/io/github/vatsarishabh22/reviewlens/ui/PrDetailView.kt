@@ -94,7 +94,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         }
         target.pr?.let { pr ->
             checksLabel.text = ""
-            background(project, "Loading checks for ${ReviewTarget.refOf(pr.number)}", { ReviewHosts.of(git)?.let { ReviewHosts.onRepositoryOf(git, it, target.target) }?.checks(pr.number) ?: Checks(ChecksState.NONE) }, current = { opened == opening }) { checks ->
+            background(project, "Loading checks for ${ReviewTarget.refOf(pr.number)}", { ReviewHosts.of(git)?.let { ReviewHosts.onRepositoryOf(git, it, target.target) }?.checks?.checks(pr.number) ?: Checks(ChecksState.NONE) }, current = { opened == opening }) { checks ->
                 checksLabel.text = checks.text
                 checksLabel.foreground = when (checks.state) {
                     ChecksState.FAILING -> ReviewColors.del

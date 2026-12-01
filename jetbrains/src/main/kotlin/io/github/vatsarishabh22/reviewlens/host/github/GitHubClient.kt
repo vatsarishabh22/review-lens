@@ -15,7 +15,7 @@ data class GitHubRepo(val owner: String, val name: String) {
 }
 
 /** GitHub over its API ([api]), for [repo]: the listed repository ([ReviewHosts.forList]), or a review's own ([on]). */
-class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : ReviewHost, ViewedSync {
+class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : ReviewHost, ThreadSync, FinishSync, ChecksSource, ViewedSync {
     override val name = "GitHub"
     override val repository get() = repo.path
     override val server get() = api.host
@@ -23,6 +23,9 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
     override fun on(repository: String): ReviewHost = (GitHubRepo.of(repository) ?: throw CliException("$repository isn't a GitHub repository"))
         .let { if (it == repo) this else GitHubClient(api, it) }
 
+    override val threads: ThreadSync get() = this
+    override val finish: FinishSync get() = this
+    override val checks: ChecksSource get() = this
     override val viewed: ViewedSync get() = this
 
     override fun headRef(number: Int) = "pull/$number/head"

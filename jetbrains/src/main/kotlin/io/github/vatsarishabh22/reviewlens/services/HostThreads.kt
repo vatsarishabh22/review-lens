@@ -59,7 +59,7 @@ class HostThreads internal constructor(
         val ticket = ticket()
         val target = review() ?: return
         val number = target.prNumber ?: return
-        keep(target, ticket, fetch(number), null)
+        keep(target, ticket, fetch(number).getOrNull(), null)
     }
 
     /**
@@ -71,11 +71,12 @@ class HostThreads internal constructor(
         val ticket = ticket()
         val target = review() ?: return false
         val number = target.prNumber ?: return false
-        val read = runCatching { host().reviewSlot(number) }.onFailure { thisLogger().info("Host pending review not read", it) }
+        // a host without Finish has no slot to read, one without threads none to fetch: neither is a failed read
+        val read = runCatching { host().finish?.reviewSlot(number) }.onFailure { thisLogger().info("Host pending review not read", it) }
         val fetched = fetch(number)
-        val current = keep(target, ticket, fetched, read.getOrNull())
-        if (current && fetched != null) changed()
-        return current && read.isSuccess && fetched != null
+        val current = keep(target, ticket, fetched.getOrNull(), read.getOrNull())
+        if (current && fetched.getOrNull() != null) changed()
+        return current && read.isSuccess && fetched.isSuccess
     }
 
     private var started = 0L
@@ -113,15 +114,16 @@ class HostThreads internal constructor(
     fun resolve(thread: ReviewThread, resolved: Boolean, failed: (Throwable) -> Unit) =
         write(thread.id, if (resolved) "Resolving…" else "Unresolving…", failed) { it.resolveThread(thread.id, resolved) }
 
-    private fun fetch(number: Int): List<ReviewThread>? =
-        runCatching { host().reviewThreads(number) }.onFailure { thisLogger().info("Host review threads not loaded", it) }.getOrNull()
+    /** The review's threads, null inside when the host keeps none (so they stay "not read" and your posted drafts keep showing); a failure when the read failed. */
+    private fun fetch(number: Int): Result<List<ReviewThread>?> =
+        runCatching { host().threads?.reviewThreads(number) }.onFailure { thisLogger().info("Host review threads not loaded", it) }
 
     /** One write per thread or comment at a time: a second, while the first is on its way, is refused with why. */
-    private fun write(id: String, saying: String, failed: (Throwable) -> Unit, call: (ReviewHost) -> Unit) {
+    private fun write(id: String, saying: String, failed: (Throwable) -> Unit, call: (ThreadSync) -> Unit) {
         writing.putIfAbsent(id, saying)?.let { return failed(IllegalStateException("It is still ${it.lowercase().removeSuffix("…")}: wait for that to finish.")) }
         changed()
         pool {
-            val sent = runCatching { call(host()) }
+            val sent = runCatching { host().let { h -> call(h.threads ?: throw CliException("${h.name} keeps no threads here")) } }
             reload()
             onEdt {
                 writing -= id
