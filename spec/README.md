@@ -138,7 +138,8 @@ would send two Commented PRs round in circles), unless it has commits since; so 
 balloon waits for the list that ending the review loads (about a second), so the link comes from today's list, even
 after a restart that never showed it; a list that fails, or takes over 5 s, gives the balloon without the link, never no
 balloon. The link opens that PR's detail, never its review: Start review there says what it parks before it does; a
-click once another review began, or on a PR no longer listed, does nothing. Nothing left, no link; Exit offers none, nor
+click once another review began does nothing, and on a PR the list no longer shows (switched to another repository)
+says so. Nothing left, no link; Exit offers none, nor
 does a Finish whose parked work needs a hand (that warning shows at once).
 
 ### Forks
@@ -191,8 +192,10 @@ host") reads "can see" on the listed repository and "can push" on `origin`: in a
 A PR from a repository other than `origin`'s keeps that repository in its target (`target.repo`, its full path, and
 `base` the base branch's bare name), so the review reads the same base however the remotes change later, and its
 threads, Viewed and Finish name that repository whatever the list shows now (a switch, an `upstream` added, a lookup
-that failed; a target without `repo` is origin's, and with no `origin` left to name one its calls are refused, never
-sent to the listed repository, whose same number is another PR); its base and
+that failed; a target without `repo` is origin's and keeps origin's full path when listed (`target.origin`), and when
+`origin` names none, or another since (`gh repo fork --remote` points it at your fork), its calls and fetches are
+refused, never sent to the repository `origin` names now, whose same number is another PR; a target saved without
+`origin` follows origin as before); its base and
 stack parent are fetched into private refs, never `refs/remotes/origin/*`, which belong to the fork (measured on a fork
 3 commits behind its parent: a base from `origin` showed those 3 commits as the PR's, 5 for its 2). One outside
 origin's repository (see [The state](#the-state)) also has a code in its key, so adding an `upstream` or a switch never
@@ -214,7 +217,7 @@ Every editor keeps these rules, so no two of them can undo each other:
 | 3 | **A background answer lands only on what it was asked for**, if that is still on screen (the page as opened, the review, its scope, the list); of two reads of one thing, the one started last wins. | A late answer never lands on the next PR, review or list. |
 | 4 | **A saved file is replaced whole** (written beside it, then moved over it). | A reader never sees half a file. |
 | 5 | **What Finish posts is frozen while it posts**: changing a draft meanwhile is refused with a notice, the text kept. | A draft is posted as it is marked, never posted again. |
-| 6 | **Every failure is said**: in place for a click, and once per session for the Viewed sync: "sent when it is back" when the host couldn't be reached or didn't answer, the host's own reason when it said no, as trying again won't help. | Nothing fails in silence. |
+| 6 | **Every failure is said**: in place for a click, and once per session for the Viewed sync: "sent when it is back" when the host couldn't be reached or didn't answer, with the step to take when the call never left (an old `gh`, a keychain prompt), the host's own reason when it said no or answered what can't be read, as trying again won't help. | Nothing fails in silence. |
 | 7 | **Every call to the host has a time limit**: a read 30 s, a write 60 s (a Viewed tick 20 s, the list's fork lookup 5 s), a token read again after a 401 within the same limit. A write stopped unanswered may still land after any read of it, so a read proves only what landed. Unanswered means no whole answer came back: the limit passed, the answer was cut off or can't be read, or GitHub failed (a 5xx); a call never sent (no connection, a certificate the IDE doesn't trust) and a refusal (a 4xx, or a 200 whose every error has a `type` like `NOT_FOUND`, or the `locations` an error raised before running carries, and no value came back beside it, an object of nulls counting as none, so every write asks for an id; or a write whose answer holds a null with no error at all, measured on a comment on a line outside the diff: `{"addPullRequestReviewThread":{"thread":null}}`; the write's own field null with no error, never seen, can't be read) are not, and change nothing on the host. An error in a 200 with none of them is GitHub's own "may be the result of a timeout", so it is unanswered. Finish's post is read back by the review's id: it is marked posted only when the call that hung was the submit and the review is submitted holding exactly what was sent, and undone only when it is a review Finish started, still pending: deleted by its id, so a call still on its way to it fails. Anything else can't be told: the start hung (a review it may still make has no id to undo by), or the review was adopted (a call landing after the undo would post it). When it can't be told, or an undo itself fails (what it leaves would be adopted and post twice), the drafts stay and the reviewer is told to check the pull request before finishing again. | No step waits on the host forever, and a slow answer never posts a review twice. |
 
 A load's answer from the host, worked out from what was read before asking, is written only if nothing changed the file

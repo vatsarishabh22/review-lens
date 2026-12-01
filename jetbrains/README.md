@@ -127,6 +127,7 @@ finishing. Come back any time: **Resume review** keeps your ticks and drafts.
 |---|---|
 | "Couldn't get pull requests from GitHub · showing branches" | `gh` is missing, signed out or offline. Run `gh auth status`. When GitHub gives a reason (for example "Bad credentials"), the list shows it instead. |
 | "gh didn't answer in 10 s; check for a keychain prompt" | Your keychain may be asking whether `gh` can read its token. Allow it, then try again. |
+| "This review is on *a/b*, but `origin` now names *c/b*" | `origin` was pointed elsewhere mid-review (`gh repo fork --remote` does this). Point it back, or exit the review. |
 | "Pull requests on the parent of this fork" above the list | Your `origin` is a fork, so the list shows its parent's PRs. Click the line to list the fork's own instead; the pick is remembered for this project. |
 | "Pull requests from" above the list | The list shows gh's default (`gh repo set-default`) rather than the fork or its parent, or GitHub hasn't said yet which repository the fork came from (the line greyed until it does). Click the line to switch; "gh's default" forgets your pick. |
 | "Your proxy asks for a password" or "Your proxy refused the connection" | Set the proxy and its password in the IDE's proxy settings (HTTP Proxy). A shell `HTTPS_PROXY` is used only when it is an `http://` proxy and the IDE names none. |
