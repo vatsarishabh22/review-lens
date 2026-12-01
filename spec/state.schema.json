@@ -34,6 +34,10 @@
           "type": "string",
           "description": "The listed repository's full path (owner/repo), only when it isn't origin's; base is then the base branch's bare name, read from refs/review-lens/<key>-into"
         },
+        "origin": {
+          "type": "string",
+          "description": "A PR of origin's own (no repo): origin's full path when it was listed; while origin names another the review's calls are refused (spec/README.md, Forks)"
+        },
         "base": {
           "type": "string"
         }

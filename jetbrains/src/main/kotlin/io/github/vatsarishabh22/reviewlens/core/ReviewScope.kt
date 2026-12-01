@@ -13,7 +13,9 @@ data class ScopeRange(val from: String, val to: String)
  * What is under review: a PR (listed by the host) or a plain remote branch (no host account). [repo] is the listed repository's full path when it isn't `origin`'s (a fork's parent): its
  * [base] is then the branch's bare name, fetched into a private ref, as no `origin/` ref holds it (spec/README.md, Forks).
  */
-data class ReviewTarget(val key: String, val label: String, val prNumber: Int?, val head: String, val base: String, val repo: String? = null) {
+data class ReviewTarget(val key: String, val label: String, val prNumber: Int?, val head: String, val base: String, val repo: String? = null,
+                        /** For a PR of origin's own (no [repo]): origin's repository when it was listed, so a review never follows origin moved. */
+                        val origin: String? = null) {
     /** The base branch's name on its repository (`main`). */
     val baseBranch get() = if (repo == null) base.removePrefix("${GitClient.REMOTE}/") else base
 
@@ -41,8 +43,8 @@ data class ReviewTarget(val key: String, val label: String, val prNumber: Int?, 
 
         // [key] names the state file `.git/review-lens/<key>.json`: the pr- and branch- prefixes keep a branch named
         // "active" or "pr-7" from overwriting the review in progress or another PR's state.
-        fun forPr(number: Int, title: String, head: String, base: String, repo: String? = null, server: String? = null) =
-            ReviewTarget(keyOf(number, repo, server), "${refOf(number)} $title", number, head, base, repo)
+        fun forPr(number: Int, title: String, head: String, base: String, repo: String? = null, server: String? = null, origin: String? = null) =
+            ReviewTarget(keyOf(number, repo, server), "${refOf(number)} $title", number, head, base, repo, origin.takeIf { repo == null })
 
         /** [ReviewTarget.base] for [branch]: `origin/<branch>`, or the bare name in another repository ([repo]). */
         fun baseOn(branch: String, repo: String?) = if (repo == null) "${GitClient.REMOTE}/$branch" else branch

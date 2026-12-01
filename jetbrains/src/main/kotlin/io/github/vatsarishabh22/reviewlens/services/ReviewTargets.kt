@@ -44,7 +44,7 @@ class ReviewTargets(
         val parents = StackStore(git).observe(prs, host.repository)
         val repo = listedRepo(git.originUrl(), host.repository)
         val targets = prs.map { pr ->
-            ListedTarget(ReviewTarget.forPr(pr.number, pr.title, pr.head, ReviewTarget.baseOn(pr.base, repo), repo, host.server), pr.title, pr, parents[pr.number])
+            ListedTarget(ReviewTarget.forPr(pr.number, pr.title, pr.head, ReviewTarget.baseOn(pr.base, repo), repo, host.server, host.repository), pr.title, pr, parents[pr.number])
         }
         val byNumber = targets.associateBy { it.pr!!.number }
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }

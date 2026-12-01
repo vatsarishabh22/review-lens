@@ -92,6 +92,26 @@ class GitHubApiTest {
     }
 
     @Test
+    fun `a Viewed tick that comes back without the PR's id is refused, never confirmed`() {
+        // composed: GitHub answered every refused tick measured so far with an error beside it; rule 7 holds without one
+        val nulled = serve(200 to """{"data":{"m0":{"pullRequest":{"id":"PR_1"}},"m1":{"pullRequest":null}}}""")
+        val e = fails { GitHubClient(nulled, GitHubRepo("acme", "shop")).setViewed("PR_1", mapOf("a.py" to true, "b.py" to true)) }
+        assertEquals("GitHub didn't take the Viewed tick on b.py", e.message)
+        assertFalse(e.timedOut)
+        server.stop(0)
+        GitHubClient(serve(200 to """{"data":{"m0":{"pullRequest":{"id":"PR_1"}}}}"""), GitHubRepo("acme", "shop")).setViewed("PR_1", mapOf("a.py" to true))
+    }
+
+    @Test
+    fun `a read refused beside the viewer's login is a refusal, the login being no sign the read ran`() {
+        // composed: the list and threads queries ask viewer{login}; an org's SAML refusal of the repository beside it
+        val saml = """{"data":{"viewer":{"login":"me"},"repository":null},"errors":[{"type":"FORBIDDEN","path":["repository"],"locations":[{"line":1,"column":30}],"message":"Resource protected by organization SAML enforcement."}]}"""
+        val e = fails { serve(200 to saml).graphql("{}", 5_000) }
+        assertFalse(e.timedOut)
+        assertEquals("Resource protected by organization SAML enforcement.", e.message)
+    }
+
+    @Test
     fun `the API roots on github_com, a data residency tenant and an Enterprise server`() {
         assertEquals("https://api.github.com" to "https://api.github.com/graphql", apiRoots("github.com"))
         assertEquals("https://api.acme.ghe.com" to "https://api.acme.ghe.com/graphql", apiRoots("acme.ghe.com"))

@@ -50,15 +50,19 @@ object ReviewHosts {
     fun forReview(git: GitClient, target: ReviewTarget): ReviewHost = onRepositoryOf(git, required(git), target)
 
     /**
-     * [host] naming [target]'s repository: its own, else origin's. None to name (origin removed, renamed or a local path
-     * since the review started) is refused, never the last pick in its place: that may be the listed parent, whose #7 is
-     * another pull request.
+     * [host] naming [target]'s repository: its own, else origin's. Origin naming none (removed, renamed or a local path
+     * since the review started), or another than when the PR was listed (`gh repo fork --remote` points it at your fork),
+     * is refused, never followed: that repository's #7 is another pull request.
      */
-    fun onRepositoryOf(git: GitClient, host: ReviewHost, target: ReviewTarget): ReviewHost =
-        host.on(repositoryOf(git, target) ?: throw CliException("Can't tell which repository this review is on: `origin` no longer names one"))
+    fun onRepositoryOf(git: GitClient, host: ReviewHost, target: ReviewTarget): ReviewHost {
+        target.repo?.let { return host.on(it) }
+        val now = git.originUrl()?.let(::remotePath) ?: throw CliException("Can't tell which repository this review is on: `origin` no longer names one")
+        target.origin?.takeUnless { it.equals(now, ignoreCase = true) }?.let { throw CliException("This review is on $it, but `origin` now names $now: point `origin` back to $it, or exit the review") }
+        return host.on(now)
+    }
 
-    /** The repository [target] is in (`acme/shop`): its own, else origin's; null for a local-path origin. */
-    fun repositoryOf(git: GitClient, target: ReviewTarget): String? = target.repo ?: git.originUrl()?.let(::remotePath)
+    /** The repository [target] is in (`acme/shop`): its own, else origin's when listed, else origin's now; null for a local-path origin. */
+    fun repositoryOf(git: GitClient, target: ReviewTarget): String? = target.repo ?: target.origin ?: git.originUrl()?.let(::remotePath)
 
     /** No host for [git]: the reason the last pick found (an old `gh`), else sign in. */
     fun notSignedIn(git: GitClient) = noHost(picked[git.root]?.why)

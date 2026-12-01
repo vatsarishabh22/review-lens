@@ -15,6 +15,8 @@ class HostThreadsTest {
     private val calls = mutableListOf<String>()
     private var refuse: String? = null
     private var number: Int? = 7
+    /** The PR's repository when it isn't origin's: origin's #7 and the parent's #7 are two reviews. */
+    private var repo: String? = null
     private var answer: List<ReviewThread>? = emptyList()
     private var slot: ReviewSlot? = null
     /** What happens while the host is still answering: the reviewer may move on to another review. */
@@ -44,7 +46,31 @@ class HostThreadsTest {
         }
     }
 
-    private fun threads() = HostThreads({ host }, { number }, { it() }, { it() }).also { threads = it }
+    private fun review() = number?.let { ReviewTarget.forPr(it, "t", "h", ReviewTarget.baseOn("main", repo), repo, "github.com") }
+    private fun threads() = HostThreads({ host }, ::review, { it() }, { it() }).also { threads = it }
+
+    @Test
+    fun `the threads read for one #7 never show on another repository's #7, even when its read fails`() {
+        answer = listOf(thread)
+        val t = threads()
+        t.load()
+        assertEquals(listOf(thread), t.threads)
+        repo = "acme/parent"
+        answer = null // the parent's #7 can't be read
+        t.load()
+        assertNull("the fork's #7 threads aren't the parent's #7's", t.threads)
+        repo = null
+        assertEquals("back on the first #7, its threads are still there", listOf(thread), t.threads)
+        answer = listOf(thread)
+        val forks = GitHubSlot("PR_fork7", "h", null, false).also { slot = it }
+        assertTrue(t.reload())
+        repo = "acme/parent"
+        assertNull("nor its pending-review slot", t.slot)
+        repo = null
+        assertEquals(forks, t.slot)
+        whileReading = { repo = "acme/parent" } // the reviewer moves to the parent's #7 while the fork's #7 is read
+        assertFalse("a read of the #7 left behind is no read of the one under way", t.reload())
+    }
     private val comment = ThreadComment("me", "old", id = "C1", canEdit = true, canDelete = true, mine = true)
     private val thread = ReviewThread("T1", "a.py", 3, 3, false, "h", false, null, "u", true, listOf(comment))
 
@@ -166,7 +192,7 @@ class HostThreadsTest {
     @Test
     fun `a second write to a thread while the first is on its way is refused with why, and the first lands`() {
         val held = mutableListOf<() -> Unit>()
-        threads = HostThreads({ host }, { number }, { held += it }, { it() })
+        threads = HostThreads({ host }, ::review, { held += it }, { it() })
         val failures = mutableListOf<String>()
         threads.resolve(thread, true) { failures += it.message.orEmpty() }
         threads.resolve(thread, false) { failures += it.message.orEmpty() }

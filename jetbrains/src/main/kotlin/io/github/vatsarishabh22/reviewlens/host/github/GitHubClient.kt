@@ -64,7 +64,9 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
     /** Ticks or unticks files on GitHub in one call (private to the viewer; nobody is notified). */
     override fun setViewed(reviewId: String, ticks: Map<String, Boolean>) {
         // ticks go one call at a time (HostViewed): a call that hangs must not hold back the ones after it
-        if (ticks.isNotEmpty()) write(viewedBody(reviewId, ticks), VIEWED_TIMEOUT_MS)
+        if (ticks.isEmpty()) return
+        val answer = write(viewedBody(reviewId, ticks), VIEWED_TIMEOUT_MS)
+        ticks.keys.forEachIndexed { i, path -> id(made(answer, "m$i.pullRequest", "GitHub didn't take the Viewed tick on $path")) }
     }
 
     /** The PR's id and latest push, and your own pending review on it (started on github.com or anywhere else), if any. */

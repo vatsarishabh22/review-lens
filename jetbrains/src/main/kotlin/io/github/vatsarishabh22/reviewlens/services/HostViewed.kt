@@ -145,9 +145,14 @@ class HostViewed internal constructor(
         if (!failureShown.compareAndSet(false, true)) return // the pool's send and a load can fail at once
         thisLogger().info("Host viewed sync failed", failure.error)
         val name = failure.host
-        val refused = (failure.error as? CliException)?.let { !it.timedOut && !it.unsent } ?: false
-        if (refused) warn("$name didn't take your viewed ticks", "${failure.error.message.orEmpty().trimEnd('.')}. They are kept on this laptop.")
-        else warn("Can't reach $name right now", "Your viewed ticks are kept on this laptop and sent when $name is back.")
+        val e = failure.error
+        val reason = e.message.orEmpty().trimEnd('.').ifEmpty { "$name gave no reason" }
+        // an answer that isn't a CliException (one the parse refused) still came back: trying again won't change it
+        when {
+            e !is CliException || (!e.timedOut && !e.unsent) -> warn("$name didn't take your viewed ticks", "$reason. They are kept on this laptop.")
+            // never sent: the reason (an old gh, a keychain prompt, no network) is the step to take
+            else -> warn("Can't reach $name right now", "${if (e.unsent) "$reason. " else ""}Your viewed ticks are kept on this laptop and sent when $name is back.")
+        }
     }
 
     companion object {

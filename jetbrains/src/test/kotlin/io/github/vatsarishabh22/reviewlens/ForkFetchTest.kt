@@ -177,6 +177,24 @@ class ForkFetchTest {
     }
 
     @Test
+    fun `a review on origin's own PR is refused once origin names another repository, never sent there`() {
+        val one = object : ReviewHost by listing("me/shop") { override fun openPullRequests() = listOf(PullRequest(7, "t", "feat", "abc", "main", Person("a", "A"))) }
+        val listed = ReviewTargets(work, { Pick(one) }).list().targets.single().target
+        assertEquals("origin's own PR keeps origin's path when listed", null to "me/shop", listed.repo to listed.origin)
+        assertEquals("me/shop", ReviewHosts.onRepositoryOf(work, listing("acme/shop"), listed).repository)
+        git(work.root, "remote", "set-url", "origin", "git@fakehost:acme/shop") // `gh repo fork --remote`, the other way round
+        val e = assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, listing("acme/shop"), listed) }
+        assertEquals("This review is on me/shop, but `origin` now names acme/shop: point `origin` back to me/shop, or exit the review", e.message)
+        assertFalse("nothing was sent", e.timedOut)
+        val fetch = assertThrows(CliException::class.java) { ReviewSession(work) { ReviewHosts.onRepositoryOf(work, listing("acme/shop"), it) }.load(listed) }
+        assertEquals("nor is its head fetched from the repository origin names now", e.message, fetch.message)
+        assertEquals("its stack notes stay on the repository it was listed on", "me/shop", ReviewHosts.repositoryOf(work, listed))
+        val saved = ReviewTarget.forPr(7, "t", "feat", "origin/main") // saved before origin was kept: follows origin, as it did
+        assertEquals("acme/shop", ReviewHosts.onRepositoryOf(work, listing("me/shop"), saved).repository)
+        assertEquals("another repository's PR keeps no origin", null, ReviewTarget.forPr(7, "t", "feat", "main", "acme/shop", "github.com", "me/shop").origin)
+    }
+
+    @Test
     fun `offline, a review reads the stack the last list saw only when that list was of its repository`() {
         fun pr(n: Int, commits: List<String>) = PullRequest(n, "t", "b$n", commits.last(), "main", Person("a", "A"), commits = commits)
         StackStore(work).observe(listOf(pr(6, listOf("a")), pr(7, listOf("a", "b"))), "acme/shop") // the parent's #7 sits on its #6

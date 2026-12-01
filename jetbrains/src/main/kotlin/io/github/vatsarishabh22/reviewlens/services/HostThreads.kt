@@ -21,26 +21,27 @@ import java.util.concurrent.CopyOnWriteArrayList
 @Service(Service.Level.PROJECT)
 class HostThreads internal constructor(
     private val host: () -> ReviewHost,
-    /** The review under way's number on the host, or null (none, or a branch review). */
-    private val number: () -> Int?,
+    /** The PR under review, or null (none, or a branch review). */
+    private val review: () -> ReviewTarget?,
     private val pool: (() -> Unit) -> Unit,
     private val onEdt: (() -> Unit) -> Unit,
 ) {
     constructor(project: Project) : this(
         host = { ReviewService.of(project).let { r -> ReviewHosts.forReview(r.git ?: throw CliException("No review in progress"), r.meta?.target ?: throw CliException("No review in progress")) } },
-        number = { ReviewService.of(project).meta?.target?.prNumber },
+        review = { ReviewService.of(project).meta?.target?.takeIf { it.prNumber != null } },
         pool = { ApplicationManager.getApplication().executeOnPooledThread(it) },
         onEdt = { ApplicationManager.getApplication().invokeLater(it, project.disposed) },
     )
 
     /** Everyone's threads on the review, read at load; null for a branch review or when the host didn't answer. */
-    val threads: List<ReviewThread>? get() = threadsRead?.takeIf { it.first == number() }?.second
+    val threads: List<ReviewThread>? get() = threadsRead?.takeIf { it.first == review()?.key }?.second
     /** The viewer's slot as Finish review last read it; null when it wasn't read or the host didn't answer. */
-    val slot: ReviewSlot? get() = slotRead?.takeIf { it.first == number() }?.second
+    val slot: ReviewSlot? get() = slotRead?.takeIf { it.first == review()?.key }?.second
 
-    // each answer carries the PR it was read for, so one never shows for another and a failed read needn't clear it
-    @Volatile private var threadsRead: Pair<Int, List<ReviewThread>>? = null
-    @Volatile private var slotRead: Pair<Int, ReviewSlot>? = null
+    // each answer carries the key of the PR it was read for (origin's #7 and a parent's #7 are two), so one never shows
+    // for another and a failed read needn't clear it
+    @Volatile private var threadsRead: Pair<String, List<ReviewThread>>? = null
+    @Volatile private var slotRead: Pair<String, ReviewSlot>? = null
 
     private val writing = ConcurrentHashMap<String, String>()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
@@ -56,8 +57,9 @@ class HostThreads internal constructor(
     /** At load: the review's threads, or none. The loader redraws; runs the host's CLI: off EDT. */
     fun load() {
         val ticket = ticket()
-        val number = number() ?: return
-        keep(number, ticket, fetch(number), null)
+        val target = review() ?: return
+        val number = target.prNumber ?: return
+        keep(target, ticket, fetch(number), null)
     }
 
     /**
@@ -67,10 +69,11 @@ class HostThreads internal constructor(
      */
     fun reload(): Boolean {
         val ticket = ticket()
-        val number = number() ?: return false
+        val target = review() ?: return false
+        val number = target.prNumber ?: return false
         val read = runCatching { host().reviewSlot(number) }.onFailure { thisLogger().info("Host pending review not read", it) }
         val fetched = fetch(number)
-        val current = keep(number, ticket, fetched, read.getOrNull())
+        val current = keep(target, ticket, fetched, read.getOrNull())
         if (current && fetched != null) changed()
         return current && read.isSuccess && fetched != null
     }
@@ -83,16 +86,16 @@ class HostThreads internal constructor(
     private fun ticket() = synchronized(this) { ++started }
 
     /**
-     * Writes what read [ticket] got for PR [number] only while that PR is still the review under way (an answer that
+     * Writes what read [ticket] got for PR [target] only while that PR is still the review under way (an answer that
      * lands after the reviewer moved on is dropped), and only when no read started after it was written already (two
      * reads of one PR, a Finish check and the one after an edit, land in either order). The threads and the slot each
      * keep their own newest: a newer read that brought only one of them never drops the other from an older read that
      * brought it. One lock for every write. True while the PR is the one under way: a read overtaken still read it fine.
      */
-    private fun keep(number: Int, ticket: Long, threads: List<ReviewThread>?, slot: ReviewSlot?): Boolean = synchronized(this) {
-        (number() == number).also { current ->
-            if (current && threads != null && ticket > threadsWritten) { threadsRead = number to threads; threadsWritten = ticket }
-            if (current && slot != null && ticket > slotWritten) { slotRead = number to slot; slotWritten = ticket }
+    private fun keep(target: ReviewTarget, ticket: Long, threads: List<ReviewThread>?, slot: ReviewSlot?): Boolean = synchronized(this) {
+        (review()?.key == target.key).also { current ->
+            if (current && threads != null && ticket > threadsWritten) { threadsRead = target.key to threads; threadsWritten = ticket }
+            if (current && slot != null && ticket > slotWritten) { slotRead = target.key to slot; slotWritten = ticket }
         }
     }
 

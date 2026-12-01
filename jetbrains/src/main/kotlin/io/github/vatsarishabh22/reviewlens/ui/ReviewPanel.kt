@@ -152,10 +152,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         listing?.targets?.find { it.pr?.number == number }?.let(::openDetail)
     }
 
-    /** Opens the detail of the PR keyed [key], when the last listing has it: a Finish's next PR, never another repository's. */
-    fun openKeyed(key: String) {
-        listing?.targets?.find { it.target.key == key }?.let(::openDetail)
-    }
+    /** Opens the detail of the PR keyed [key] when the last listing has it (a Finish's next PR, never another repository's); false when it hasn't. */
+    fun openKeyed(key: String): Boolean = listing?.targets?.find { it.target.key == key }?.also(::openDetail) != null
 
     private fun openDetail(listed: ListedTarget) {
         detail.open(git ?: return, listed, progress[listed.target.key], list.stacked(listed), list.ownFiles(listed))

@@ -182,7 +182,8 @@ private const val NEXT_WAIT_MS = 5_000
 private fun nextAction(project: Project, next: ListedTarget): AnAction = NotificationAction.createSimpleExpiring("Review ${next.target.ref} next →") {
     if (ReviewService.of(project).isActive) return@createSimpleExpiring
     ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate(null)
-    ReviewPanel.of(project)?.openKeyed(next.target.key)
+    if (ReviewPanel.of(project)?.openKeyed(next.target.key) == false)
+        notify(project, "${next.target.ref} isn't in the list shown now", "The list shows another repository: switch it back to open ${next.target.ref}.")
 }
 
 /** After a checkout outside the IDE's own git calls, by the step holding [claim]: reload changed files and the changes view, then the review. */

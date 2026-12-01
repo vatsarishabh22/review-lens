@@ -74,7 +74,8 @@ class GitHubApi(
             e.isJsonArray -> e.asJsonArray.any(::valued)
             else -> true
         }
-        return valued(answer.get("data"))
+        // the viewer's login answers whatever happened to the operation, so it never says the operation ran
+        return answer.get("data")?.takeIf { it.isJsonObject }?.asJsonObject?.entrySet()?.any { (k, v) -> k != "viewer" && valued(v) } ?: false
     }
 
     /**

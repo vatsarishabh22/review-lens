@@ -1,6 +1,7 @@
 package io.github.vatsarishabh22.reviewlens
 
 import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.host.noHost
 import io.github.vatsarishabh22.reviewlens.services.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,9 +84,14 @@ class HostViewedTest {
         failing(CliException("Could not resolve to a repository with the name 'acme/shop'."))
         failing(CliException("Can't reach github.com", unsent = true))
         failing(CliException("GitHub didn't answer in 20 s", timedOut = true))
+        failing(noHost("Update gh to 2.17 or later to reach GitHub"))
+        HostViewed({ host(object : ViewedSync by viewedSync { override fun viewedStates(number: Int) = throw IllegalArgumentException("GitHub did not return this pull request") }) },
+            { it() }, { t, x -> said += "$t | $x" }).fold(git, pr, listOf(a, b))
         assertEquals(listOf("your code host didn't take your viewed ticks | Could not resolve to a repository with the name 'acme/shop'. They are kept on this laptop.",
+            "Can't reach your code host right now | Can't reach github.com. Your viewed ticks are kept on this laptop and sent when your code host is back.",
             "Can't reach your code host right now | Your viewed ticks are kept on this laptop and sent when your code host is back.",
-            "Can't reach your code host right now | Your viewed ticks are kept on this laptop and sent when your code host is back."), said)
+            "Can't reach your code host right now | Update gh to 2.17 or later to reach GitHub. Your viewed ticks are kept on this laptop and sent when your code host is back.",
+            "your code host didn't take your viewed ticks | GitHub did not return this pull request. They are kept on this laptop."), said)
     }
 
     /** A load that is the newest: what the host said is kept at once. */
