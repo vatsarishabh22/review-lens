@@ -38,13 +38,13 @@ ui ─▶ services ─▶ host ─▶ core        host/github ─▶ core   (onl
 
 | Layer (package) | Files | Owns |
 |---|---|---|
-| **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (the server and repository every call names, list, head ref, threads, slot, one-call Finish, checks, optional Viewed sync) and its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
+| **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (the server and repository every call names, the same account on another repository, list, head ref, threads, slot, one-call Finish, checks, optional Viewed sync) and its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
 | | `ReviewLifecycle` | Park → check out `review/<key>` → exit and restore. `active.json` |
 | | `ReviewMeta` | One PR's state, `<key>.json`: range, scope label, viewed blobs, unsent ticks, drafts, impact ticks; the viewed merge |
 | | `ReviewScope` | Commit pick → `ScopeRange(from, to)` and its label; state keys |
 | | `ReviewComments`, `Remarks` | Drafts, the outbox Finish posts, suggestion blocks; the Comments tab's rows and filters |
 | | `GitClient`, `Cli`, `GitParsers` | Thin `git` wrapper and its output parsers |
-| | `ReviewThreads`, `Stacks`, `StackStore` | Threads as the host gives them; a PR's stack and where it is kept |
+| | `ReviewThreads`, `Stacks`, `StackStore`, `ListedPick` | Threads as the host gives them; a PR's stack and where it is kept; a fork's pick of the listed repository |
 | **Host** `host/` | `ReviewHosts` | Picks `origin`'s host ([spec/gitlab.md](../spec/gitlab.md)): the only file that imports a host's package |
 | | `github/GitHubClient`, `github/GitHubApi`, `github/GitHubWire` | GitHub's host: its calls, the HTTPS transport (one bounded `send`; the JDK client, which never re-sends a write), its Finish rules (`GitHubSlot`), and its GraphQL and parsers |
 | **Services** `services/` | `ReviewSession` | Fetch a target (a PR via the host's head ref, or a branch), start or re-scope a review |

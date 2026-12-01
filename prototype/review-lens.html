@@ -463,7 +463,7 @@ div.cm-row .jump { text-align: left; }
     <label class="chip-btn" title="Tokens Review Lens can already use">Signed in <select id="opt-signed">
       <option value="cli" selected>gh / glab, both accounts</option><option value="other">gh, example-login only</option><option value="rl">Review Lens, git's account</option><option value="none">nothing</option></select></label>
     <label class="chip-btn" title="Is origin a fork? Its PRs then live on the parent">Fork <select id="opt-fork">
-      <option value="no" selected>origin isn't a fork</option><option value="yes">fork, parent public</option><option value="gone">fork, parent can't be read</option></select></label>
+      <option value="no" selected>origin isn't a fork</option><option value="yes">fork, parent public</option><option value="gone">fork, parent can't be read</option><option value="third">fork, gh set-default names its grandparent</option><option value="failed">fork, lookup gets no answer</option></select></label>
     <label class="chip-btn" title="What example-login may do on origin (vatsarishabh22 can always push)">example-login here <select id="opt-v4">
       <option value="push" selected>can push</option><option value="read">can read</option><option value="none">no access</option></select></label>
     <label class="chip-btn" title="The browser that approves the code, or the token you paste, belongs to example-login"><input type="checkbox" id="opt-wrongbrowser"> Sign-in comes back as example-login</label>
@@ -627,6 +627,8 @@ const whyOf = s => ({ git: `git connects here as this account (${s.by})`, picked
 const SELF = "git.acme.dev";
 // a fork's parent, at a real length (48 characters), and the fork itself (spec/README.md, "Forks")
 const PARENT_REPO = "acme-platform-engineering/invoice-ledger-service", FORK_REPO = "vatsarishabh22/invoice-ledger-service";
+// gh's own choice of a third repository (gh repo set-default on a fork of a fork: the grandparent)
+const THIRD_REPO = "acme-holdings/invoice-ledger-service";
 // your pick of the listed repository in a fork, per sample origin (the list header's switch)
 const LISTED = {};
 const DIRTY = ["M  src/app/modules/payments/refunds.py", "M  tests/test_refunds.py", "?  notes/refunds.md"];
@@ -659,10 +661,11 @@ const fresh = () => ({
 // signed in; else ask once; else sign in, naming the account git connects as
 // what an account may do on ORIGIN: vatsarishabh22 (and rishabh) push, example-login as the scenario bar says
 const access = (s, login) => login === "example-login" ? s.v4 : "push";
-// the listed repository: origin, or in a fork its parent (unless you switched, or the parent can't be read)
-const listedOf = s => s.fork === "no" || !ORIGINS[s.origin] ? "origin" : s.fork === "gone" ? "origin" : LISTED[s.origin] || "parent";
+// the listed repository: origin, or in a fork its parent (unless you switched, or the parent can't be read); your pick
+// while the lookup gets no answer; gh's choice of a third repository until you pick
+const listedOf = s => s.fork === "no" || !ORIGINS[s.origin] ? "origin" : s.fork === "gone" ? "origin" : LISTED[s.origin] || ({ failed: "origin", third: "third" })[s.fork] || "parent";
 const wrapName = n => esc(n).replace("/", "/<wbr>");
-const repoOf = s => s.fork === "no" ? "acme/invoices" : listedOf(s) === "parent" ? PARENT_REPO : FORK_REPO;
+const repoOf = s => s.fork === "no" ? "acme/invoices" : ({ parent: PARENT_REPO, third: THIRD_REPO })[listedOf(s)] || FORK_REPO;
 // "can see" reads the listed repository (a public parent: everyone), "can push" reads origin (spec/README.md, "Forks")
 const sees = (s, login) => listedOf(s) === "parent" ? true : access(s, login) !== "none";
 const pushes = (s, login) => access(s, login) === "push";
@@ -900,8 +903,11 @@ function prList() {
       <div class="stack-sub"><span>Stack of ${stack.length} PRs</span><span>${done} of ${stack.length} reviewed</span></div>
       <div class="stack-bar" aria-label="${done} of ${stack.length} reviewed">${stack.map(pr => `<i class="${listStatus(pr)?.done ? "ok" : pr === next ? "next" : ""}"></i>`).join("")}</div></div>
     <div class="stack-rows"><div class="stack-more up" hidden></div>${stack.map(rail).join("")}<div class="stack-more down" hidden></div></div></div>`;
+  // while the lookup gets no answer the header still names what is listed, unconfirmed
+  const unconfirmed = S.fork === "failed", heading = unconfirmed || listedOf(S) === "third" ? "Pull requests from"
+    : S.fork === "gone" ? "Pull requests on this fork · its parent can't be read" : `Pull requests on ${listedOf(S) === "parent" ? "the parent of this fork" : "this fork"}`;
   const fork = S.fork !== "no" ? `<div class="repo-line" style="position:relative"><button class="acct-btn" data-act="pop" data-pop="repo" title="${esc(repoOf(S))}">
-      ${S.fork === "gone" ? "Pull requests on this fork · its parent can't be read" : `Pull requests on ${listedOf(S) === "parent" ? "the parent of this fork" : "this fork"}`} ▾<b>${wrapName(repoOf(S))}</b></button>${S.pop === "repo" ? repoPop() : ""}</div>` : "";
+      ${heading} ▾<b>${wrapName(repoOf(S))}</b></button>${S.pop === "repo" ? repoPop() : ""}</div>` : "";
   return `${fork}<div class="search">${I.search}<input id="pr-search" placeholder="Search pull requests" aria-label="Search pull requests"></div>
     <div class="section-label">Waiting on you</div>${waiting ? group : ""}${PRS.filter(p => p.requested && !STACK.includes(p.n)).map(p => item(p)).join("")}
     <div class="section-label">Other open</div>${waiting ? "" : group}${PRS.filter(p => !p.requested && !STACK.includes(p.n)).map(p => item(p)).join("")}`;
@@ -1023,11 +1029,15 @@ function acctPop() {
     <button class="item" data-act="token" ${inReview ? "disabled" : ""}>Use a token…</button>
     <button class="item" data-act="signout" ${inReview ? "disabled" : ""}>Sign out of ${esc(acct().login)}</button></div>`;
 }
-// the switch between a fork's parent and the fork itself, remembered per checkout
+// the switch between a fork's parent and the fork itself, remembered per checkout; gh's choice of a third repository
+// beside them, which forgets the pick; while the lookup gets no answer, only what is listed (greyed) and gh's choice.
+// One line per row: the platform's list popup sizes each row for one (two were clipped in the plugin)
 function repoPop() {
-  const item = (v, name, note) => `<button class="item" data-act="repo-use" data-v="${v}" ${S.fork === "gone" && v === "parent" ? "disabled" : ""}><span class="tick">${listedOf(S) === v ? "✓" : ""}</span><span><b class="wrap">${wrapName(name)}</b><div class="who">${note}</div></span></button>`;
-  return `<div class="pop acct-pop" style="width:300px"><div class="pop-label">Pull requests from</div>
-    ${item("parent", PARENT_REPO, S.fork === "gone" ? "The fork's parent can't be read" : "The repository this fork was made from")}${item("origin", FORK_REPO, "This fork (origin)")}</div>`;
+  const item = (v, name, note, off) => `<button class="item" data-act="repo-use" data-v="${v}" ${off ? "disabled" : ""}><span class="tick">${listedOf(S) === v ? "✓" : ""}</span><span><b class="wrap">${wrapName(name)}</b> <span class="who" style="display:inline">${note}</span></span></button>`;
+  const gh = S.fork === "third" ? item("third", THIRD_REPO, "gh's default (gh repo set-default)") : "";
+  const rows = S.fork === "failed" ? item(listedOf(S), repoOf(S), "Fork not looked up yet", true)
+    : item("parent", PARENT_REPO, S.fork === "gone" ? "The fork's parent can't be read" : "The repository this fork was made from", S.fork === "gone") + item("origin", FORK_REPO, "This fork (origin)");
+  return `<div class="pop acct-pop" style="width:300px"><div class="pop-label">Pull requests from</div>${rows}${gh}</div>`;
 }
 // what the panel shows instead of the PR list until an account is picked
 function signIn() {
@@ -1569,7 +1579,9 @@ document.getElementById("ide").addEventListener("click", e => {
       if (t.dataset.login !== S.account) { REMEMBERED[S.origin] = t.dataset.login; decide(S); say(`Reviewing as ${S.account}`, "Remembered for this repository. The list now shows what's waiting on this account."); } break;
     case "signout": S.pop = null; say(`Signed out of ${acct().login}`, "Its token is removed from your IDE's password store."); S.tokens = S.tokens.filter(t => t.login !== S.account); decide(S); S.panel = "list"; break;
     case "noop": break;
-    case "repo-use": S.pop = null; if (t.disabled) break; LISTED[S.origin] = t.dataset.v; decide(S); say(`Pull requests on ${repoOf(S)}`, "Remembered for this project."); break;
+    case "repo-use": S.pop = null; if (t.disabled) break;
+      if (t.dataset.v === "third") delete LISTED[S.origin]; else LISTED[S.origin] = t.dataset.v;
+      decide(S); say(`Pull requests on ${repoOf(S)}`, t.dataset.v === "third" ? "gh's default: your pick is forgotten." : "Remembered for this project."); break;
     case "remotes": say("Opens Git › Manage Remotes", "Paste the repository's URL from GitHub or GitLab; Review Lens picks it up at once."); break;
     case "held-open": say("Opens !148 on GitLab in your browser", "Publish or delete your drafts there, then open Finish review again."); break;
     case "held-resend": S.held = null; S.pop = null; say("Summary sent again", "Posted on !148."); break;
