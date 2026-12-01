@@ -1,5 +1,6 @@
 package io.github.vatsarishabh22.reviewlens
 
+import io.github.vatsarishabh22.reviewlens.core.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -24,6 +25,17 @@ class CliTest {
         assertEquals("the reason survives a caller that rewords from stderr", e.message, e.stderr)
         assertTrue("marked stopped, so a write's caller reads back what it did", e.timedOut)
         assertTrue("stopped at the limit, not after the command", System.currentTimeMillis() - start < 5_000)
+    }
+
+    /** ExecUtil reads a limit of 0 or less as none (measured); one worked out from a deadline can reach 0. */
+    @Test
+    fun `a time limit worked out to 0 or less still stops the command`() {
+        listOf(0, -5).forEach { limit ->
+            val start = System.currentTimeMillis()
+            val e = assertThrows(CliException::class.java) { runCli(dir, jvm, program, "sleep", timeoutMs = limit) }
+            assertTrue("limit $limit: stopped, not waited out", e.timedOut && System.currentTimeMillis() - start < 5_000)
+            assertEquals("the limit used, in ms under a second", "$jvm didn't answer in 1 ms", e.message)
+        }
     }
 
     @Test

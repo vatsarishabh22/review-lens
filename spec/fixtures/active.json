@@ -4,7 +4,8 @@
     "label": "#7 Retry invoice exports when the bucket drops the connection",
     "prNumber": 7,
     "head": "feat/export-retries",
-    "base": "origin/main"
+    "base": "origin/main",
+    "origin": "example-login/invoice-ledger-service"
   },
   "head": "7ea9ca986520dde5e9ba47a75c28bd8d6b8cd838",
   "reviewBranch": "review/pr-7",

@@ -1,6 +1,6 @@
 {
   "rule": "state-key",
-  "about": "The state file's key: `pr-<number>`, or `branch-<name>` without `origin/` and with anything outside [A-Za-z0-9._-] as `_`, so no branch can name another state file.",
+  "about": "The state file's key: `pr-<number>` in origin's repository, `pr-<number>-<code>` in any other (the first 8 hex digits of the SHA-1 of `<host>/<repository path>`, lowercased), or `branch-<name>` without `origin/` and with anything outside [A-Za-z0-9._-] as `_`, so no branch or other repository can name another state file.",
   "cases": [
     {
       "name": "a PR",
@@ -8,6 +8,42 @@
         "pr": 7
       },
       "expect": "pr-7"
+    },
+    {
+      "name": "a PR in another repository has its code",
+      "given": {
+        "pr": 9,
+        "host": "github.com",
+        "repo": "acme-platform-engineering/invoice-ledger-service"
+      },
+      "expect": "pr-9-c1d2479c"
+    },
+    {
+      "name": "the code reads the path in any case",
+      "given": {
+        "pr": 9,
+        "host": "github.com",
+        "repo": "Acme-Platform-Engineering/Invoice-Ledger-Service"
+      },
+      "expect": "pr-9-c1d2479c"
+    },
+    {
+      "name": "two paths that join alike keep apart",
+      "given": {
+        "pr": 7,
+        "host": "gitlab.com",
+        "repo": "my_team/app"
+      },
+      "expect": "pr-7-1194ea87"
+    },
+    {
+      "name": "two paths that join alike keep apart, the other",
+      "given": {
+        "pr": 7,
+        "host": "gitlab.com",
+        "repo": "my/team_app"
+      },
+      "expect": "pr-7-0989e0ae"
     },
     {
       "name": "a branch named active can't overwrite the review in progress",

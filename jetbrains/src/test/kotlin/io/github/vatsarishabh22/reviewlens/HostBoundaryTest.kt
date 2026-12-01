@@ -5,25 +5,17 @@ import org.junit.Test
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Shared code talks to a host only through ReviewHost: the one shared file that may name a host's package is ReviewHost.kt, which picks it. */
+/** GitHub's calls stay bounded; which files may reach a host's package is LayersTest's. */
 class HostBoundaryTest {
-    private val shared = Path.of("src/main/kotlin/io/github/vatsarishabh22/reviewlens")
+    private val github = Path.of("src/main/kotlin/io/github/vatsarishabh22/reviewlens/host/github")
 
     @Test
-    fun `only ReviewHost reaches into a host's package`() {
-        val reaching = Files.list(shared).use { files ->
-            files.filter { it.toString().endsWith(".kt") }
-                .filter { file -> Files.readAllLines(file).any { Regex("^import io\\.github\\.vatsarishabh22\\.reviewlens\\.(github|gitlab)\\.").containsMatchIn(it) } }
-                .map { it.fileName.toString() }.sorted().toList()
-        }
-        assertEquals(listOf("ReviewHost.kt"), reaching)
-    }
-
-    @Test
-    fun `every read from GitHub goes through the one helper that bounds it`() {
-        val calls = Files.readAllLines(shared.resolve("github/GhClient.kt")).filter { "runCli(" in it }.map { it.trim() }
-        // the bounded read helper, and the GraphQL write path with its own limit
-        assertEquals(2, calls.size)
-        check(calls.any { it.startsWith("private fun gh(") && "timeoutMs = timeoutMs" in it })
+    fun `every call to GitHub goes through the one send that bounds it`() {
+        val client = Files.readString(github.resolve("GitHubClient.kt"))
+        assertEquals("the client runs no CLI and opens no connection of its own", listOf(false, false), listOf("runCli(" in client, "HttpClient" in client))
+        val api = Files.readAllLines(github.resolve("GitHubApi.kt")).map { it.trim() }
+        assertEquals(1, api.count { "sendAsync(" in it })
+        check(api.any { it.startsWith("call.get(waitMs") }) // a wall-clock stop, however the answer trickles in
+        assertEquals("the token goes into the Authorization header and nowhere else", 1, api.count { "\$token" in it || "\$sent" in it })
     }
 }

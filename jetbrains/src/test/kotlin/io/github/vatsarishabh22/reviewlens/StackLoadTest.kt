@@ -1,5 +1,7 @@
 package io.github.vatsarishabh22.reviewlens
 
+import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.services.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -155,7 +157,8 @@ class StackLoadTest {
     fun `with no host to ask, the parent the last list wrote down is used, still stacked the host's way`() {
         stack()
         fun pr(n: Int, head: String, base: String, sha: String) = PullRequest(n, "t", head, sha, base, Person("a", "a"), commits = listOf(sha))
-        StackStore(git).observe(listOf(pr(1, "parent", "main", "p1"), pr(2, "child", "parent", "c1")))
+        sh("remote", "add", "origin", "https://github.com/acme/shop.git") // the repository the last list was of
+        StackStore(git).observe(listOf(pr(1, "parent", "main", "p1"), pr(2, "child", "parent", "c1")), "acme/shop")
         assertEquals(child to StackParent(1, onBranch = true), session.current(child)) // this repo has no host: the note answers
     }
 

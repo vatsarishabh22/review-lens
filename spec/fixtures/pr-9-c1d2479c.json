@@ -1,0 +1,17 @@
+{
+  "target": {
+    "key": "pr-9-c1d2479c",
+    "label": "#9 Retry a failed upload once before giving up",
+    "prNumber": 9,
+    "head": "feat/upload-retry",
+    "base": "main",
+    "repo": "acme-platform-engineering/invoice-ledger-service"
+  },
+  "range": {
+    "from": "3c1f9a0b2d4e6f8091a2b3c4d5e6f708192a3b4c",
+    "to": "9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e"
+  },
+  "scopeLabel": "All commits (2)",
+  "reviewed": {},
+  "seenHead": "9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e"
+}

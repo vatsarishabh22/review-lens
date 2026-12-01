@@ -6,9 +6,8 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import io.github.vatsarishabh22.reviewlens.github.githubRefusal
-import io.github.vatsarishabh22.reviewlens.github.parseViewedStates
-import io.github.vatsarishabh22.reviewlens.github.summarizeChecks
+import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.host.github.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
 import org.junit.Test
@@ -85,7 +84,7 @@ class SpecCasesTest(private val rule: String) {
                 val scope = g.changes("changes")
                 JsonObject().apply { add("comments", tree(toPost(drafts, scope).map { it.body })); add("replies", tree(repliesToPost(drafts, threads).map { it.body })) }
             },
-            "state-key" to { g -> tree(g["pr"]?.let { ReviewTarget.forPr(it.asInt, "t", "h", "origin/main").key } ?: ReviewTarget.forBranch(g.str("branch")!!, "origin/main").key) },
+            "state-key" to { g -> tree(g["pr"]?.let { ReviewTarget.forPr(it.asInt, "t", "h", "origin/main", g.str("repo"), g.str("host")).key } ?: ReviewTarget.forBranch(g.str("branch")!!, "origin/main").key) },
             "badge" to { g -> tree(badgeOf(g.map("reviewed"), g.change("change")).symbol) },
             "git-changes" to { g ->
                 tree(parseChanges(g.str("raw")!!, g.str("numstat")!!).map { c ->
@@ -103,10 +102,10 @@ class SpecCasesTest(private val rule: String) {
                 tree(bodyParts(g.str("body")!!).map { part -> when (part) { is BodyPart.Text -> mapOf("text" to part.markdown); is BodyPart.Suggestion -> mapOf("suggestion" to part.lines) } })
             },
             "github/viewed-answer" to { g ->
-                parseViewedStates(g.str("text")!!).let { s -> JsonObject().apply { addProperty("pullRequestId", s.pullRequestId); add("files", tree(s.files.mapValues { it.value.name })) } }
+                parseViewedStates(g["pages"].asJsonArray.map { it.asJsonObject }).let { s -> JsonObject().apply { addProperty("pullRequestId", s.pullRequestId); add("files", tree(s.files.mapValues { it.value.name })) } }
             },
             "github/refusal" to { g -> tree(githubRefusal(g.str("body")!!)) },
-            "github/checks" to { g -> tree(summarizeChecks(GSON.toJson(g["json"])).text) },
+            "github/checks" to { g -> tree(summarizeChecks(g["contexts"].asJsonArray).text) },
         )
 
         private fun thread(id: String) = ReviewThread(id, "a.py", 7, 7, false, "h", false, null, "u", false, listOf(ThreadComment("lee", "why?")))

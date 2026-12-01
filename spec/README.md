@@ -13,18 +13,18 @@ flowchart LR
 
 ## The flow
 
-| Step | What happens | git / gh |
+| Step | What happens | git / GitHub's API |
 |---|---|---|
-| List | Open PRs, the ones waiting on you first (your login is in their `reviewRequests`), [stacks](#stacks) grouped. Without `gh`, remote branches instead (and say so). | `gh auth status` · `gh pr list --state open --limit 100 --json number,title,headRefName,headRefOid,baseRefName,author,body,additions,deletions,changedFiles,updatedAt,reviewRequests,commits` · `gh api user --jq .login` · without gh: `git branch -r --format=%(refname:lstrip=2)` and `git symbolic-ref --short refs/remotes/origin/HEAD` (default `origin/main`) |
-| Fetch | A PR's head into a private ref, plus its base, plus its stack parent's head when it has one. A branch: fetch the remote. Then the commits since the merge base, or since the parent's head. | `git fetch --no-tags origin +pull/<n>/head:refs/review-lens/pr-<n> +refs/heads/<base>:refs/remotes/origin/<base>` · branch: `git fetch --no-tags origin` · `git merge-base <base> <head>` · `git log --format=%H%x09%an%x09%ct%x09%s <mergeBase>..<head>` |
+| List | Open PRs, the ones waiting on you first (your login is in their `reviewRequests`), [stacks](#stacks) grouped. Without an account for the host, remote branches instead (and say so). | the account: `gh auth token --hostname <host>` (gh's sign-in, kept in memory) · GraphQL `viewer{login} repository{pullRequests(states:OPEN,first:100,orderBy:CREATED_AT DESC){number title headRefName headRefOid baseRefName author{login name} body additions deletions changedFiles updatedAt reviewRequests{requestedReviewer{login}} isCrossRepository}}` (`gh pr list`'s own query) and, alongside, each PR's `commits(last:100){commit{oid}}` · without an account: `git branch -r --format=%(refname:lstrip=2)` and `git symbolic-ref --short refs/remotes/origin/HEAD` (default `origin/main`) |
+| Fetch | A PR's head into a private ref, plus its base, plus its stack parent's head when it has one. A branch: fetch the remote. Then the commits since the merge base, or since the parent's head. | `git fetch --no-tags origin +pull/<n>/head:refs/review-lens/pr-<n> +refs/heads/<base>:refs/remotes/origin/<base>` · a PR in a repository other than `origin`'s (a fork's parent, or the `upstream` gh picks): `git fetch --no-tags <its URL> +<head ref>:refs/review-lens/<key> +refs/heads/<base>:refs/review-lens/<key>-into`, plus its stack parent's head the same way into `refs/review-lens/<parent key>`; `<head ref>` is the host's (`pull/<n>/head` on GitHub, `refs/merge-requests/<iid>/head` on GitLab); the base is read from `refs/review-lens/<key>-into` · branch: `git fetch --no-tags origin` · `git merge-base <base> <head>` · `git log --format=%H%x09%an%x09%ct%x09%s <mergeBase>..<head>` |
 | Scope | No pick, or every commit: `from = mergeBase`, or for a PR in a stack the parent's head (see [Stacks](#stacks)). A contiguous pick: `from = <oldest picked>^`, `to = <newest picked>`. "Since your last review": `from = seenHead`, `to = head`, offered only when `seenHead` is still in the PR's history and newer commits exist. Starting or re-scoping sets `seenHead = head`. | |
 | Start | 1. Write `active.json` **first**, so a crash can always get back. 2. Park the work if the tree is dirty: tracked files (the editor's settings folder included, since teams commit files there and a PR can change them) and untracked files, except untracked files in the editor's settings folder (its scratch, rewritten constantly). 3. Check out the review branch **at the scope's end** (`range.to`), so the files on disk are exactly what the scope shows. On any failure: go back, restore, delete `active.json`. | `git status --porcelain` minus `?? .idea/…` lines · `git stash push --include-untracked -m "review-lens: parked from <ref> for <label>" -- . ":(exclude,literal)<each path of git ls-files --others --exclude-standard -- .idea>"` · `git checkout -B review/<key> <range.to>` |
 | Read | Full files at `range.to`, changed lines marked against `range.from`. PR files are read-only. Blame on the caret line only when a commit in the scope last changed it. | `git diff --raw -z --no-abbrev -M <from> <to>` · `git diff --numstat -z -M <from> <to>` · `git show <rev>:<path>` · `git blame --porcelain <to> -- <path>` · `git rev-list <from>..<to>` |
 | Viewed | Tick a file: `reviewed[path] = <its blob at range.to>`. A later change to the file un-ticks it (🔄). A folder's tick is a tick of each file directly in it (or an untick of each, when all are ticked), sent as one batch. See [Viewed sync](#viewed-sync). | GraphQL `markFileAsViewed` / `unmarkFileAsViewed`, one aliased mutation per file in one call (3 files: 0.9 s vs 2.4 s one by one; 300 in one call: 2.5 s), read with `pullRequest.files.viewerViewedState` |
 | Comment | Drafts are kept in `drafts`, each pinned to the file version (`blob`) it was written on. A comment covers `line`, or `startLine`..`line` when lines were selected; a range must sit in one block of the diff (changed lines and the 3 around them), as GitHub requires. **Suggest a change** puts the covered lines into a ` ```suggestion ` block in the body, for the author to edit and commit on github.com; a suggestion in any comment shows as the covered lines removed and the block's lines added. A **reply** to an open thread is a draft with `replyTo` = the thread's id (its `path`, `line`, `blob` are the thread's; never a `startLine`); resolved threads take no new replies. | Finish: `startLine` + `startSide: RIGHT` on a range thread |
 | Threads | Everyone's review threads on the PR, read when the review loads (not saved). A thread shows under its line only when GitHub anchors it to the version shown (`comments[0].commit == range.to`, `line` set, `diffSide` RIGHT): GitHub has already moved `line` to that commit. The rest (outdated, on the old side, or anchored to a newer push) are listed, not placed. Resolved threads fold to one line. Once threads are loaded, your posted drafts show as GitHub's threads instead. | GraphQL `pullRequest.reviewThreads{id path line startLine originalLine diffSide isResolved resolvedBy viewerCanResolve viewerCanUnresolve comments{id author body url commit viewerCanUpdate viewerCanDelete}}`, paginated |
-| Resolve | Resolve on an open thread, Unresolve on a resolved one, shown only when GitHub allows this viewer (`viewerCanResolve` / `viewerCanUnresolve`). Sent at once, as on github.com: GitHub can't hold it in a pending review. The threads are then read again, so the card shows what GitHub answered; a refusal is said with GitHub's reason | `gh api graphql` `resolveReviewThread` / `unresolveReviewThread` (`threadId`) |
-| Edit / delete posted | Your comments already on GitHub get Edit and Delete in their card, shown only when GitHub allows this viewer (`viewerCanUpdate` / `viewerCanDelete`). Both go to GitHub at once: a posted comment is public. Edit opens the same box in place; a refused edit reopens it with the text. Delete asks in the card first. Deleting a thread's first comment leaves its replies; deleting its last comment removes the thread (measured). The threads are then read again | `gh api graphql` `updatePullRequestReviewComment` (`pullRequestReviewCommentId`, `body`) / `deletePullRequestReviewComment` (`id`) |
+| Resolve | Resolve on an open thread, Unresolve on a resolved one, shown only when GitHub allows this viewer (`viewerCanResolve` / `viewerCanUnresolve`). Sent at once, as on github.com: GitHub can't hold it in a pending review. The threads are then read again, so the card shows what GitHub answered; a refusal is said with GitHub's reason | GraphQL `resolveReviewThread` / `unresolveReviewThread` (`threadId`) |
+| Edit / delete posted | Your comments already on GitHub get Edit and Delete in their card, shown only when GitHub allows this viewer (`viewerCanUpdate` / `viewerCanDelete`). Both go to GitHub at once: a posted comment is public. Edit opens the same box in place; a refused edit reopens it with the text. Delete asks in the card first. Deleting a thread's first comment leaves its replies; deleting its last comment removes the thread (measured). The threads are then read again | GraphQL `updatePullRequestReviewComment` (`pullRequestReviewCommentId`, `body`) / `deletePullRequestReviewComment` (`id`) |
 | Finish | Opening it reloads the threads, so a thread resolved or deleted meanwhile is said before anything posts (a reply to a resolved thread still posts; one to a deleted thread waits as a draft). Then one review: summary, verdict, the pending comments **written on the file versions this scope shows** (`!posted && !replyTo && blob == the file's blob at range.to`; the others wait for their scope), and every pending reply whose thread still exists (when the threads could not be read, every reply is tried, and GitHub refusing one posts nothing). Sent drafts get `posted: true` and `verdict` = the event. GitHub keeps one pending review per person per PR, so a review you started on github.com is **adopted**: yours go into it and its comments post too (Finish says how many). What is added to a pending review lands on the PR's latest push, so when one exists and the scope ends earlier, comments can't join it: Submit is greyed with the reason (replies alone still can). If any step fails, only what Finish added is undone (a review it started is deleted; an adopted one loses just the comments Finish added): nothing is posted, nothing is marked sent, the review stays open. Or **Mark as reviewed**, offered once every file of the scope is viewed (before that it would record nothing): nothing is posted, drafts stay pending, `verdict` unchanged. Every finish then does Exit, and the editor shows the PR list. | GraphQL, in order: `pullRequest{id headRefOid reviews(states:PENDING,first:1){nodes{id comments{totalCount}}}}` → no pending review: `addPullRequestReview{pullRequestId commitOID threads:[{path line side:RIGHT body}]}`; adopted: `addPullRequestReviewThread{pullRequestReviewId path line side:RIGHT body}` per comment → `addPullRequestReviewThreadReply{pullRequestReviewId pullRequestReviewThreadId body}` per reply → `submitPullRequestReview{event body}`; on failure `deletePullRequestReview` (started) or `deletePullRequestReviewComment` per added comment (adopted) |
 | Exit | Tracked files written during the review (the editor rewriting its settings) that differ between the review commit and `originalRef` would block the checkout: only those are parked first as `review-lens: changed during review of <label>`, never applied, and the editor names them (a re-scope does the same before moving). Then back to `originalRef`, pop the stash by its message (`--index` first, plain pop as fallback; a conflict keeps the stash), delete `active.json`. `<key>.json` stays for next time. | `git diff --name-only HEAD` ∩ `git diff --name-only HEAD <originalRef>` · `git stash push -m "review-lens: changed during review of <label>" -- <those paths>` · `git checkout <originalRef>` · `git stash list --format=%gd%x09%gs` · `git stash pop --index stash@{n}` |
 
@@ -73,7 +73,7 @@ When several are (a whole stack below it), the parent is the closest: the one wh
 commits. Positions in this PR's own list, never the other PRs' list lengths: the host sends each PR's last 100 commits,
 so in a deep stack every list is 100 long.
 
-**The note.** Each list writes what it saw to `stacks.json` (`parents`): "#13 sits on #12, seen at #12's head `abc`".
+**The note.** Each list writes what it saw to `stacks.json` (`seen`, under the listed repository): "#13 sits on #12, seen at #12's head `abc`".
 On the next list, the note speaks only for a parent that moved; every other time the exact fact decides, so a PR
 rebuilt on a closer parent is seen at once. A PR the exact fact finds above the noted one (its head sits later in this
 PR's commits than the head the note saw) is closer, and wins:
@@ -115,7 +115,7 @@ can only compare with its base says why in a balloon.
 
 In the list, a stacked PR counts its own files, not the host's count against the base: what it adds on top of its
 parent's head. The list shows at once with the counts kept in `stacks.json`, asks the host for the missing ones
-(GitHub: `gh api repos/{owner}/{repo}/compare/<parent head>...<head>`, all at once), and shows them as they come. The
+(GitHub: REST `repos/<owner>/<repo>/compare/<parent head>...<head>`, all at once), and shows them as they come. The
 bottom PR, a PR whose parent moved and a PR stacked the host's way compare with their base, so the host's own count is
 theirs. A PR that merged a newer base than its parent counts that base's changes too in the list (the host has no merge
 of the two to count from); its detail and its review count exactly what it adds. While its detail loads, it shows
@@ -138,8 +138,72 @@ would send two Commented PRs round in circles), unless it has commits since; so 
 balloon waits for the list that ending the review loads (about a second), so the link comes from today's list, even
 after a restart that never showed it; a list that fails, or takes over 5 s, gives the balloon without the link, never no
 balloon. The link opens that PR's detail, never its review: Start review there says what it parks before it does; a
-click once another review began, or on a PR no longer listed, does nothing. Nothing left, no link; Exit offers none, nor
+click once another review began does nothing, and on a PR the list no longer shows (switched to another repository)
+says so. Nothing left, no link; Exit offers none, nor
 does a Finish whose parked work needs a hand (that warning shows at once).
+
+### Forks
+
+When `origin` is a fork, the PRs to review are on its parent: the list shows the parent's (measured on a fork of
+github-education-resources/GitHubGraduation-2022: 0 open PRs on the fork, the parent's open). Which repository is
+listed, first match wins:
+
+1. Your pick from the list header's switch (`listed.json`), when it still names origin's repository (known without
+   asking the host) or its parent; while the lookup in (3) gets no answer, your pick as it is (the switch only ever
+   offered the fork and its parent), until the host answers. Whatever is listed then is unconfirmed (below).
+2. The repository gh would list, when it isn't origin's, as gh reads it (gh 2.103.3, measured), among the remotes on
+   `origin`'s host: one you chose with `gh repo set-default` (`remote.<name>.gh-resolved` = `base` names that remote's
+   repository; any other value is an `owner/repo`, or `host/owner/repo`, and names that repository; the first marker in
+   the order below wins, and one naming origin's repository keeps origin listed), else the first remote ranked by name
+   `upstream`, `github`, `origin` in any case, then the rest by name; each remote's URL as git uses it (`insteadOf`
+   applied). An `upstream` remote is listed as gh lists it, before the host's answer to (3) is used.
+3. The fork's `parent` from the host (the direct parent, so a fork of a fork lists the one it was made from; GitHub:
+   GraphQL `repository(origin){isFork parent{nameWithOwner}}`, one call, 1.0 to 1.2 s through gh, measured: a fork of
+   github-education-resources/GitHubGraduation-2022 answered its parent, a repository that isn't a fork `parent: null`;
+   GitLab: `forked_from_project`, from GitLab's docs, not measured), read with gh's account for the host (each account
+   you sign in with, once Review Lens signs in itself, as a private parent may be visible to one account only). The
+   lookup is stopped after 5 s, as every list waits on it. An answer that is final (a parent, or not a fork) is kept for
+   the session per account; a failure, or a parent the account can't read, is asked again at the next list.
+4. `origin` itself: not a fork, or no token can read the parent (deleted, private to you); the header then says so.
+
+The host is asked (3) at every list, whatever gh chose, and never for a review's calls, which name their own repository
+(below). In a fork, when the list shows the fork or its parent, its header names which ("Pull requests on the parent of
+this fork", "on this fork", or "on this fork · its parent can't be read"), and its switch offers the parent and the fork
+(a parent that can't be read greyed, and not picked); a pick is remembered in `listed.json`, even of the repository
+already listed, so a later `upstream` or `set-default` doesn't move it. With an `upstream` and no pick, the list is gh's.
+When gh's choice is a third repository, the switch also offers it ("gh's default"), which forgets your pick. When the
+list shows neither the fork nor its parent (gh's choice of a third repository), or the lookup gets no answer (with a
+pick or without one, its switch then showing the listed repository greyed, "Fork not looked up yet", and gh's default
+when it is another, until the host answers), or branches stand in
+(the note under it says why), the header reads "Pull requests from" over the listed repository's name, so the switch
+is always there. A switch made while a list loads lists again as soon as that load is in. A review in progress keeps
+its repository: the list is not shown during one.
+
+A fork that takes PRs of its own opens on the parent's list: the switch covers it (a known limit; counting open PRs on
+both would cost a call per load).
+
+The listed repository is the one the list names, with its stack counts (compare) and changed-since; a review's fetch,
+threads, Viewed, Finish and checks name the review's own repository (below). A repository is fetched through the remote on `origin`'s host that names it (an `upstream`, with its own URL and credentials), else at
+origin's URL with the path swapped (same scheme, SSH alias and user): `git ls-remote git@github-personal:<parent>.git`
+answered (5.2 s, measured), so no `upstream` remote is needed. The account rule (`spec/gitlab.md`, "Picking the
+host") reads "can see" on the listed repository and "can push" on `origin`: in a fork nobody pushes to the parent
+(measured: neither of two accounts can push there; on the fork, one can and the other can't).
+
+A PR from a repository other than `origin`'s keeps that repository in its target (`target.repo`, its full path, and
+`base` the base branch's bare name), so the review reads the same base however the remotes change later, and its
+threads, Viewed and Finish name that repository whatever the list shows now (a switch, an `upstream` added, a lookup
+that failed; a target without `repo` is origin's and keeps origin's full path when listed (`target.origin`), and when
+`origin` names none, or another since (`gh repo fork --remote` points it at your fork), its calls and fetches are
+refused, never sent to the repository `origin` names now, whose same number is another PR; a target saved without
+`origin` follows origin as before); its base and
+stack parent are fetched into private refs, never `refs/remotes/origin/*`, which belong to the fork (measured on a fork
+3 commits behind its parent: a base from `origin` showed those 3 commits as the PR's, 5 for its 2). One outside
+origin's repository (see [The state](#the-state)) also has a code in its key, so adding an `upstream` or a switch never
+sends a saved review to a same-numbered PR elsewhere. `stacks.json` keeps each listed repository's notes apart (`seen`,
+by its full path, `counts` too), so no PR number from one repository is read against another, and switching between a
+fork and its parent keeps both. A file from 0.1.5 (one unnamed repository's `parents`) is read as empty: its notes
+can't be told apart from another repository's, and a PR whose note is lost is compared with its base until the next
+list sees its parent again.
 
 ### Running at the same time
 
@@ -153,8 +217,8 @@ Every editor keeps these rules, so no two of them can undo each other:
 | 3 | **A background answer lands only on what it was asked for**, if that is still on screen (the page as opened, the review, its scope, the list); of two reads of one thing, the one started last wins. | A late answer never lands on the next PR, review or list. |
 | 4 | **A saved file is replaced whole** (written beside it, then moved over it). | A reader never sees half a file. |
 | 5 | **What Finish posts is frozen while it posts**: changing a draft meanwhile is refused with a notice, the text kept. | A draft is posted as it is marked, never posted again. |
-| 6 | **Every failure is said**: in place for a click, and once per session for the Viewed sync. | Nothing fails in silence. |
-| 7 | **Every call to the host has a time limit**: a read 30 s, a write 60 s (a Viewed tick 20 s). A write stopped unanswered may still land after any read of it, so a read proves only what landed. Finish's post is read back by the review's id: it is marked posted only when the call that hung was the submit and the review is submitted holding exactly what was sent, and undone only when it is a review Finish started, still pending: deleted by its id, so a call still on its way to it fails. Anything else can't be told: the start hung (a review it may still make has no id to undo by), or the review was adopted (a call landing after the undo would post it). When it can't be told, or an undo itself fails (what it leaves would be adopted and post twice), the drafts stay and the reviewer is told to check the pull request before finishing again. | No step waits on the host forever, and a slow answer never posts a review twice. |
+| 6 | **Every failure is said**: in place for a click, and once per session for the Viewed sync: "sent when it is back" when the host couldn't be reached or didn't answer, with the step to take when the call never left (an old `gh`, a keychain prompt), the host's own reason when it said no or answered what can't be read, as trying again won't help. | Nothing fails in silence. |
+| 7 | **Every call to the host has a time limit**: a read 30 s, a write 60 s (a Viewed tick 20 s, the list's fork lookup 5 s), a token read again after a 401 within the same limit. A write stopped unanswered may still land after any read of it, so a read proves only what landed. Unanswered means no whole answer came back: the limit passed, the answer was cut off or can't be read, or GitHub failed (a 5xx); a call never sent (no connection, a certificate the IDE doesn't trust) and a refusal (a 4xx, or a 200 whose every error has a `type` like `NOT_FOUND`, or the `locations` an error raised before running carries, and no value came back beside it, an object of nulls counting as none, so every write asks for an id; or a write whose answer holds a null with no error at all, measured on a comment on a line outside the diff: `{"addPullRequestReviewThread":{"thread":null}}`; the write's own field null with no error, never seen, can't be read) are not, and change nothing on the host. An error in a 200 with none of them is GitHub's own "may be the result of a timeout", so it is unanswered. Finish's post is read back by the review's id: it is marked posted only when the call that hung was the submit and the review is submitted holding exactly what was sent, and undone only when it is a review Finish started, still pending: deleted by its id, so a call still on its way to it fails. Anything else can't be told: the start hung (a review it may still make has no id to undo by), or the review was adopted (a call landing after the undo would post it). When it can't be told, or an undo itself fails (what it leaves would be adopted and post twice), the drafts stay and the reviewer is told to check the pull request before finishing again. | No step waits on the host forever, and a slow answer never posts a review twice. |
 
 A load's answer from the host, worked out from what was read before asking, is written only if nothing changed the file
 meanwhile (the next load folds the host in again).
@@ -194,10 +258,18 @@ Everything lives in `.git/review-lens/`, outside the working tree, as JSON. The 
 |---|---|---|
 | `active.json` | From Start to Exit | The review in progress: target, head, `review/<key>` branch, the ref to go back to, the stash message (or `null`) |
 | `<key>.json` | Kept across reviews | One PR's scope (`range`, `scopeLabel`), ticks (`reviewed`, `unsent`), `seenHead` for "since your last review", `parentHead`: its stack parent's head at its last load (see [Stacks](#stacks)), `drafts`, `checked`: the impact map's ticks per changed function, kept with a hash of its text ([impact.md](impact.md)), and `verdict`: the last event GitHub accepted (`COMMENT`, `APPROVE`, `REQUEST_CHANGES`), absent until one is posted |
-| `stacks.json` | Rewritten at each list | `parents`: what the last list saw, PR number → its parent's `number`, that parent's `head` then, and `onBranch` when it is stacked the host's way (see [Stacks](#stacks)); `counts`: each stacked PR's own file count, keyed by `<parent head>..<head>`. Two commit ids fix the answer, so an entry never goes stale; a push makes a new key, and keys no PR in the list uses any more are dropped. See [Stacks](#stacks) |
+| `listed.json` | Kept until you switch; deleted when you pick gh's default | `repo`: the repository you picked in a fork's list header, its full path (see [Forks](#forks)) |
+| `stacks.json` | Rewritten at each list | `seen`: each listed repository's full path in lower case → what the last list of it saw, PR number → its parent's `number`, that parent's `head` then, and `onBranch` when it is stacked the host's way (see [Stacks](#stacks)); `counts`: each listed repository's path the same way → each stacked PR's own file count, keyed by `<parent head>..<head>`; a file from 0.1.5 reads as empty. A notes file that can't be written is skipped: the list and a re-scope go on with what the host said. Two commit ids fix the answer, so an entry never goes stale; a push makes a new key, and keys no PR in the list uses any more are dropped. See [Stacks](#stacks) |
 
-`<key>` is `pr-<number>` for a PR, or `branch-<name>` for a branch, with anything outside `[A-Za-z0-9._-]` replaced
-by `_`. The prefixes keep a branch named `active`, `stacks` or `pr-7` from overwriting another file.
+`<key>` is `pr-<number>` for a PR in `origin`'s repository, `pr-<number>-<code>` for a PR in any other (a fork's
+parent or the `upstream` gh lists, see [Forks](#forks)), or `branch-<name>` for a branch, with anything outside `[A-Za-z0-9._-]` replaced by `_`.
+`<code>` is the first 8 hex digits of the SHA-1 of `<host>/<repository path>`, lowercased (github.com's
+`acme-platform-engineering/invoice-ledger-service` → `c1d2479c`); a code never collides the way joined names do
+(GitLab's `my_team/app` and `my/team_app` → `1194ea87` and `0989e0ae`). A key never follows gh's default repository,
+which moves when an `upstream` is added; before forks every PR was fetched from `origin` (`pull/<number>/head`), so a
+`pr-<number>` written then names origin's PR. ponytail: repointing `origin` itself (`git remote set-url`) still shares a
+`pr-<number>` between the two repositories.
+The prefixes keep a branch named `active`, `listed`, `stacks` or `pr-7` from overwriting another file.
 
 ### The Finish review payload
 
@@ -213,7 +285,7 @@ back. The VS Code suite also validates every fixture against `state.schema.json`
 in every editor, in the same PR.
 
 [`cases/`](cases) holds the rules every editor implements as shared cases: one file per rule,
-`{"rule", "about", "cases": [{"name", "given", "expect"}]}`, the inputs real `git`/`gh` output where they read one.
+`{"rule", "about", "cases": [{"name", "given", "expect"}]}`, the inputs real `git` output or GitHub's answers where they read one.
 Each editor runs every file through its **real** function (one small adapter per rule) and must give `expect`
 exactly; `{"error": true}` means the input is refused, `null` that there is no answer. A file with no adapter, or an
 adapter with no file, fails the run, so a new rule can't be skipped. `cases/github/` is GitHub's wire, run only by a
@@ -227,7 +299,7 @@ GitHub client. Change a rule here first, then in every editor, in the same PR.
 | `since-last-review` | "Since your last review" range, or none |
 | `viewed-merge`, `viewed-sync` | One checklist from this laptop's ticks and the host's Viewed answer; re-sending queued ticks |
 | `finish-selection` | Which comments and replies Finish posts |
-| `state-key` | `pr-<n>` / `branch-<name>` |
+| `state-key` | `pr-<n>` / `pr-<n>-<code>` (a PR outside origin's repository, see [Forks](#forks)) / `branch-<name>` |
 | `badge` | ⭐ / ✅ / 🔄 |
 | `git-changes`, `git-blame` | `git diff --raw/--numstat -z`, `git blame --porcelain` |
 | `suggestion` | A comment body's text and suggestion blocks |
