@@ -24,7 +24,7 @@ class HostThreadsTest {
     private lateinit var threads: HostThreads
 
     // a host that records each call and what the views were told meanwhile
-    private val host = object : ReviewHost {
+    private val host = object : ReviewHost, ThreadSync, FinishSync {
         override val name = "TestHost"
         override fun openPullRequests() = emptyList<PullRequest>()
         override fun headRef(number: Int) = ""
@@ -34,20 +34,53 @@ class HostThreadsTest {
         override fun reviewThreads(number: Int): List<ReviewThread> { calls += "reload"; whileReading(); return answer ?: throw CliException("offline") }
         override fun reviewSlot(number: Int): ReviewSlot = slot ?: throw CliException("not read here")
         override fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>) = Unit
-        override fun checks(number: Int) = Checks(ChecksState.NONE)
         override fun changedFiles(from: String, to: String) = 0
         override fun resolveThread(threadId: String, resolved: Boolean) = record("resolve $threadId $resolved", threadId)
         override fun editComment(commentId: String, body: String) = record("edit $commentId $body", commentId)
         override fun deleteComment(commentId: String) = record("delete $commentId", commentId)
+        override val threads: ThreadSync get() = this
+        override val finish: FinishSync get() = this
+        override val checks: ChecksSource? = null
         override val viewed: ViewedSync? = null
         private fun record(call: String, id: String) {
-            calls += "$call while ${threads.pending[id]}"
+            calls += "$call while ${this@HostThreadsTest.threads.pending[id]}"
             refuse?.let { throw CliException(it) }
         }
     }
 
     private fun review() = number?.let { ReviewTarget.forPr(it, "t", "h", ReviewTarget.baseOn("main", repo), repo, "github.com") }
     private fun threads() = HostThreads({ host }, ::review, { it() }, { it() }).also { threads = it }
+
+    @Test
+    fun `a host that can't be had mid-review refuses the write and frees it, and a reload says it failed`() {
+        var signedOut = false
+        val t = HostThreads({ if (signedOut) throw CliException("Sign in to this repository's host") else host }, ::review, { it() }, { it() }).also { threads = it }
+        signedOut = true
+        var refused: Throwable? = null
+        t.edit(comment, "new") { refused = it }
+        assertEquals("the box gets its text back with why", "Sign in to this repository's host", refused?.message)
+        assertEquals("nothing is left saying Saving…", emptyMap<String, String>(), t.pending)
+        assertFalse("a reload that can't reach the host says so, never throws", t.reload())
+    }
+
+    @Test
+    fun `a host without threads or Finish leaves them not read, never a failed read, and refuses a write with why`() {
+        val bare = object : ReviewHost by host {
+            override val threads: ThreadSync? = null
+            override val finish: FinishSync? = null
+        }
+        answer = listOf(thread)
+        slot = GitHubSlot("PR_1", "h", null, false)
+        val t = HostThreads({ bare }, ::review, { it() }, { it() }).also { threads = it }
+        t.load()
+        assertNull("not read, so the reviewer's posted drafts keep showing", t.threads)
+        assertTrue("nothing failed: no threads to fetch, no slot to read", t.reload())
+        assertNull(t.slot)
+        var refused: Throwable? = null
+        t.resolve(thread, true) { refused = it }
+        assertEquals("TestHost keeps no threads here", refused?.message)
+        assertEquals("the host's own calls were never made", emptyList<String>(), calls)
+    }
 
     @Test
     fun `the threads read for one #7 never show on another repository's #7, even when its read fails`() {

@@ -8,12 +8,16 @@ import io.github.vatsarishabh22.reviewlens.ui.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
 
 /** Which host a checkout talks to, from `origin`'s URL (spec/gitlab.md, "Picking the host"), and fetching a review's head. */
 class ReviewHostTest {
+    @Test
+    fun `GitHub, which claims every server, is the last kind asked`() = assertSame(GitHubKind, ReviewHosts.kinds.last())
+
     // its own client: the IDE's needs a running IDE, which this plain test doesn't start
     private val github = GitHubClient(GitHubApi("github.com", "", http = java.net.http.HttpClient.newHttpClient()), GitHubRepo("acme", "shop"))
 
@@ -102,10 +106,10 @@ class ReviewHostTest {
     @Test
     fun `a gh too old for auth token is told apart from one with no account`() {
         val old = "Update gh to 2.17 or later to reach GitHub"
-        assertEquals(old, ReviewHosts.noTokenWhy(CliException("unknown flag: --hostname"))) // an unknown subcommand given --hostname, measured on gh 2.103
-        assertEquals(old, ReviewHosts.noTokenWhy(CliException("unknown command \"token\" for \"gh auth\"")))
-        assertEquals("gh didn't answer in 10 s; check for a keychain prompt", ReviewHosts.noTokenWhy(CliException("gh didn't answer in 10 s", timedOut = true)))
-        assertEquals("no account: sign in", null, ReviewHosts.noTokenWhy(CliException("no oauth token found for github.com")))
+        assertEquals(old, GitHubKind.noTokenWhy(CliException("unknown flag: --hostname"))) // an unknown subcommand given --hostname, measured on gh 2.103
+        assertEquals(old, GitHubKind.noTokenWhy(CliException("unknown command \"token\" for \"gh auth\"")))
+        assertEquals("gh didn't answer in 10 s; check for a keychain prompt", GitHubKind.noTokenWhy(CliException("gh didn't answer in 10 s", timedOut = true)))
+        assertEquals("no account: sign in", null, GitHubKind.noTokenWhy(CliException("no oauth token found for github.com")))
     }
 
     @Test

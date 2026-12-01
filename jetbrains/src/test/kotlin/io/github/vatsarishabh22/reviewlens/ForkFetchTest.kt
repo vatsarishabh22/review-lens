@@ -5,6 +5,7 @@ import io.github.vatsarishabh22.reviewlens.host.*
 import io.github.vatsarishabh22.reviewlens.services.*
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubApi
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubClient
+import io.github.vatsarishabh22.reviewlens.host.github.GitHubKind
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubRepo
 import io.github.vatsarishabh22.reviewlens.ui.repoLineText
 import io.github.vatsarishabh22.reviewlens.ui.switchRows
@@ -63,14 +64,10 @@ class ForkFetchTest {
         override fun on(repository: String) = listing(repository)
         override fun openPullRequests() = emptyList<PullRequest>()
         override fun headRef(number: Int) = "pull/$number/head"
-        override fun reviewThreads(number: Int) = emptyList<ReviewThread>()
-        override fun reviewSlot(number: Int): ReviewSlot = throw CliException("not read here")
-        override fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>) = Unit
-        override fun checks(number: Int) = Checks(ChecksState.NONE)
         override fun changedFiles(from: String, to: String) = 0
-        override fun resolveThread(threadId: String, resolved: Boolean) = Unit
-        override fun editComment(commentId: String, body: String) = Unit
-        override fun deleteComment(commentId: String) = Unit
+        override val threads: ThreadSync? = null
+        override val finish: FinishSync? = null
+        override val checks: ChecksSource? = null
         override val viewed: ViewedSync? = null
     }
 
@@ -227,7 +224,7 @@ class ForkFetchTest {
             "none" to Result.success(null), "failed" to Result.failure(CliException("GitHub didn't answer in 5 s", timedOut = true)))
         val table = buildList {
             for ((g, gc) in ghs) for ((l, looked) in lookups) for (pick in listOf(null, "me/shop", "Acme/Shop", "else/where")) {
-                val (repo, switch) = ReviewHosts.listedOf(gc.first, gc.second, looked, pick, "me/shop")
+                val (repo, switch) = GitHubKind.listedOf(gc.first, gc.second, looked, pick, "me/shop")
                 val rows = switchRows(switch, repo.path)
                 val header = repoLineText(switch.fork, repo.path).takeIf { rows.isNotEmpty() }
                 add("gh=$g lookup=$l pick=$pick -> ${repo.path} | $header | ${rows.joinToString { r -> (if (r.enabled) r.name else "[${r.name}]") + if (r.forgets) "*" else "" }}")
@@ -318,8 +315,8 @@ class ForkFetchTest {
         )
         val table = answers.map { (name, answer) ->
             var asked = 0
-            val first = ReviewHosts.forkOf("t/$name") { asked++; answer() }.getOrNull()
-            ReviewHosts.forkOf("t/$name") { asked++; fork }
+            val first = GitHubKind.forkOf("t/$name") { asked++; answer() }.getOrNull()
+            GitHubKind.forkOf("t/$name") { asked++; fork }
             "$name -> ${first?.parent ?: first?.let { "unread" }} | ${if (asked == 1) "kept" else "asked again"}"
         }
         assertEquals(listOf(
@@ -333,9 +330,9 @@ class ForkFetchTest {
     fun `gh chose the list when a marker names any repository or a remote ranks above origin`() {
         val origin = Remote("origin", "git@github.com:me/shop.git")
         val upstream = Remote("upstream", "git@github.com:acme/shop.git")
-        assertEquals(false, ReviewHosts.ghChose(listOf(origin), GitHubRepo("Me", "Shop"), "me/shop")) // origin only: gh lists origin itself
-        assertEquals(true, ReviewHosts.ghChose(listOf(origin, upstream), GitHubRepo("acme", "shop"), "me/shop")) // an upstream, as gh lists
-        assertEquals("a marker naming origin keeps origin", true, ReviewHosts.ghChose(listOf(origin.copy(resolved = "base")), GitHubRepo("me", "shop"), "me/shop"))
+        assertEquals(false, GitHubKind.ghChose(listOf(origin), GitHubRepo("Me", "Shop"), "me/shop")) // origin only: gh lists origin itself
+        assertEquals(true, GitHubKind.ghChose(listOf(origin, upstream), GitHubRepo("acme", "shop"), "me/shop")) // an upstream, as gh lists
+        assertEquals("a marker naming origin keeps origin", true, GitHubKind.ghChose(listOf(origin.copy(resolved = "base")), GitHubRepo("me", "shop"), "me/shop"))
     }
 
     @Test

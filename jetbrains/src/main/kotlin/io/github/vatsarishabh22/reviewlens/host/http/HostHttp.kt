@@ -1,0 +1,152 @@
+package io.github.vatsarishabh22.reviewlens.host.http
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonParser
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.util.EnvironmentUtil
+import com.intellij.util.net.ssl.CertificateManager
+import io.github.vatsarishabh22.reviewlens.core.CliException
+import io.github.vatsarishabh22.reviewlens.core.TokenSource
+import java.net.Authenticator
+import java.net.ConnectException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
+import java.net.UnknownHostException
+import java.net.http.HttpClient
+import java.net.http.HttpConnectTimeoutException
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.channels.UnresolvedAddressException
+import java.time.Duration
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import javax.net.ssl.SSLHandshakeException
+
+/** What differs between hosts on the wire: how a call is signed and labelled, and the host's own words for a refusal. */
+interface HostDialect {
+    /** The host's name in failure words: "GitHub didn't answer in 30 s". */
+    val name: String
+
+    /** The headers that sign and label a call made with [token]. */
+    fun headers(token: String): List<Pair<String, String>>
+
+    /** The host's own words in a refusal's [body], or null when it gave none. */
+    fun refusal(body: String): String?
+}
+
+/**
+ * A host's API over HTTPS as one account ([token]) on [host]. The JDK client, because it never sends a POST twice:
+ * `HttpURLConnection` (under IntelliJ's `HttpRequests`) re-sent one on a dropped keep-alive connection, measured, and a
+ * re-sent Finish posts twice. The IDE's proxy and trusted certificates apply. A call the host answers 401 is sent once
+ * more with [tokens]' replacement (a token revoked, expired or renewed mid-review), within the call's own time.
+ */
+class HostHttp(
+    private val host: String, token: String,
+    private val dialect: HostDialect,
+    private val tokens: TokenSource? = null,
+    private val http: HttpClient = ideClient,
+) {
+    @Volatile private var token = token
+    private val renewing = Any()
+
+    /**
+     * Sends one call, stopped after [waitMs] however the answer trickles in (spec rule 7: [timeoutMs] is the limit it says).
+     * Every failure is one of three: never sent (nothing happened on the host), refused (the host said no), or `timedOut` (it
+     * may have reached the host and no whole answer came back, so a write is read back before anything is undone).
+     */
+    fun send(request: HttpRequest.Builder, timeoutMs: Int, waitMs: Int = timeoutMs): JsonElement = attempt(request, timeoutMs, waitMs, again = false)
+
+    private fun attempt(request: HttpRequest.Builder, timeoutMs: Int, waitMs: Int, again: Boolean): JsonElement {
+        // this call's own token and deadline: another call may swap the token meanwhile, and a re-send waits only what is left
+        val sent = token
+        val deadline = System.nanoTime() + waitMs * 1_000_000L
+        dialect.headers(sent).forEach { (k, v) -> request.setHeader(k, v) }
+        val call = http.sendAsync(request.setHeader("User-Agent", "Review-Lens").setHeader("Content-Type", "application/json").build(), HttpResponse.BodyHandlers.ofString())
+        val response = try {
+            call.get(waitMs.toLong(), TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            call.cancel(true)
+            logger<HostHttp>().info("${dialect.name} call stopped after $waitMs ms")
+            throw stopped("${dialect.name} didn't answer in ${timeoutMs / 1000} s")
+        } catch (e: InterruptedException) {
+            call.cancel(true)
+            Thread.currentThread().interrupt()
+            throw stopped("Stopped before ${dialect.name} answered")
+        } catch (e: ExecutionException) {
+            val cause = e.cause
+            logger<HostHttp>().info("${dialect.name} call failed: $cause")
+            // never sent: no connection, or no secure one (an untrusted certificate, often a company proxy's)
+            if (cause is ConnectException || cause is HttpConnectTimeoutException || cause is UnknownHostException || cause?.cause is UnresolvedAddressException) throw CliException("Can't reach $host", unsent = true)
+            if (cause is SSLHandshakeException) throw CliException("Can't connect securely to $host: the IDE doesn't trust its certificate", unsent = true)
+            // a proxy that refused the tunnel never passed the call on (the JDK's words, measured on a 403 to CONNECT)
+            if (cause?.message.orEmpty().startsWith("Tunnel failed")) throw CliException("Your proxy refused the connection to $host", unsent = true)
+            throw stopped("${dialect.name}'s answer was cut off")
+        }
+        val body = response.body()
+        // the host failed or its gateway gave up waiting: the call may have done its work, or still finish there
+        if (response.statusCode() >= 500) throw stopped("${dialect.name} didn't finish answering (${response.statusCode()})")
+        // a 401 did nothing on the host, a write too: sent once more with the token a call refused alongside already put
+        // here, else the source's replacement, asked one call at a time (a refresh token is spent once), the read and the
+        // re-send both within this call's time; a source that throws or hands back the refused token has no replacement,
+        // so the call stays a refusal, never a may-have-landed
+        fun left() = ((deadline - System.nanoTime()) / 1_000_000).toInt()
+        val reading = left()
+        if (response.statusCode() == 401 && !again && reading > 0) synchronized(renewing) {
+            token.takeIf { it != sent } ?: runCatching { tokens?.renewed(sent, reading) }.getOrNull()?.takeIf { it != sent }?.also { token = it }
+        }?.let {
+            left().let { resend -> if (resend > 0) return attempt(request, timeoutMs, resend, again = true) } // else never sent again: nothing happened
+        }
+        if (response.statusCode() == 407) throw CliException("Your proxy asks for a password: set it in the IDE's proxy settings", unsent = true) // the proxy's, before any call (measured)
+        if (response.statusCode() !in 200..299) throw CliException(dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body)
+        return runCatching { JsonParser.parseString(body) }.getOrNull()?.takeUnless { it.isJsonNull } ?: throw unread()
+    }
+
+    /** A failure after the call may have reached the host. */
+    fun stopped(reason: String) = CliException(reason, stderr = reason, timedOut = true)
+
+    /** A 200 whose answer can't be read: the call reached the host, so what it did there is unknown. */
+    fun unread() = stopped("${dialect.name}'s answer couldn't be read")
+
+    companion object {
+        // the IDE installs its proxy settings as the JDK defaults (measured in the sandbox), and the shell's proxy stands in
+        // when they name none; its authenticator answers a proxy's 407 only, as GitHub's 401 carries no challenge (measured)
+        /** The client every host's calls go through. */
+        val ideClient: HttpClient by lazy {
+            HttpClient.newBuilder().proxy(ShellProxySelector(ProxySelector.getDefault(), EnvironmentUtil::getValue)).apply { Authenticator.getDefault()?.let(::authenticator) }
+                .sslContext(CertificateManager.getInstance().sslContext).connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build()
+        }
+    }
+}
+
+/**
+ * The IDE's proxy ([ide]), else the shell's `HTTPS_PROXY` (or `https_proxy`) as gh used it: the IDE answers DIRECT on its
+ * default setting even with the variable set (measured in the sandbox), and git, run with the shell's environment, goes
+ * through it. [env] reads the shell's environment. A closed set, anything else is the IDE's answer: an `http://` (or
+ * bare `host:port`) proxy, for an `https` call to a host that isn't loopback, `NO_PROXY` entries matched as a host or a
+ * domain (`.d` below d only, a port ignored), names in any case, the first variable set and not empty. ponytail: the
+ * JDK client speaks to HTTP proxies only (a `socks5://` or `https://` one is logged and skipped); a proxy password in the
+ * URL is not sent, the IDE's own settings carry one; an IDE proxy whose "No proxy for" list names the host answers DIRECT
+ * there too, so the shell's proxy is used for it.
+ */
+internal class ShellProxySelector(private val ide: ProxySelector, private val env: (String) -> String?) : ProxySelector() {
+    private val skipped = java.util.concurrent.atomic.AtomicBoolean()
+
+    override fun select(uri: URI): List<Proxy> {
+        val chosen = ide.select(uri)
+        if (chosen.any { it.type() != Proxy.Type.DIRECT }) return chosen
+        fun first(vararg names: String) = names.firstNotNullOfOrNull { env(it)?.trim()?.ifEmpty { null } }
+        val host = uri.host?.lowercase()?.takeIf { uri.scheme.equals("https", ignoreCase = true) && it != "localhost" && !it.startsWith("127.") && it != "[::1]" } ?: return chosen
+        val raw = first("HTTPS_PROXY", "https_proxy") ?: return chosen
+        val noProxy = first("NO_PROXY", "no_proxy").orEmpty().lowercase().split(',').map { it.trim().substringBefore(':') }.filter(String::isNotEmpty)
+        if (noProxy.any { it == "*" || it.removePrefix("*").let { d -> if (d.startsWith('.')) host.endsWith(d) else host == d || host.endsWith(".$d") } }) return chosen
+        val proxy = runCatching { URI(if ("://" in raw) raw else "http://$raw") }.getOrNull()?.takeIf { it.host != null && it.scheme.equals("http", ignoreCase = true) }
+            ?: return chosen.also { if (skipped.compareAndSet(false, true)) logger<HostHttp>().info("HTTPS_PROXY isn't an http:// proxy, not used: ${raw.substringAfterLast('@')}") }
+        return listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host, if (proxy.port > 0) proxy.port else 80)))
+    }
+
+    override fun connectFailed(uri: URI, address: SocketAddress, e: java.io.IOException) = ide.connectFailed(uri, address, e)
+}

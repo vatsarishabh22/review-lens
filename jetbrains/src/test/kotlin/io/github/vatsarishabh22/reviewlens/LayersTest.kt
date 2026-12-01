@@ -10,12 +10,13 @@ import java.nio.file.Path
 class LayersTest {
     private val root = Path.of("src/main/kotlin/io/github/vatsarishabh22/reviewlens")
 
-    /** What each package may import of ours; only `host` reaches into a host's own package. */
+    /** What each package may import of ours; only `host` reaches into a host's own package, and only a host's own package uses `host.http`. */
     private val allowed = mapOf(
         "core" to setOf("core"),
         "impact" to setOf("core", "impact"),
         "host" to setOf("core", "host", "host.github"),
-        "host.github" to setOf("core", "host.github"),
+        "host.http" to setOf("core", "host.http"),
+        "host.github" to setOf("core", "host.http", "host.github"),
         "services" to setOf("core", "host", "impact", "services"),
         "ui" to setOf("core", "host", "impact", "services", "ui"),
     )
@@ -41,10 +42,10 @@ class LayersTest {
     @Test
     fun `no layer imports one above it`() = assertEquals(emptyList<String>(), sources().flatMap(::breaks))
 
-    /** A host's own package (`host.github`, later `host.gitlab`) is reached only through the picker. */
+    /** A host's own package (`host.github`, later `host.gitlab`) is reached only through the picker; `host.http` is every host's. */
     @Test
     fun `only ReviewHosts imports a host's package`() = assertEquals(listOf("ReviewHosts.kt"),
-        sources().filter { file -> uses(file).any { it.startsWith("host.") && it != packageOf(file) } }.map { it.fileName.toString() })
+        sources().filter { file -> uses(file).any { it.startsWith("host.") && it != "host.http" && it != packageOf(file) } }.map { it.fileName.toString() })
 
     /** A service offers UI by an action id (CONTRIBUTING.md); a typo there makes `getAction` null and the balloon throw. */
     @Test

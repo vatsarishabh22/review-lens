@@ -1,9 +1,11 @@
 package io.github.vatsarishabh22.reviewlens.core
 
 /**
- * The code host a review talks to: its open reviews, threads and one-call Finish (spec/README.md; GitLab's is
- * spec/gitlab.md). GitHub's is `host/github/GitHubClient`. Everything else in a review is plain git and never asks the host.
- * Calls go over the network and block: call off EDT.
+ * The code host a review talks to: its open reviews and where their heads are fetched from (spec/README.md; GitLab's is
+ * spec/gitlab.md). GitHub's is `host/github/GitHubClient`. Everything else in a review is plain git and never asks the
+ * host. A group of calls the host doesn't have is null ([threads], [finish], [checks], [viewed]): the services read it as
+ * not read, never as a failed read, so a host never answers "not built yet". Calls go over the network and block: call
+ * off EDT.
  */
 interface ReviewHost {
     /** How the UI names the host: "Submit to GitHub". */
@@ -23,18 +25,25 @@ interface ReviewHost {
     /** The refspec source that fetches review [number]'s head (`pull/7/head` on GitHub). */
     fun headRef(number: Int): String
 
-    fun reviewThreads(number: Int): List<ReviewThread>
-
-    /** What the host will take on review [number] now; read again each time Finish opens. */
-    fun reviewSlot(number: Int): ReviewSlot
-
-    /** Posts [comments], [replies], [summary] and [verdict] as one review at [commit]; a refusal undoes what it added and throws the host's reason. */
-    fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>)
-
-    fun checks(number: Int): Checks
-
-    /** How many files [to] changes on top of [from] (two commits), counted by the host without fetching either. */
+    /** How many files [to] changes on top of [from] (two commits), counted by the host without fetching either: a stacked review's own count. */
     fun changedFiles(from: String, to: String): Int
+
+    /** Everyone's threads on a review and the writes to them that can't wait for Finish; null where the host has none yet. */
+    val threads: ThreadSync?
+
+    /** What the host will take on a review and the one-call Finish that posts it; null where the host has none yet. */
+    val finish: FinishSync?
+
+    /** A review's checks; null where the host has none yet. */
+    val checks: ChecksSource?
+
+    /** The host's own "Viewed" checkboxes, or null where it keeps none to sync with (GitLab): ticks then stay on this laptop. */
+    val viewed: ViewedSync?
+}
+
+/** A host's review threads (spec/README.md, Threads). */
+interface ThreadSync {
+    fun reviewThreads(number: Int): List<ReviewThread>
 
     /** Resolves thread [threadId], or reopens it, on the host at once; a refusal throws the host's reason. */
     fun resolveThread(threadId: String, resolved: Boolean)
@@ -42,9 +51,20 @@ interface ReviewHost {
     /** Replaces posted comment [commentId]'s text, or deletes it, on the host at once; a refusal throws the host's reason. */
     fun editComment(commentId: String, body: String)
     fun deleteComment(commentId: String)
+}
 
-    /** The host's own "Viewed" checkboxes, or null where it keeps none to sync with (GitLab): ticks then stay on this laptop. */
-    val viewed: ViewedSync?
+/** A host's Finish review (spec/README.md, Finish). */
+interface FinishSync {
+    /** What the host will take on review [number] now; read again each time Finish opens. */
+    fun reviewSlot(number: Int): ReviewSlot
+
+    /** Posts [comments], [replies], [summary] and [verdict] as one review at [commit]; a refusal undoes what it added and throws the host's reason. */
+    fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>)
+}
+
+/** A host's checks on a review's head (spec/README.md, Checks). */
+interface ChecksSource {
+    fun checks(number: Int): Checks
 }
 
 /**

@@ -3,6 +3,8 @@ package io.github.vatsarishabh22.reviewlens.host.github
 import com.sun.net.httpserver.HttpServer
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import io.github.vatsarishabh22.reviewlens.core.Fork
+import io.github.vatsarishabh22.reviewlens.core.TokenSource
+import io.github.vatsarishabh22.reviewlens.host.http.ShellProxySelector
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +47,12 @@ class GitHubApiTest {
     fun stop() {
         if (::server.isInitialized) server.stop(0)
         pool?.shutdownNow()
+    }
+
+    /** A token source that reads as gh does ([read] given the time left): a renewal is whatever it reads, the refused token too. */
+    private fun gh(read: (Int) -> String?) = object : TokenSource {
+        override fun token(timeoutMs: Int) = read(timeoutMs)
+        override fun renewed(refused: String, timeoutMs: Int) = read(timeoutMs)
     }
 
     private fun fails(call: () -> Unit): CliException = try { call(); throw AssertionError("no failure") } catch (e: CliException) { e }
@@ -325,6 +333,19 @@ class GitHubApiTest {
         assertEquals(null, client.fork())
     }
 
+    /** A source that can't renew (gh stuck behind a prompt) leaves a 401 a refusal: the call did nothing, never may-have-landed. */
+    @Test
+    fun `a 401 whose token source throws on renewal stays a refusal, sent once`() {
+        serve(401 to """{"message":"Bad credentials"}""")
+        val root = "http://127.0.0.1:${server.address.port}"
+        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(),
+            tokens = gh { _ -> throw CliException("gh didn't answer in 10 s", timedOut = true) })
+        val e = fails { api.graphql("{}", 5_000) }
+        assertEquals("Bad credentials", e.message)
+        assertFalse("nothing reached GitHub's side of the call", e.timedOut)
+        assertEquals(1, auth.size)
+    }
+
     /** A token revoked mid-review: gh's token is read again once on a 401, and the call sent once more with it. */
     @Test
     fun `a 401 is sent once more with gh's token now, and said when the token didn't change`() {
@@ -332,7 +353,7 @@ class GitHubApiTest {
         var now = "t2"
         serve(401 to bad, 200 to """{"data":{"x":1}}""", 401 to bad, 401 to bad)
         val root = "http://127.0.0.1:${server.address.port}"
-        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), reread = { _ -> now })
+        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), tokens = gh { _ -> now })
         assertEquals(1, api.graphql(graphqlBody("query{x}", emptyMap()), 5_000).get("x").asInt)
         assertEquals(listOf("bearer $token", "bearer t2"), auth.toList())
         now = "t2" // gh still has the token GitHub refused: said once, never sent again
@@ -357,11 +378,13 @@ class GitHubApiTest {
             start()
         }
         val root = "http://127.0.0.1:${server.address.port}"
-        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), reread = { _ -> "t2" })
+        val renewals = java.util.concurrent.atomic.AtomicInteger()
+        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), tokens = gh { _ -> renewals.incrementAndGet(); "t2" })
         val answers = Collections.synchronizedList(mutableListOf<Int>())
         listOf(thread { answers += api.graphql("{}", 5_000).get("x").asInt }, thread { answers += api.graphql("{}", 5_000).get("x").asInt }).forEach { it.join() }
         assertEquals(listOf(1, 1), answers)
         assertEquals(2, auth.count { it == "bearer t2" })
+        assertEquals("the second refusal takes the token the first put in, never renewing again (a refresh token is spent once)", 1, renewals.get())
     }
 
     /** Spec rule 7: the re-read and the re-send wait within the call's one limit, never a new one. */
@@ -370,7 +393,7 @@ class GitHubApiTest {
         serve(401 to """{"message":"Bad credentials"}""", 200 to """{"data":{"x":1}}""")
         val root = "http://127.0.0.1:${server.address.port}"
         var given = 0
-        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), reread = { left -> given = left; Thread.sleep(3_500); "t2" })
+        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), tokens = gh { left -> given = left; Thread.sleep(3_500); "t2" })
         val e = fails { api.graphql("{}", 3_000) }
         assertTrue("the re-read is told the time left, $given ms", given in 1..3_000)
         assertEquals("Bad credentials", e.message)
