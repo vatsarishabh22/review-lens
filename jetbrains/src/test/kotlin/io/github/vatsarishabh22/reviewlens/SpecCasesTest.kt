@@ -8,6 +8,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.github.*
+import io.github.vatsarishabh22.reviewlens.host.gitlab.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
 import org.junit.Test
@@ -109,6 +110,15 @@ class SpecCasesTest(private val rule: String) {
             },
             "github/refusal" to { g -> tree(githubRefusal(g.str("body")!!)) },
             "github/checks" to { g -> tree(summarizeChecks(g["contexts"].asJsonArray).text) },
+            "gitlab/list-answer" to { g ->
+                fun data(key: String) = g[key]?.takeIf { it.isJsonObject }?.asJsonObject
+                runCatching { parseMergeRequests(data("list")!!, data("commits"), data("counts"), data("reviewers")) }.fold({ mrs ->
+                    PRETTY.toJsonTree(mrs.map { linkedMapOf("number" to it.number, "title" to it.title, "head" to it.head, "headSha" to it.headSha, "base" to it.base,
+                        "author" to it.author.login, "name" to it.author.name, "requested" to it.requested, "commits" to it.commits,
+                        "additions" to it.additions, "deletions" to it.deletions, "changedFiles" to it.changedFiles, "fromFork" to it.fromFork) })
+                }, { JsonObject().apply { addProperty("refused", it.message) } })
+            },
+            "gitlab/refusal" to { g -> tree(gitlabRefusal(g.str("body")!!)) },
         )
 
         private fun thread(id: String) = ReviewThread(id, "a.py", 7, 7, false, "h", false, null, "u", false, listOf(ThreadComment("lee", "why?")))

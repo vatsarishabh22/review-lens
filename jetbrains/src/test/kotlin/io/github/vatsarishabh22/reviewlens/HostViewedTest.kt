@@ -111,6 +111,7 @@ class HostViewedTest {
         assertEquals(HostViewed.Status.HOST, viewed.status)
         assertTrue(viewed.sends(meta, a))
         assertFalse("c.kt is not in the review's files on the host: no Viewed box there", viewed.sends(meta, c))
+        assertEquals(listOf(null, HostViewed.LocalOnly.NOT_LISTED), listOf(viewed.localOnly(meta, a), viewed.localOnly(meta, c)))
     }
 
     @Test
@@ -138,12 +139,45 @@ class HostViewedTest {
         assertEquals(1, warned.size)
     }
 
+    private val mr = ReviewMeta(ReviewTarget.forPr(5, "t", "h", "origin/main", unit = ReviewUnit.MR), ScopeRange("f", "t"), "All", mapOf("b.kt" to "b2"))
+    private val branch = ReviewMeta(ReviewTarget.forBranch("origin/feat", "origin/main"), ScopeRange("f", "t"), "All", emptyMap())
+
+    /**
+     * The review's own kind decides whether its host keeps Viewed, never origin's host now: every key (a PR, an MR, a branch)
+     * against every host origin may name (none, one that keeps Viewed, one that keeps none, one that fails), each with a tick
+     * queued, read from the real class. An MR stays here with its queue dropped whatever the host; a PR's queue waits for its
+     * own host even while origin names one that keeps none; a branch has no host to send to.
+     */
     @Test
-    fun `a host with no Viewed checkboxes keeps the ticks here and queues nothing`() {
-        val viewed = synced(host(null))
-        assertEquals(pr, viewed.fold(git, pr, listOf(a, b)))
-        assertEquals(HostViewed.Status.LOCAL, viewed.status)
-        assertFalse(viewed.sends(pr, a))
+    fun `who keeps Viewed, by the review's key against whatever host origin names`() {
+        val failing = object : ViewedSync {
+            override fun viewedStates(number: Int): ViewedStates = throw CliException("offline", unsent = true)
+            override fun setViewed(reviewId: String, ticks: Map<String, Boolean>) = Unit
+        }
+        val hosts = linkedMapOf("none" to null, "keeps" to host(viewedSync), "keeps none" to host(null), "fails" to host(failing))
+        val keys = linkedMapOf("pr" to pr, "mr" to mr, "branch" to branch)
+        val rows = keys.flatMap { (k, meta) ->
+            hosts.map { (h, host) ->
+                val viewed = synced(host)
+                val folded = viewed.fold(git, meta.copy(unsent = mapOf("a.kt" to true)), listOf(a, b))
+                "$k | $h | ${viewed.status} | queue ${if (folded.unsent == null) "dropped" else "kept"} | sends ${viewed.sends(folded, a)} | ${viewed.localOnly(folded, a)}"
+            }
+        }
+        assertEquals(listOf(
+            "pr | none | FAILED | queue kept | sends true | null",
+            "pr | keeps | HOST | queue kept | sends true | null",
+            "pr | keeps none | FAILED | queue kept | sends true | null",
+            "pr | fails | FAILED | queue kept | sends true | null",
+            "mr | none | LOCAL | queue dropped | sends false | HOST_KEEPS_NONE",
+            "mr | keeps | LOCAL | queue dropped | sends false | HOST_KEEPS_NONE",
+            "mr | keeps none | LOCAL | queue dropped | sends false | HOST_KEEPS_NONE",
+            "mr | fails | LOCAL | queue dropped | sends false | HOST_KEEPS_NONE",
+            "branch | none | LOCAL | queue kept | sends false | null",
+            "branch | keeps | LOCAL | queue kept | sends false | null",
+            "branch | keeps none | LOCAL | queue kept | sends false | null",
+            "branch | fails | LOCAL | queue kept | sends false | null",
+        ), rows)
+        assertEquals("an MR's old queue is never sendable", emptyMap<String, Boolean>(), synced(null).sendable(mr.copy(unsent = mapOf("a.kt" to true))))
     }
 
     @Test
@@ -299,6 +333,6 @@ class HostViewedTest {
     fun `only queued ticks for files the host lists go out, so one it has no box for never fails the call`() {
         val viewed = synced(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b, c))
-        assertEquals(mapOf("a.kt" to true), viewed.sendable(mapOf("a.kt" to true, "c.kt" to true)))
+        assertEquals(mapOf("a.kt" to true), viewed.sendable(pr.copy(unsent = mapOf("a.kt" to true, "c.kt" to true))))
     }
 }

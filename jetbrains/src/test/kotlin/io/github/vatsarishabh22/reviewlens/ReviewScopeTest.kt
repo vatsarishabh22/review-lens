@@ -3,6 +3,7 @@ package io.github.vatsarishabh22.reviewlens
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.ui.repoLineText
 import io.github.vatsarishabh22.reviewlens.ui.viewedTip
+import io.github.vatsarishabh22.reviewlens.services.HostViewed
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -52,8 +53,10 @@ class ReviewUnitTest {
         assertEquals("Merge requests on this fork", repoLineText(Fork("me/shop", "acme/shop"), "me/shop", unit = ReviewUnit.MR))
     }
     @Test fun `the Viewed tooltip adds why only when the host can't take the tick`() {
-        assertEquals("Mark viewed (⌥R)", viewedTip(false, null, "GitHub"))
+        assertEquals("Mark viewed (⌥R)", viewedTip(false, null, ReviewUnit.PR, "GitHub"))
         assertEquals("Viewed — click to unmark (⌥R). Not in the PR's files on GitHub (its net change is empty), so it's ticked here only.",
-            viewedTip(true, ReviewUnit.PR, "GitHub"))
+            viewedTip(true, HostViewed.LocalOnly.NOT_LISTED, ReviewUnit.PR, "GitHub"))
+        assertEquals("Mark viewed (⌥R). Merge requests keep Viewed in the browser only, so it's ticked here only.",
+            viewedTip(false, HostViewed.LocalOnly.HOST_KEEPS_NONE, ReviewUnit.MR, "GitLab"))
     }
 }

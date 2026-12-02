@@ -1,0 +1,1478 @@
+{
+  "rule": "gitlab/list-answer",
+  "about": "The list reads on gitlab.com (rl-scratch, 2026-12-02, real answers) as host-neutral reviews: the MRs, their commits, their counts, and who is asking with each MR's reviewers. iid as a number, commits reversed to oldest first, waiting on you when you are a reviewer whose state is UNREVIEWED or REVIEW_STARTED. A side read that failed (null) leaves its part unknown: no commits, zero counts, nobody waiting. An MR with no head yet takes its newest commit, and with neither it is left out. A project the token can't see answers project: null.",
+  "cases": [
+    {
+      "name": "three open MRs, one waiting on you (REVIEW_STARTED), one already reviewed (REQUESTED_CHANGES)",
+      "given": {
+        "list": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "title": "Three-hostway",
+                  "description": "desc of Three-hostway",
+                  "updatedAt": "2026-11-21T10:31:20Z",
+                  "sourceBranch": "feat/three",
+                  "targetBranch": "feat/two",
+                  "diffHeadSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "2",
+                  "title": "Two-on-one",
+                  "description": "desc of Two-on-one",
+                  "updatedAt": "2026-11-24T07:04:24Z",
+                  "sourceBranch": "feat/two",
+                  "targetBranch": "main",
+                  "diffHeadSha": "a572c671d8de492d3b9232421fde3740ca27d172",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "1",
+                  "title": "One",
+                  "description": "desc of One",
+                  "updatedAt": "2026-11-24T07:03:33Z",
+                  "sourceBranch": "feat/one",
+                  "targetBranch": "main",
+                  "diffHeadSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "commits": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "2",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "a572c671d8de492d3b9232421fde3740ca27d172"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "516673c9506d0615a73c6461ca489b33bbbdbb70"
+                      },
+                      {
+                        "sha": "da84459246a78a7ecaa71179b6f5e0f5f50054b1"
+                      },
+                      {
+                        "sha": "fa7acdccb880d78fd095dd383094d93a435a97f5"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "counts": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "diffStatsSummary": {
+                    "additions": 1,
+                    "deletions": 1,
+                    "fileCount": 1
+                  }
+                },
+                {
+                  "iid": "2",
+                  "diffStatsSummary": {
+                    "additions": 5,
+                    "deletions": 3,
+                    "fileCount": 3
+                  }
+                },
+                {
+                  "iid": "1",
+                  "diffStatsSummary": {
+                    "additions": 13,
+                    "deletions": 2,
+                    "fileCount": 3
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "reviewers": {
+          "currentUser": {
+            "username": "vatsarishabh22"
+          },
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "reviewers": {
+                    "nodes": []
+                  }
+                },
+                {
+                  "iid": "2",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REVIEW_STARTED"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REQUESTED_CHANGES"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "number": 3,
+          "title": "Three-hostway",
+          "head": "feat/three",
+          "headSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+          "base": "feat/two",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+          ],
+          "additions": 1,
+          "deletions": 1,
+          "changedFiles": 1,
+          "fromFork": false
+        },
+        {
+          "number": 2,
+          "title": "Two-on-one",
+          "head": "feat/two",
+          "headSha": "a572c671d8de492d3b9232421fde3740ca27d172",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": true,
+          "commits": [
+            "434eb17fb1159fdb12e1294b2737de23580ae230",
+            "a572c671d8de492d3b9232421fde3740ca27d172"
+          ],
+          "additions": 5,
+          "deletions": 3,
+          "changedFiles": 3,
+          "fromFork": false
+        },
+        {
+          "number": 1,
+          "title": "One",
+          "head": "feat/one",
+          "headSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "434eb17fb1159fdb12e1294b2737de23580ae230",
+            "fa7acdccb880d78fd095dd383094d93a435a97f5",
+            "da84459246a78a7ecaa71179b6f5e0f5f50054b1",
+            "516673c9506d0615a73c6461ca489b33bbbdbb70"
+          ],
+          "additions": 13,
+          "deletions": 2,
+          "changedFiles": 3,
+          "fromFork": false
+        }
+      ]
+    },
+    {
+      "name": "the commits read failed: no stacks, never no commits",
+      "given": {
+        "list": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "title": "Three-hostway",
+                  "description": "desc of Three-hostway",
+                  "updatedAt": "2026-11-21T10:31:20Z",
+                  "sourceBranch": "feat/three",
+                  "targetBranch": "feat/two",
+                  "diffHeadSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "2",
+                  "title": "Two-on-one",
+                  "description": "desc of Two-on-one",
+                  "updatedAt": "2026-11-24T07:04:24Z",
+                  "sourceBranch": "feat/two",
+                  "targetBranch": "main",
+                  "diffHeadSha": "a572c671d8de492d3b9232421fde3740ca27d172",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "1",
+                  "title": "One",
+                  "description": "desc of One",
+                  "updatedAt": "2026-11-24T07:03:33Z",
+                  "sourceBranch": "feat/one",
+                  "targetBranch": "main",
+                  "diffHeadSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "commits": null,
+        "counts": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "diffStatsSummary": {
+                    "additions": 1,
+                    "deletions": 1,
+                    "fileCount": 1
+                  }
+                },
+                {
+                  "iid": "2",
+                  "diffStatsSummary": {
+                    "additions": 5,
+                    "deletions": 3,
+                    "fileCount": 3
+                  }
+                },
+                {
+                  "iid": "1",
+                  "diffStatsSummary": {
+                    "additions": 13,
+                    "deletions": 2,
+                    "fileCount": 3
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "reviewers": {
+          "currentUser": {
+            "username": "vatsarishabh22"
+          },
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "reviewers": {
+                    "nodes": []
+                  }
+                },
+                {
+                  "iid": "2",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REVIEW_STARTED"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REQUESTED_CHANGES"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "number": 3,
+          "title": "Three-hostway",
+          "head": "feat/three",
+          "headSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+          "base": "feat/two",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": null,
+          "additions": 1,
+          "deletions": 1,
+          "changedFiles": 1,
+          "fromFork": false
+        },
+        {
+          "number": 2,
+          "title": "Two-on-one",
+          "head": "feat/two",
+          "headSha": "a572c671d8de492d3b9232421fde3740ca27d172",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": true,
+          "commits": null,
+          "additions": 5,
+          "deletions": 3,
+          "changedFiles": 3,
+          "fromFork": false
+        },
+        {
+          "number": 1,
+          "title": "One",
+          "head": "feat/one",
+          "headSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": null,
+          "additions": 13,
+          "deletions": 2,
+          "changedFiles": 3,
+          "fromFork": false
+        }
+      ]
+    },
+    {
+      "name": "the counts read failed: zero counts",
+      "given": {
+        "list": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "title": "Three-hostway",
+                  "description": "desc of Three-hostway",
+                  "updatedAt": "2026-11-21T10:31:20Z",
+                  "sourceBranch": "feat/three",
+                  "targetBranch": "feat/two",
+                  "diffHeadSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "2",
+                  "title": "Two-on-one",
+                  "description": "desc of Two-on-one",
+                  "updatedAt": "2026-11-24T07:04:24Z",
+                  "sourceBranch": "feat/two",
+                  "targetBranch": "main",
+                  "diffHeadSha": "a572c671d8de492d3b9232421fde3740ca27d172",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "1",
+                  "title": "One",
+                  "description": "desc of One",
+                  "updatedAt": "2026-11-24T07:03:33Z",
+                  "sourceBranch": "feat/one",
+                  "targetBranch": "main",
+                  "diffHeadSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "commits": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "2",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "a572c671d8de492d3b9232421fde3740ca27d172"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "516673c9506d0615a73c6461ca489b33bbbdbb70"
+                      },
+                      {
+                        "sha": "da84459246a78a7ecaa71179b6f5e0f5f50054b1"
+                      },
+                      {
+                        "sha": "fa7acdccb880d78fd095dd383094d93a435a97f5"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "counts": null,
+        "reviewers": {
+          "currentUser": {
+            "username": "vatsarishabh22"
+          },
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "reviewers": {
+                    "nodes": []
+                  }
+                },
+                {
+                  "iid": "2",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REVIEW_STARTED"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REQUESTED_CHANGES"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "number": 3,
+          "title": "Three-hostway",
+          "head": "feat/three",
+          "headSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+          "base": "feat/two",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+          ],
+          "additions": 0,
+          "deletions": 0,
+          "changedFiles": 0,
+          "fromFork": false
+        },
+        {
+          "number": 2,
+          "title": "Two-on-one",
+          "head": "feat/two",
+          "headSha": "a572c671d8de492d3b9232421fde3740ca27d172",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": true,
+          "commits": [
+            "434eb17fb1159fdb12e1294b2737de23580ae230",
+            "a572c671d8de492d3b9232421fde3740ca27d172"
+          ],
+          "additions": 0,
+          "deletions": 0,
+          "changedFiles": 0,
+          "fromFork": false
+        },
+        {
+          "number": 1,
+          "title": "One",
+          "head": "feat/one",
+          "headSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "434eb17fb1159fdb12e1294b2737de23580ae230",
+            "fa7acdccb880d78fd095dd383094d93a435a97f5",
+            "da84459246a78a7ecaa71179b6f5e0f5f50054b1",
+            "516673c9506d0615a73c6461ca489b33bbbdbb70"
+          ],
+          "additions": 0,
+          "deletions": 0,
+          "changedFiles": 0,
+          "fromFork": false
+        }
+      ]
+    },
+    {
+      "name": "the reviewers read failed (a field an older server lacks): nobody waiting, the list still shows",
+      "given": {
+        "list": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "title": "Three-hostway",
+                  "description": "desc of Three-hostway",
+                  "updatedAt": "2026-11-21T10:31:20Z",
+                  "sourceBranch": "feat/three",
+                  "targetBranch": "feat/two",
+                  "diffHeadSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "2",
+                  "title": "Two-on-one",
+                  "description": "desc of Two-on-one",
+                  "updatedAt": "2026-11-24T07:04:24Z",
+                  "sourceBranch": "feat/two",
+                  "targetBranch": "main",
+                  "diffHeadSha": "a572c671d8de492d3b9232421fde3740ca27d172",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "1",
+                  "title": "One",
+                  "description": "desc of One",
+                  "updatedAt": "2026-11-24T07:03:33Z",
+                  "sourceBranch": "feat/one",
+                  "targetBranch": "main",
+                  "diffHeadSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "commits": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "2",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "a572c671d8de492d3b9232421fde3740ca27d172"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "516673c9506d0615a73c6461ca489b33bbbdbb70"
+                      },
+                      {
+                        "sha": "da84459246a78a7ecaa71179b6f5e0f5f50054b1"
+                      },
+                      {
+                        "sha": "fa7acdccb880d78fd095dd383094d93a435a97f5"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "counts": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "diffStatsSummary": {
+                    "additions": 1,
+                    "deletions": 1,
+                    "fileCount": 1
+                  }
+                },
+                {
+                  "iid": "2",
+                  "diffStatsSummary": {
+                    "additions": 5,
+                    "deletions": 3,
+                    "fileCount": 3
+                  }
+                },
+                {
+                  "iid": "1",
+                  "diffStatsSummary": {
+                    "additions": 13,
+                    "deletions": 2,
+                    "fileCount": 3
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "reviewers": null
+      },
+      "expect": [
+        {
+          "number": 3,
+          "title": "Three-hostway",
+          "head": "feat/three",
+          "headSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+          "base": "feat/two",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+          ],
+          "additions": 1,
+          "deletions": 1,
+          "changedFiles": 1,
+          "fromFork": false
+        },
+        {
+          "number": 2,
+          "title": "Two-on-one",
+          "head": "feat/two",
+          "headSha": "a572c671d8de492d3b9232421fde3740ca27d172",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "434eb17fb1159fdb12e1294b2737de23580ae230",
+            "a572c671d8de492d3b9232421fde3740ca27d172"
+          ],
+          "additions": 5,
+          "deletions": 3,
+          "changedFiles": 3,
+          "fromFork": false
+        },
+        {
+          "number": 1,
+          "title": "One",
+          "head": "feat/one",
+          "headSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "434eb17fb1159fdb12e1294b2737de23580ae230",
+            "fa7acdccb880d78fd095dd383094d93a435a97f5",
+            "da84459246a78a7ecaa71179b6f5e0f5f50054b1",
+            "516673c9506d0615a73c6461ca489b33bbbdbb70"
+          ],
+          "additions": 13,
+          "deletions": 2,
+          "changedFiles": 3,
+          "fromFork": false
+        }
+      ]
+    },
+    {
+      "name": "from a fork: its source project isn't the target",
+      "given": {
+        "list": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "1",
+                  "title": "One",
+                  "description": "desc of One",
+                  "updatedAt": "2026-11-24T07:03:33Z",
+                  "sourceBranch": "feat/one",
+                  "targetBranch": "main",
+                  "diffHeadSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+                  "sourceProjectId": 12345,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "commits": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "2",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "a572c671d8de492d3b9232421fde3740ca27d172"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "516673c9506d0615a73c6461ca489b33bbbdbb70"
+                      },
+                      {
+                        "sha": "da84459246a78a7ecaa71179b6f5e0f5f50054b1"
+                      },
+                      {
+                        "sha": "fa7acdccb880d78fd095dd383094d93a435a97f5"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "counts": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "diffStatsSummary": {
+                    "additions": 1,
+                    "deletions": 1,
+                    "fileCount": 1
+                  }
+                },
+                {
+                  "iid": "2",
+                  "diffStatsSummary": {
+                    "additions": 5,
+                    "deletions": 3,
+                    "fileCount": 3
+                  }
+                },
+                {
+                  "iid": "1",
+                  "diffStatsSummary": {
+                    "additions": 13,
+                    "deletions": 2,
+                    "fileCount": 3
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "reviewers": {
+          "currentUser": {
+            "username": "vatsarishabh22"
+          },
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "reviewers": {
+                    "nodes": []
+                  }
+                },
+                {
+                  "iid": "2",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REVIEW_STARTED"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REQUESTED_CHANGES"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "number": 1,
+          "title": "One",
+          "head": "feat/one",
+          "headSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "434eb17fb1159fdb12e1294b2737de23580ae230",
+            "fa7acdccb880d78fd095dd383094d93a435a97f5",
+            "da84459246a78a7ecaa71179b6f5e0f5f50054b1",
+            "516673c9506d0615a73c6461ca489b33bbbdbb70"
+          ],
+          "additions": 13,
+          "deletions": 2,
+          "changedFiles": 3,
+          "fromFork": true
+        }
+      ]
+    },
+    {
+      "name": "no head yet (composed: diffHeadSha null): its newest commit stands in",
+      "given": {
+        "list": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "title": "Three-hostway",
+                  "description": "desc of Three-hostway",
+                  "updatedAt": "2026-11-21T10:31:20Z",
+                  "sourceBranch": "feat/three",
+                  "targetBranch": "feat/two",
+                  "diffHeadSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "2",
+                  "title": "Two-on-one",
+                  "description": "desc of Two-on-one",
+                  "updatedAt": "2026-11-24T07:04:24Z",
+                  "sourceBranch": "feat/two",
+                  "targetBranch": "main",
+                  "diffHeadSha": null,
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "1",
+                  "title": "One",
+                  "description": "desc of One",
+                  "updatedAt": "2026-11-24T07:03:33Z",
+                  "sourceBranch": "feat/one",
+                  "targetBranch": "main",
+                  "diffHeadSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "commits": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "2",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "a572c671d8de492d3b9232421fde3740ca27d172"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "516673c9506d0615a73c6461ca489b33bbbdbb70"
+                      },
+                      {
+                        "sha": "da84459246a78a7ecaa71179b6f5e0f5f50054b1"
+                      },
+                      {
+                        "sha": "fa7acdccb880d78fd095dd383094d93a435a97f5"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "counts": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "diffStatsSummary": {
+                    "additions": 1,
+                    "deletions": 1,
+                    "fileCount": 1
+                  }
+                },
+                {
+                  "iid": "2",
+                  "diffStatsSummary": {
+                    "additions": 5,
+                    "deletions": 3,
+                    "fileCount": 3
+                  }
+                },
+                {
+                  "iid": "1",
+                  "diffStatsSummary": {
+                    "additions": 13,
+                    "deletions": 2,
+                    "fileCount": 3
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "reviewers": {
+          "currentUser": {
+            "username": "vatsarishabh22"
+          },
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "reviewers": {
+                    "nodes": []
+                  }
+                },
+                {
+                  "iid": "2",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REVIEW_STARTED"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REQUESTED_CHANGES"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "number": 3,
+          "title": "Three-hostway",
+          "head": "feat/three",
+          "headSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+          "base": "feat/two",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+          ],
+          "additions": 1,
+          "deletions": 1,
+          "changedFiles": 1,
+          "fromFork": false
+        },
+        {
+          "number": 2,
+          "title": "Two-on-one",
+          "head": "feat/two",
+          "headSha": "a572c671d8de492d3b9232421fde3740ca27d172",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": true,
+          "commits": [
+            "434eb17fb1159fdb12e1294b2737de23580ae230",
+            "a572c671d8de492d3b9232421fde3740ca27d172"
+          ],
+          "additions": 5,
+          "deletions": 3,
+          "changedFiles": 3,
+          "fromFork": false
+        },
+        {
+          "number": 1,
+          "title": "One",
+          "head": "feat/one",
+          "headSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "434eb17fb1159fdb12e1294b2737de23580ae230",
+            "fa7acdccb880d78fd095dd383094d93a435a97f5",
+            "da84459246a78a7ecaa71179b6f5e0f5f50054b1",
+            "516673c9506d0615a73c6461ca489b33bbbdbb70"
+          ],
+          "additions": 13,
+          "deletions": 2,
+          "changedFiles": 3,
+          "fromFork": false
+        }
+      ]
+    },
+    {
+      "name": "no head and no commits (composed): left out, nothing to review yet",
+      "given": {
+        "list": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "title": "Three-hostway",
+                  "description": "desc of Three-hostway",
+                  "updatedAt": "2026-11-21T10:31:20Z",
+                  "sourceBranch": "feat/three",
+                  "targetBranch": "feat/two",
+                  "diffHeadSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "2",
+                  "title": "Two-on-one",
+                  "description": "desc of Two-on-one",
+                  "updatedAt": "2026-11-24T07:04:24Z",
+                  "sourceBranch": "feat/two",
+                  "targetBranch": "main",
+                  "diffHeadSha": null,
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                },
+                {
+                  "iid": "1",
+                  "title": "One",
+                  "description": "desc of One",
+                  "updatedAt": "2026-11-24T07:03:33Z",
+                  "sourceBranch": "feat/one",
+                  "targetBranch": "main",
+                  "diffHeadSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+                  "sourceProjectId": 89268785,
+                  "targetProjectId": 89268785,
+                  "author": {
+                    "username": "vatsarishabh22",
+                    "name": "Rishabh Vatsa"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "commits": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "2",
+                  "commits": {
+                    "nodes": []
+                  }
+                },
+                {
+                  "iid": "1",
+                  "commits": {
+                    "nodes": [
+                      {
+                        "sha": "516673c9506d0615a73c6461ca489b33bbbdbb70"
+                      },
+                      {
+                        "sha": "da84459246a78a7ecaa71179b6f5e0f5f50054b1"
+                      },
+                      {
+                        "sha": "fa7acdccb880d78fd095dd383094d93a435a97f5"
+                      },
+                      {
+                        "sha": "434eb17fb1159fdb12e1294b2737de23580ae230"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "counts": {
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "diffStatsSummary": {
+                    "additions": 1,
+                    "deletions": 1,
+                    "fileCount": 1
+                  }
+                },
+                {
+                  "iid": "2",
+                  "diffStatsSummary": {
+                    "additions": 5,
+                    "deletions": 3,
+                    "fileCount": 3
+                  }
+                },
+                {
+                  "iid": "1",
+                  "diffStatsSummary": {
+                    "additions": 13,
+                    "deletions": 2,
+                    "fileCount": 3
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "reviewers": {
+          "currentUser": {
+            "username": "vatsarishabh22"
+          },
+          "project": {
+            "mergeRequests": {
+              "nodes": [
+                {
+                  "iid": "3",
+                  "reviewers": {
+                    "nodes": []
+                  }
+                },
+                {
+                  "iid": "2",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REVIEW_STARTED"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "iid": "1",
+                  "reviewers": {
+                    "nodes": [
+                      {
+                        "username": "vatsarishabh22",
+                        "mergeRequestInteraction": {
+                          "reviewState": "REQUESTED_CHANGES"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "number": 3,
+          "title": "Three-hostway",
+          "head": "feat/three",
+          "headSha": "444abed4044d88530ba10e75f1d723ce78b9c5a3",
+          "base": "feat/two",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "444abed4044d88530ba10e75f1d723ce78b9c5a3"
+          ],
+          "additions": 1,
+          "deletions": 1,
+          "changedFiles": 1,
+          "fromFork": false
+        },
+        {
+          "number": 1,
+          "title": "One",
+          "head": "feat/one",
+          "headSha": "516673c9506d0615a73c6461ca489b33bbbdbb70",
+          "base": "main",
+          "author": "vatsarishabh22",
+          "name": "Rishabh Vatsa",
+          "requested": false,
+          "commits": [
+            "434eb17fb1159fdb12e1294b2737de23580ae230",
+            "fa7acdccb880d78fd095dd383094d93a435a97f5",
+            "da84459246a78a7ecaa71179b6f5e0f5f50054b1",
+            "516673c9506d0615a73c6461ca489b33bbbdbb70"
+          ],
+          "additions": 13,
+          "deletions": 2,
+          "changedFiles": 3,
+          "fromFork": false
+        }
+      ]
+    },
+    {
+      "name": "a project the token can't see",
+      "given": {
+        "list": {
+          "project": null
+        },
+        "commits": null,
+        "counts": null,
+        "reviewers": null
+      },
+      "expect": {
+        "refused": "GitLab did not return this project"
+      }
+    }
+  ]
+}

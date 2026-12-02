@@ -14,9 +14,10 @@ class LayersTest {
     private val allowed = mapOf(
         "core" to setOf("core"),
         "impact" to setOf("core", "impact"),
-        "host" to setOf("core", "host", "host.github"),
+        "host" to setOf("core", "host", "host.github", "host.gitlab"),
         "host.http" to setOf("core", "host.http"),
         "host.github" to setOf("core", "host.http", "host.github"),
+        "host.gitlab" to setOf("core", "host.http", "host.gitlab"),
         "services" to setOf("core", "host", "impact", "services"),
         "ui" to setOf("core", "host", "impact", "services", "ui"),
     )

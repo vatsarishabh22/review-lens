@@ -83,7 +83,7 @@ class ReviewService(private val project: Project) : Disposable {
                 HostViewed.of(project).adopt(view)
                 ReviewMeta.foldIn(git, read, folded)
             }
-            meta?.unsent?.let(HostViewed.of(project)::sendable)?.takeIf { it.isNotEmpty() }?.let(::send)
+            meta?.let(HostViewed.of(project)::sendable)?.takeIf { it.isNotEmpty() }?.let(::send)
         }
         HostThreads.of(project).load()
         fireChanged()

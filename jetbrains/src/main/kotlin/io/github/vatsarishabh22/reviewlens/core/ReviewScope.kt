@@ -13,9 +13,13 @@ data class ScopeRange(val from: String, val to: String)
  * What a host calls one review: GitHub's pull request `#7` (key `pr-7`), GitLab's merge request `!5` (key `mr-5`;
  * spec/gitlab.md, What's the same). Each host names its own; a saved review's is read from its key.
  */
-enum class ReviewUnit(val prefix: String, private val sign: String, val short: String, val noun: String) {
-    PR("pr", "#", "PR", "pull request"),
-    MR("mr", "!", "MR", "merge request");
+enum class ReviewUnit(
+    val prefix: String, private val sign: String, val short: String, val noun: String,
+    /** Whether the host keeps Viewed checkboxes for this kind of review; GitLab keeps them in the browser only (spec/gitlab.md). */
+    val viewedOnHost: Boolean,
+) {
+    PR("pr", "#", "PR", "pull request", viewedOnHost = true),
+    MR("mr", "!", "MR", "merge request", viewedOnHost = false);
 
     /** How the host names review [number] in text: `#7`, `!5`. */
     fun ref(number: Int) = "$sign$number"

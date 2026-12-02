@@ -39,14 +39,12 @@ class HostViewed internal constructor(
     @Volatile var status = Status.LOCAL; private set
     /** The review on the host, known once it answered at load: ticks go there, never to a newer pick. */
     @Volatile private var synced: Synced? = null
-    /** False once the host is known to keep no Viewed checkboxes: a tick is then local only, never queued. */
-    @Volatile private var hostKeepsViewed = true
     /** The review's files on the host, read at load; null when unknown (a branch, or the host didn't answer). */
     @Volatile private var hostFiles: Set<String>? = null
     private val failureShown = AtomicBoolean()
 
     /** What a load heard from the host: kept by [adopt] only while that load holds the busy state, so a stale one changes nothing. */
-    data class View(val synced: Synced?, val hostFiles: Set<String>?, val keepsViewed: Boolean, val status: Status, val failure: Failure? = null)
+    data class View(val synced: Synced?, val hostFiles: Set<String>?, val status: Status, val failure: Failure? = null)
 
     /** The host's [id] for a review and the [sync] that read it, on the review's own repository. */
     data class Synced(val id: String, val sync: ViewedSync)
@@ -61,21 +59,23 @@ class HostViewed internal constructor(
 
     /**
      * At load: [meta] with the host's ticks folded in (the host wins for its files), and what the host said, for [adopt];
-     * a branch review stays local. Keeps and sends nothing itself: what is left queued goes through [send]. Runs the host's
-     * CLI: off EDT.
+     * a branch review stays local. The review's own kind says whether its host keeps Viewed at all ([ReviewUnit.viewedOnHost]),
+     * never origin's host now: a merge request's ticks stay here and its queue is dropped (spec: `unsent` always empty for
+     * `mr-`), and a pull request's queue waits for its own host even while origin names another. Keeps and sends nothing
+     * itself: what is left queued goes through [send]. Runs the host's CLI: off EDT.
      */
     fun answer(git: GitClient, meta: ReviewMeta, changes: List<FileChange>): Pair<ReviewMeta, View> {
-        val local = View(null, null, keepsViewed = true, Status.LOCAL)
+        val local = View(null, null, Status.LOCAL)
         val number = meta.target.prNumber ?: return meta to local
+        if (!meta.target.unit.viewedOnHost) return meta.copy(unsent = null) to local
         val host = hostOf(git)
-        if (host != null && host.viewed == null) return meta to local.copy(keepsViewed = false) // a host with no Viewed checkboxes
-        // no host yet: ticks queue for when one answers
+        // no host yet, or one that keeps no Viewed: ticks queue for when the review's own host answers
         return runCatching {
             val sync = ReviewHosts.onRepositoryOf(git, host ?: throw ReviewHosts.notSignedIn(git), meta.target).viewed ?: throw CliException("This host keeps no Viewed checkboxes")
             sync.viewedStates(number).let { Synced(it.pullRequestId, sync) to it }
         }.fold(
-            onSuccess = { (synced, states) -> syncViewed(meta, states.files, changes) to View(synced, states.files.keys, keepsViewed = true, Status.HOST) },
-            onFailure = { meta to View(null, null, keepsViewed = true, Status.FAILED, Failure(ReviewHosts.nameOf(git), it)) },
+            onSuccess = { (synced, states) -> syncViewed(meta, states.files, changes) to View(synced, states.files.keys, Status.HOST) },
+            onFailure = { meta to View(null, null, Status.FAILED, Failure(ReviewHosts.nameOf(git), it)) },
         )
     }
 
@@ -83,19 +83,33 @@ class HostViewed internal constructor(
     fun adopt(view: View) {
         synced = view.synced
         hostFiles = view.hostFiles
-        hostKeepsViewed = view.keepsViewed
         status = view.status
         view.failure?.let(::warnOnce)
     }
 
-    /** The queued ticks the host has a Viewed box for, the rule [sends] applies to one tick. */
-    fun sendable(unsent: Map<String, Boolean>) = unsent.filterKeys(::listed)
+    /** [meta]'s queued ticks the host has a Viewed box for, the rule [sends] applies to one tick. */
+    fun sendable(meta: ReviewMeta): Map<String, Boolean> = meta.unsent.orEmpty().filterKeys { path -> sends(meta, path) }
 
     /**
      * Whether [change]'s tick goes to the host: a file the host lists, or any file while the list is unknown (the next
      * load sorts it out). A scope file the review's net change doesn't include has no Viewed box there.
      */
-    fun sends(meta: ReviewMeta?, change: FileChange): Boolean = meta?.target?.reviewable == true && hostKeepsViewed && listed(change.path)
+    fun sends(meta: ReviewMeta?, change: FileChange): Boolean = sends(meta, change.path)
+
+    private fun sends(meta: ReviewMeta?, path: String) = meta?.target?.reviewable == true && localOnly(meta, path) == null
+
+    /** Why [meta]'s tick on [change] stays on this laptop, or null when it goes to the host; a branch review has no host to name. */
+    fun localOnly(meta: ReviewMeta?, change: FileChange): LocalOnly? = localOnly(meta, change.path)
+
+    private fun localOnly(meta: ReviewMeta?, path: String): LocalOnly? = when {
+        meta?.target?.reviewable != true -> null
+        !meta.target.unit.viewedOnHost -> LocalOnly.HOST_KEEPS_NONE
+        !listed(path) -> LocalOnly.NOT_LISTED
+        else -> null
+    }
+
+    /** Why a tick isn't sent: this kind of review has no Viewed boxes on its host (GitLab), or none for this file (not in the review's net change). */
+    enum class LocalOnly { HOST_KEEPS_NONE, NOT_LISTED }
 
     /**
      * Sends [ticks] off EDT in one call. Nothing goes before the host answered at load. [done] hears the ticks the host

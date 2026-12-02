@@ -2,6 +2,7 @@ package io.github.vatsarishabh22.reviewlens.host
 
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.github.*
+import io.github.vatsarishabh22.reviewlens.host.gitlab.*
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -17,7 +18,7 @@ object ReviewHosts {
      * Every kind of host, asked in this order. GitHub claims every server (gh says whether it knows one), so it stays last:
      * a kind after it would never be asked.
      */
-    internal val kinds: List<HostKind> = listOf(GitHubKind)
+    internal val kinds: List<HostKind> = listOf(GitLabKind, GitHubKind)
 
     private val picked = ConcurrentHashMap<Path, Pick>()
 
@@ -145,8 +146,12 @@ fun withPath(url: String, path: String): String? {
 }
 
 
-/** The host an SSH HostName serves: GitHub's SSH over port 443 (`ssh.github.com`, GitHub's documented setup) is github.com. */
-fun sshHost(hostname: String): String = if (hostname == "ssh.github.com") "github.com" else hostname
+/** The host an SSH HostName serves: SSH over port 443 (`ssh.github.com`, `altssh.gitlab.com`, each host's documented setup) is its host. */
+fun sshHost(hostname: String): String = when (hostname) {
+    "ssh.github.com" -> "github.com"
+    "altssh.gitlab.com" -> "gitlab.com"
+    else -> hostname
+}
 
 /** The `hostname` line of `ssh -G` output. */
 fun parseSshHostname(output: String): String? =
