@@ -101,7 +101,8 @@ class HostHttp(
             left().let { resend -> if (resend > 0) return attempt(request, timeoutMs, resend, again = true) } // else never sent again: nothing happened
         }
         if (response.statusCode() == 407) throw CliException("Your proxy asks for a password: set it in the IDE's proxy settings", unsent = true) // the proxy's, before any call (measured)
-        if (response.statusCode() !in 200..299) throw CliException(dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body)
+        // a 401 still here got no other token: marked, so the list can offer a sign-in where one exists; the words stay the host's
+        if (response.statusCode() !in 200..299) throw CliException(dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body, refused = response.statusCode() == 401)
         return runCatching { JsonParser.parseString(body) }.getOrNull()?.takeUnless { it.isJsonNull } ?: throw unread()
     }
 

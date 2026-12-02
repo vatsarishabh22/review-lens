@@ -32,7 +32,7 @@ Try reviews on a throwaway clone, never on a working copy you care about.
 `src/main/kotlin/io/github/vatsarishabh22/reviewlens/`, one package per layer. A layer uses only the ones below it:
 
 ```
-ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─▶ host/http ─▶ core   (only ReviewHosts imports host/<name>/)
+ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─▶ host/signin ─▶ host/http ─▶ core   (only ReviewHosts imports host/<name>/)
           └─────▶ impact ─▶ core       core uses no IntelliJ but its process runner, logger and the platform's Gson
 ```
 

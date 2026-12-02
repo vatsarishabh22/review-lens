@@ -1,0 +1,111 @@
+package io.github.vatsarishabh22.reviewlens.host.signin
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.intellij.credentialStore.CredentialAttributes
+import com.intellij.credentialStore.Credentials
+import com.intellij.credentialStore.generateServiceName
+import com.intellij.ide.passwordSafe.PasswordSafe
+import io.github.vatsarishabh22.reviewlens.core.CliException
+
+/** Where secrets are kept: the IDE's password store, or a map in a test. Reads may ask the OS keychain: off EDT. */
+interface Vault {
+    fun get(key: String): String?
+    fun set(key: String, value: String?)
+}
+
+/**
+ * [vault] with every read and write stopped after [timeoutMs]: a keychain prompt nobody answers (macOS asks again after an
+ * IDE update) would hold a list load for good. A timeout is a failure of its own, never "nothing stored": read as empty it
+ * would fall back to gh's account or drop a good pair. A keychain call can't be stopped, so one per key runs at a time and
+ * the next caller waits on it, never strands another thread.
+ */
+class BoundedVault(
+    private val vault: Vault, private val timeoutMs: Long = 10_000,
+    private val run: (Runnable) -> Unit = { com.intellij.util.concurrency.AppExecutorUtil.getAppExecutorService().execute(it) },
+) : Vault {
+    private val calls = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<String?>>()
+
+    override fun get(key: String): String? = bounded("get $key") { vault.get(key) }
+    override fun set(key: String, value: String?) { bounded("set $key") { vault.set(key, value); null } }
+
+    private fun bounded(call: String, body: () -> String?): String? {
+        val mine = java.util.concurrent.CompletableFuture<String?>()
+        val running = calls.putIfAbsent(call, mine)
+        if (running == null) try {
+            run(Runnable { try { mine.complete(body()) } catch (e: Throwable) { mine.completeExceptionally(e) } finally { calls.remove(call, mine) } })
+        } catch (e: Throwable) {
+            calls.remove(call, mine); throw e
+        }
+        return try {
+            (running ?: mine).get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            throw CliException("Your keychain didn't answer in ${timeoutMs / 1000} s; check for a keychain prompt", timedOut = true)
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+}
+
+/** The IDE's password store (the OS keychain, or the IDE's own encrypted file, as the user set it). */
+object IdeVault : Vault {
+    private fun at(key: String) = CredentialAttributes(generateServiceName("Review Lens", key))
+    override fun get(key: String): String? = PasswordSafe.instance.getPassword(at(key))
+    override fun set(key: String, value: String?) = PasswordSafe.instance.set(at(key), value?.let { Credentials(null, it) })
+}
+
+/** An account's token pair; a refresh spends [refresh] once (spec/gitlab.md, Signing in, step 4). */
+data class Tokens(val access: String, val refresh: String?)
+
+/**
+ * The accounts Review Lens signed in as, by server. The pair is kept under the server and the account, so a second
+ * account on one server fits beside it; the server's account outlives its pair, so a refused renewal asks you to sign
+ * in again as that account, never falls back to another tool's.
+ */
+class Accounts(private val vault: Vault) {
+    /** The account signed in on [server], with or without its pair. */
+    fun account(server: String): String? = vault.get("account $server")
+
+    fun tokens(server: String, login: String): Tokens? = vault.get("token $server $login")?.let { raw ->
+        runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()?.let { o ->
+            o.get("access")?.takeIf { it.isJsonPrimitive }?.asString?.let { Tokens(it, o.get("refresh")?.takeIf { r -> r.isJsonPrimitive }?.asString) }
+        }
+    }
+
+    /** A sign-in: [login] becomes the server's account, and an account signed in before it on this server is forgotten. */
+    fun save(server: String, login: String, tokens: Tokens) = synchronized(lock) {
+        account(server)?.takeIf { it != login }?.let { drop(server, it) }
+        write(server, login, tokens)
+        vault.set("account $server", login)
+    }
+
+    /**
+     * A renewal's new pair, kept only while [login] is still the server's account: a Sign out, or another account's sign-in,
+     * while the renewal was on its way wins. False when it was not kept.
+     */
+    fun renewed(server: String, login: String, tokens: Tokens): Boolean = synchronized(lock) {
+        (account(server) == login).also { if (it) write(server, login, tokens) }
+    }
+
+    /** The pair is gone (a refused renewal); the account stays, so the card names it. */
+    fun drop(server: String, login: String) = synchronized(lock) { vault.set("token $server $login", null) }
+
+    /** [drop], only while the pair is still [expected]: one saved meanwhile (another window's sign-in) is kept. True when dropped. */
+    fun dropIf(server: String, login: String, expected: Tokens): Boolean = synchronized(lock) {
+        (tokens(server, login) == expected).also { if (it) drop(server, login) }
+    }
+
+    /** Forgets [login] on [server], only while it is still the server's account: a stale menu never signs out another. */
+    fun signOut(server: String, login: String): Boolean = synchronized(lock) {
+        (account(server) == login).also { if (it) { drop(server, login); vault.set("account $server", null) } }
+    }
+
+    private fun write(server: String, login: String, tokens: Tokens) =
+        vault.set("token $server $login", JsonObject().apply { addProperty("access", tokens.access); addProperty("refresh", tokens.refresh) }.toString())
+
+    companion object {
+        val ide by lazy { Accounts(BoundedVault(IdeVault)) }
+        /** Every store write in this IDE, one at a time: a check and its write never straddle a Sign out. */
+        private val lock = Any()
+    }
+}

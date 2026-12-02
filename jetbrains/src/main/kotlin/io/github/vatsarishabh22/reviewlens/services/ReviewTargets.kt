@@ -23,6 +23,8 @@ data class Listing(
     val host: ReviewHost? = null,
     /** What origin's kind of host calls a review, signed in or not. */
     val unit: ReviewUnit = ReviewUnit.PR,
+    /** When the list failed: the server Review Lens can sign in to itself; [account], the one signed in (or to sign in as again). */
+    val signIn: String? = null, val account: String? = null,
 )
 
 /** What the Review panel lists: open PRs, or remote branches when this repo has no reachable GitHub. Runs CLIs: call off EDT. */
@@ -32,16 +34,32 @@ class ReviewTargets(
     private val pick: () -> Pick = { ReviewHosts.forList(git) },
 ) {
 
-    /** Lists from one pick, so the host, fork and reason shown are one load's. */
+    /**
+     * Lists from one pick, so the host, fork and reason shown are one load's. A list refused on Review Lens's own account is
+     * loaded once more from a new pick, which knows whether the pair is gone (the card names the account), was renewed
+     * meanwhile (it lists), or is kept and still refused (the reason, no card); the listing is the second load's whole.
+     */
     fun list(): Listing {
+        val first = load(pick())
+        return if (first.refusedOwn) load(pick()).listing else first.listing
+    }
+
+    private class Load(val listing: Listing, val refusedOwn: Boolean)
+
+    private fun load(picked: Pick): Load {
         // picked again on every load, so signing in or out shows; no host signed in for origin, or no answer: branches stand in
-        val picked = pick()
         val host = picked.host
         val answer = host?.let { runCatching { it.openPullRequests() } }
         val prs = answer?.getOrNull()
         // the host's own reason (a refused token, an untrusted certificate) is one the user can act on
-        if (prs == null) return Listing(branches(), branchesOnly = true, host?.name ?: ReviewHosts.nameOf(null), why = picked.why ?: (answer?.exceptionOrNull() as? CliException)?.message,
-            switch = picked.switch, listed = host?.repository, host = host, unit = picked.unit)
+        if (prs == null) {
+            val failure = answer?.exceptionOrNull() as? CliException
+            val card = signInOffered(picked, failure)
+            // the card says why branches stand in; a reason it doesn't carry (a pick's own, an old gh) still shows
+            return Load(Listing(branches(), branchesOnly = true, host?.name ?: ReviewHosts.nameOf(null), why = picked.why ?: failure?.message.takeIf { card == null },
+                switch = picked.switch, listed = host?.repository, host = host, unit = picked.unit, signIn = card, account = picked.account),
+                refusedOwn = failure?.refused == true && picked.account != null)
+        }
         // what this list sees is written down, so a parent pushed to before the next list is said to have moved, not guessed
         val parents = StackStore(git).observe(prs, host.repository)
         val repo = listedRepo(git.originUrl(), host.repository)
@@ -50,8 +68,16 @@ class ReviewTargets(
         }
         val byNumber = targets.associateBy { it.pr!!.number }
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }
-        return Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host, unit = picked.unit)
+        return Load(Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host, unit = picked.unit, account = picked.account), refusedOwn = false)
     }
+
+    /**
+     * The sign-in card's server (spec/gitlab.md, Signing in): with no host, or when the host refused another tool's token;
+     * never for another failure (offline, a 5xx), whose reason the note keeps, nor for Review Lens's own account while a
+     * pick still finds its pair.
+     */
+    internal fun signInOffered(picked: Pick, failure: CliException?): String? =
+        picked.signIn?.takeIf { picked.host == null || failure?.refused == true && picked.account == null }
 
     /**
      * Progress of a review this reviewer started (a tick, a pending draft or a posted verdict), counted in its own saved

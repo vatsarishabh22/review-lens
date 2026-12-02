@@ -1,0 +1,77 @@
+package io.github.vatsarishabh22.reviewlens.host.signin
+
+import com.intellij.util.concurrency.AppExecutorUtil
+import io.github.vatsarishabh22.reviewlens.core.TokenSource
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * Review Lens's own token for [login] on the flow's server (spec/gitlab.md, Signing in, step 4). One renewal at a time per
+ * server and account in this IDE, whatever window or call asks: it spends a single-use refresh token, and runs to the end
+ * on its own thread, stored even when every caller gave up waiting.
+ */
+class SignedInToken(
+    private val server: String, private val login: String,
+    private val flow: DeviceFlow, private val accounts: Accounts = Accounts.ide,
+    private val run: (Runnable) -> Unit = { AppExecutorUtil.getAppExecutorService().execute(it) },
+) : TokenSource {
+    private val key = "$server $login"
+
+    override fun token(timeoutMs: Int): String? = accounts.tokens(server, login)?.access
+
+    override fun renewed(refused: String, timeoutMs: Int): String? {
+        val mine = CompletableFuture<String?>()
+        val running = renewals.putIfAbsent(key, mine)
+        if (running == null) try {
+            run(Runnable { try { mine.complete(renew(refused)) } catch (e: Throwable) { mine.completeExceptionally(e) } finally { renewals.remove(key, mine) } })
+        } catch (e: Throwable) { // not scheduled: no renewal, and none left waiting in the map for later calls
+            renewals.remove(key, mine); mine.complete(null)
+        }
+        return try {
+            (running ?: mine).get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        } catch (e: Exception) {
+            null // a timeout too: the renewal goes on and stores, and the next call reads its pair
+        }
+    }
+
+    private fun renew(refused: String): String? {
+        // read again first: another call, window or IDE sharing the keychain may have renewed already
+        val now = accounts.tokens(server, login) ?: return null
+        if (now.access != refused) return now.access
+        // a pair without a refresh token can't be renewed: a 401 on it is a refusal
+        val renewal = now.refresh?.let(flow::refresh) ?: Renewal.Refused
+        return when (renewal) {
+            is Renewal.Renewed -> renewal.tokens.takeIf { accounts.renewed(server, login, it) }?.access
+            // refused: another window or IDE may have stored a new pair a moment ago, kept; else the pair is gone, the account stays.
+            // ponytail: two IDEs renewing in one second can still both spend it; an in-process lock can't close that. The loser
+            // reads the winner's pair: reusing a spent refresh token is refused and leaves the new pair working (measured, both hosts)
+            Renewal.Refused -> if (accounts.dropIf(server, login, now)) null else accounts.tokens(server, login)?.access
+            Renewal.NoAnswer -> null
+        }
+    }
+
+    private companion object {
+        /** Renewals in flight, for every project window of this IDE. ponytail: two IDEs renewing in the same second can still both spend it; the loser reads the winner's pair once. */
+        val renewals = ConcurrentHashMap<String, CompletableFuture<String?>>()
+    }
+}
+
+/** Review Lens's own sign-in on [server]: the account and its token source, or the account alone when its pair is gone; null when never signed in there. */
+data class OwnAccount(val login: String, val tokens: SignedInToken?)
+
+/**
+ * The token a kind uses: Review Lens's own when it signed in on this server, none when that account's pair is gone (the
+ * card asks it to sign in again, so [cli] is never asked: it may answer as another account), else [cli]'s.
+ */
+fun tokensFor(own: OwnAccount?, cli: () -> TokenSource): TokenSource? = if (own != null) own.tokens else cli()
+
+/** [server]'s own account, read from the store (it may ask the OS keychain: off EDT). */
+fun ownAccount(server: String, accounts: Accounts = Accounts.ide): OwnAccount? {
+    val app = SignInApp.of(server) ?: return null
+    val login = accounts.account(server) ?: return null
+    return OwnAccount(login, accounts.tokens(server, login)?.let { SignedInToken(server, login, DeviceFlow(app, accounts), accounts) })
+}

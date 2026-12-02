@@ -1,6 +1,10 @@
 package io.github.vatsarishabh22.reviewlens.host.github
 
 import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.host.signin.OwnAccount
+import io.github.vatsarishabh22.reviewlens.host.signin.SignInApp
+import io.github.vatsarishabh22.reviewlens.host.signin.ownAccount
+import io.github.vatsarishabh22.reviewlens.host.signin.tokensFor
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -18,23 +22,32 @@ object GitHubKind : HostKind {
     override fun claims(server: String) = true
 
     /** The account gh is signed in as on [server], on gh's repository; for a [list], on the repository it lists, with origin's fork. */
-    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean): Pick {
-        val none = Pick(null)
-        val tokens = GhToken(git, server)
-        // gh's account for this host
+    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean): Pick =
+        connect(git, server, remotes, list, { ownAccount(server) }) { GhToken(git, server) }
+
+    /**
+     * [connect] with Review Lens's own account on [server] ([ownRead]) (spec/gitlab.md, Signing in) and [cli], gh's token, asked only
+     * when there is none: an own account whose pair is gone gets the card naming it, never gh's account.
+     */
+    internal fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, ownRead: () -> OwnAccount?, cli: () -> TokenSource): Pick {
+        // a keychain that didn't answer is said, never read as "not signed in": that would fall to gh's account
+        val own = try { ownRead() } catch (e: CliException) { return Pick(null, e.message) }
+        val none = Pick(null, signIn = SignInApp.of(server)?.server, account = own?.login)
+        val tokens = tokensFor(own, cli) ?: return none
         val token = try {
             tokens.token(10_000)
         } catch (e: Exception) { // no account for the host, or gh not installed ("Cannot run program"), too old or stuck
-            noTokenWhy(e)?.let { return Pick(null, it) }
+            if (own != null) return Pick(null, e.message) // our own store didn't answer: said, no card, never gh's
+            noTokenWhy(e)?.let { return none.copy(why = it) }
             null
         } ?: return none
-        val gh = ghDefaultRepo(remotes) ?: return none
+        val gh = ghDefaultRepo(remotes) ?: return Pick(null) // no remote names a repository: the branches, no card
         val api = GitHubApi(server, token, tokens = tokens)
-        if (!list) return Pick(GitHubClient(api, gh))
+        if (!list) return Pick(GitHubClient(api, gh), signIn = none.signIn, account = own?.login)
         val origin = git.originUrl()?.let(::remotePath)
         val looked = origin?.let(GitHubRepo::of)?.let { forkOf("$server/${it.path.lowercase()}/${token.hashCode()}") { GitHubClient(api, it).fork() } }
         val (repo, switch) = listedOf(gh, ghChose(remotes, gh, origin), looked, ListedPick(git).repo(), origin)
-        return Pick(GitHubClient(api, repo), switch = switch)
+        return Pick(GitHubClient(api, repo), switch = switch, signIn = none.signIn, account = own?.login)
     }
 
     /**

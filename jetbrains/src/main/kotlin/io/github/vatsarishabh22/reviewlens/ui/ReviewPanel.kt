@@ -29,7 +29,7 @@ class ReviewToolWindowFactory : ToolWindowFactory, DumbAware {
 class ReviewPanel(private val project: Project, private val toolWindow: ToolWindow) : JPanel(CardLayout()), Disposable {
 
     private val service = ReviewService.of(project)
-    private val list = PrListView(::openDetail, ::loadList, ::listFrom)
+    private val list = PrListView(::openDetail, ::loadList, ::listFrom, SignInCard({ project.isDisposed }, ::signedIn, ::signOut), ::signOut, ::reviewing)
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
     private var git: GitClient? = null
@@ -66,6 +66,30 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     /** Lists PRs (or branches) and which of them this reviewer has started before. */
     fun loadList() = whenListed {}
+
+    /** Review Lens signed in (spec/gitlab.md, Signing in): listed again as that account. */
+    private fun signedIn(title: String) {
+        notify(project, title, "Kept in your IDE's password store.")
+        listAgain()
+    }
+
+    /**
+     * The open project whose review keeps Sign out greyed, if any: a review in progress keeps its account or stops, never
+     * moves to another (its calls hold the account's token, and after Sign out gh's account would be picked).
+     */
+    private fun reviewing(): String? = com.intellij.openapi.project.ProjectManager.getInstance().openProjects
+        .firstOrNull { !it.isDisposed && ReviewService.of(it).reviewing }?.name
+
+    /** Forgets [login] on [server] off EDT (the password store may ask the keychain), then lists again. */
+    private fun signOut(server: String, login: String) {
+        // checked at the click, for the menu and the ended card alike: a review keeps its account
+        reviewing()?.let { return notify(project, "Sign out of $login waits", "Exit the review in $it first: a review keeps the account it started with.") }
+        background(project, "Signing out of $server", { ReviewHosts.signOut(server, login) }, current = { true }) { done ->
+            if (done) notify(project, "Signed out of $login", "Its token is removed from your IDE's password store.")
+            else notify(project, "$login was no longer signed in", "The account changed meanwhile; the list shows who is signed in now.")
+            listAgain()
+        }
+    }
 
     /**
      * The fork header's switch: [row]'s repository remembered for this checkout (`listed.json`), or the pick forgotten for

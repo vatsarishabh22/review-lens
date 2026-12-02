@@ -1,6 +1,10 @@
 package io.github.vatsarishabh22.reviewlens.host.gitlab
 
 import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.host.signin.OwnAccount
+import io.github.vatsarishabh22.reviewlens.host.signin.SignInApp
+import io.github.vatsarishabh22.reviewlens.host.signin.ownAccount
+import io.github.vatsarishabh22.reviewlens.host.signin.tokensFor
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -31,16 +35,28 @@ object GitLabKind : HostKind {
         else -> kept[server] ?: runCatching { glabKnows(server) }.getOrNull()?.also { kept[server] = it } ?: false
     }
 
-    /** glab's account on [server], on origin's project; no glab or no token: the branch list, saying what to do. */
-    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean): Pick {
-        val tokens = GlabToken(server)
+    /**
+     * Review Lens's own account on [server] (gitlab.com), else glab's, on origin's project; no token: the branch list, with
+     * the sign-in card where Review Lens signs in itself, else glab's words.
+     */
+    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean): Pick =
+        connect(git, server, { ownAccount(server) }) { GlabToken(server) }
+
+    /** [connect] with Review Lens's own account ([ownRead]) and [cli], glab's token, asked only when there is none (as GitHubKind's). */
+    internal fun connect(git: GitClient, server: String, ownRead: () -> OwnAccount?, cli: () -> TokenSource): Pick {
+        // a keychain that didn't answer is said, never read as "not signed in": that would fall to glab's account
+        val own = try { ownRead() } catch (e: CliException) { return Pick(null, e.message) }
+        val none = Pick(null, signIn = SignInApp.of(server)?.server, account = own?.login)
+        val tokens = tokensFor(own, cli) ?: return none
         val token = try {
             tokens.token(10_000)
         } catch (e: Exception) {
-            return Pick(null, noTokenWhy(e))
-        } ?: return Pick(null, "Sign in to GitLab with glab auth login")
+            if (own != null) return Pick(null, e.message) // our own store didn't answer: said, no card, never glab's
+            // beside the card, a stuck glab's reason still shows (a keychain prompt)
+            return if (none.signIn != null) none.copy(why = noTokenWhy(e).takeIf { (e as? CliException)?.timedOut == true }) else Pick(null, noTokenWhy(e))
+        } ?: return if (none.signIn != null) none else Pick(null, "Sign in to GitLab with glab auth login")
         val project = git.originUrl()?.let(::remotePath) ?: return Pick(null)
-        return Pick(GitLabClient(GitLabApi(server, token, tokens = tokens), project))
+        return Pick(GitLabClient(GitLabApi(server, token, tokens = tokens), project), signIn = none.signIn, account = own?.login)
     }
 
     /** Why glab gave no token: not installed, or stuck on a prompt; else its own words. */
