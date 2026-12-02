@@ -92,7 +92,7 @@ Self-managed GitLab works the same way: the host is whatever `origin` points at.
 | | GitHub | GitLab |
 |---|---|---|
 | Unit | Pull request `#<number>` | Merge request `!<iid>` |
-| State key | `pr-<number>` | `mr-<iid>` |
+| State key | `pr-<number>`, `pr-<number>-<code>` in another repository | `mr-<iid>`, `mr-<iid>-<code>` in another project |
 | Head ref | `pull/<n>/head` | `refs/merge-requests/<iid>/head` |
 | "Viewed" ticks | Synced with GitHub | **Local only.** GitLab keeps its "Viewed" checkboxes in the browser and has no API for them |
 | "*k* files changed since your review" | GitHub's DISMISSED Viewed state | Your ticked files' blobs against the MR head's, read from GitLab (below) |
@@ -249,12 +249,12 @@ GitLab's docs say the author can't approve by default; that refusal comes at ste
 
 | Where | Change |
 |---|---|
-| `target.key` | Pattern becomes `^(pr-[0-9]+\|mr-[0-9]+\|branch-[A-Za-z0-9._-]+)$` |
+| `target.key` | Pattern becomes `^((pr\|mr)-[0-9]+(-[0-9a-f]{8})?\|branch-[A-Za-z0-9._-]+)$`; the prefix says how the review is named (`!5`) |
 | `target.prNumber` | Holds the MR's `iid` when the key starts with `mr-` (renaming it `number` would break every saved file) |
 | `<key>.json` `unsent` | Always empty for `mr-` keys |
 | `drafts[].replyTo` | A GitLab discussion's global id for `mr-` keys |
 | `<key>.json` `uncertain` | New, for both hosts (issue #19): a Finish that couldn't tell what reached the host. GitHub: the pending review's id. GitLab: the newest note id read before posting and the drafts sent. While set, the next Finish greys Submit with the reason (settle it on the host first). It clears once the host's read shows it settled, and settles the drafts as it does: GitHub, the review submitted holding what was sent → `posted: true`, the review gone → they stay drafts (one read of the review by its id, as Finish already does); GitLab, no draft of yours left on the MR, then each sent draft as above |
-| Fixtures | Add `mr-5.json`, a GitLab review with a reply and a verdict |
+| Fixtures | `mr-5.json`, a GitLab review (its key, `!` label and ticks); the Finish piece adds a reply and a verdict |
 | Cases | `cases/gitlab/`: the list answer, checks, a draft's create answer (`line_code` null refused), the suggestion header. Run only by a GitLab client, as `cases/github/` is |
 
 ## Open questions

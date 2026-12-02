@@ -262,14 +262,17 @@ Everything lives in `.git/review-lens/`, outside the working tree, as JSON. The 
 | `stacks.json` | Rewritten at each list | `seen`: each listed repository's full path in lower case → what the last list of it saw, PR number → its parent's `number`, that parent's `head` then, and `onBranch` when it is stacked the host's way (see [Stacks](#stacks)); `counts`: each listed repository's path the same way → each stacked PR's own file count, keyed by `<parent head>..<head>`; a file from 0.1.5 reads as empty. A notes file that can't be written is skipped: the list and a re-scope go on with what the host said. Two commit ids fix the answer, so an entry never goes stale; a push makes a new key, and keys no PR in the list uses any more are dropped. See [Stacks](#stacks) |
 
 `<key>` is `pr-<number>` for a PR in `origin`'s repository, `pr-<number>-<code>` for a PR in any other (a fork's
-parent or the `upstream` gh lists, see [Forks](#forks)), or `branch-<name>` for a branch, with anything outside `[A-Za-z0-9._-]` replaced by `_`.
+parent or the `upstream` gh lists, see [Forks](#forks)), `mr-<iid>` and `mr-<iid>-<code>` the same way for a GitLab merge
+request ([gitlab.md](gitlab.md)), or `branch-<name>` for a branch, with anything outside `[A-Za-z0-9._-]` replaced by `_`.
 `<code>` is the first 8 hex digits of the SHA-1 of `<host>/<repository path>`, lowercased (github.com's
 `acme-platform-engineering/invoice-ledger-service` → `c1d2479c`); a code never collides the way joined names do
 (GitLab's `my_team/app` and `my/team_app` → `1194ea87` and `0989e0ae`). A key never follows gh's default repository,
 which moves when an `upstream` is added; before forks every PR was fetched from `origin` (`pull/<number>/head`), so a
 `pr-<number>` written then names origin's PR. ponytail: repointing `origin` itself (`git remote set-url`) still shares a
 `pr-<number>` between the two repositories.
-The prefixes keep a branch named `active`, `listed`, `stacks` or `pr-7` from overwriting another file.
+The prefixes keep a branch named `active`, `listed`, `stacks` or `pr-7` from overwriting another file. The prefix also
+says what the review is called: `pr-` a pull request shown as `#7`, `mr-` a merge request shown as `!5`, so a saved review
+is named right with no host signed in.
 
 ### The Finish review payload
 
@@ -299,7 +302,7 @@ GitHub client. Change a rule here first, then in every editor, in the same PR.
 | `since-last-review` | "Since your last review" range, or none |
 | `viewed-merge`, `viewed-sync` | One checklist from this laptop's ticks and the host's Viewed answer; re-sending queued ticks |
 | `finish-selection` | Which comments and replies Finish posts |
-| `state-key` | `pr-<n>` / `pr-<n>-<code>` (a PR outside origin's repository, see [Forks](#forks)) / `branch-<name>` |
+| `state-key` | `pr-<n>` / `pr-<n>-<code>` (a PR outside origin's repository, see [Forks](#forks)) / `mr-<iid>` / `mr-<iid>-<code>` / `branch-<name>` |
 | `badge` | ⭐ / ✅ / 🔄 |
 | `git-changes`, `git-blame` | `git diff --raw/--numstat -z`, `git blame --porcelain` |
 | `suggestion` | A comment body's text and suggestion blocks |
