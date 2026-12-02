@@ -1,0 +1,90 @@
+package io.github.vatsarishabh22.reviewlens
+
+import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.host.gitlab.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.After
+import org.junit.Test
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+
+/** GitLab's kind and client beyond the wire (spec/gitlab.md, Picking the host; The flow). */
+class GitLabHostTest {
+    @Test
+    fun `gitlab-com by name, github-com never asks glab, any other server asks glab once`() {
+        val asked = mutableListOf<String>()
+        val kept = HashMap<String, Boolean>()
+        fun claims(server: String, glab: Boolean = true) = GitLabKind.claims(server, kept) { asked += it; glab }
+        assertEquals(listOf(true, false), listOf(claims("gitlab.com"), claims("github.com")))
+        assertEquals("neither name asks glab", emptyList<String>(), asked)
+        assertEquals(true, claims("git.acme.io"))
+        assertEquals("kept: asked once", true, claims("git.acme.io", glab = false))
+        assertEquals(false, claims("ghe.acme.io", glab = false))
+        assertEquals(listOf("git.acme.io", "ghe.acme.io"), asked)
+        assertEquals("a glab that fails is no claim", false, GitLabKind.claims("x.io", kept) { throw CliException("glab didn't answer in 10 s", timedOut = true) })
+        assertEquals("and no answer is kept: the next pick asks again, after the prompt is allowed", true, GitLabKind.claims("x.io", kept) { true })
+    }
+
+    @Test
+    fun `no glab, or stuck on a prompt, says what to do`() {
+        assertEquals("Install glab and sign in (glab auth login)", GitLabKind.noTokenWhy(CliException("Cannot run program \"glab\": error=2")))
+        assertEquals("glab didn't answer in 10 s; check for a keychain prompt", GitLabKind.noTokenWhy(CliException("glab didn't answer in 10 s", timedOut = true)))
+    }
+
+    private val client = GitLabClient(GitLabApi("gitlab.com", "", http = java.net.http.HttpClient.newHttpClient()), "group/sub/app")
+
+    @Test
+    fun `an MR's head is fetched from GitLab's own ref, and a review names its own project`() {
+        assertEquals("refs/merge-requests/5/head", client.headRef(5))
+        assertSame(client, client.on("Group/Sub/App"))
+        assertEquals("acme/shop", client.on("acme/shop").repository)
+        assertEquals("app isn't a GitLab project", assertThrows(CliException::class.java) { client.on("app") }.message)
+        assertEquals(listOf("GitLab", "gitlab.com"), listOf(client.name, client.server))
+    }
+
+    @Test
+    fun `list, open and read only, so threads, Finish, checks and Viewed are not there yet`() =
+        assertEquals(listOf(null, null, null, null), listOf(client.threads, client.finish, client.checks, client.viewed))
+
+    private var server: HttpServer? = null
+    private val asked = mutableListOf<String>()
+
+    /** A local GitLab answering each call with the next of [answers] (status to body); its API as `tok`. */
+    private fun serve(vararg answers: Pair<Int, String>): GitLabApi {
+        val queue = ArrayDeque(answers.toList())
+        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { x ->
+                asked += "${x.requestMethod} ${x.requestURI.rawPath}${x.requestURI.rawQuery?.let { "?$it" }.orEmpty()} ${x.requestHeaders.getFirst("Authorization")}"
+                val (status, body) = synchronized(queue) { queue.removeFirst() }
+                x.sendResponseHeaders(status, body.length.toLong()); x.responseBody.use { it.write(body.toByteArray()) }
+            }
+            start()
+        }
+        return GitLabApi("gitlab.com", "tok", root = "http://127.0.0.1:${server!!.address.port}", http = java.net.http.HttpClient.newHttpClient())
+    }
+
+    @After
+    fun stop() { server?.stop(0) }
+
+    @Test
+    fun `a stacked MR's own count is GitLab's compare, named by the project's encoded path, and a compare cut short is unknown`() {
+        val c = GitLabClient(serve(200 to """{"diffs":[{"new_path":"a"},{"new_path":"b"}],"compare_timeout":false}""", 200 to """{"diffs":[],"compare_timeout":true}"""), "group/sub/app")
+        assertEquals(2, c.changedFiles("a1", "b2"))
+        assertEquals("GET /api/v4/projects/group%2Fsub%2Fapp/repository/compare?from=a1&to=b2 Bearer tok", asked.single())
+        assertEquals("GitLab's compare was cut short", assertThrows(CliException::class.java) { c.changedFiles("a1", "b2") }.message)
+    }
+
+    @Test
+    fun `a read GitLab refuses says GitLab's words, a 200 with errors too`() {
+        val api = serve(200 to """{"errors":[{"message":"Field 'nope' doesn't exist on type 'Project'"}]}""", 429 to "Retry later\n")
+        assertEquals("Field 'nope' doesn't exist on type 'Project'", assertThrows(CliException::class.java) { api.query("q", emptyMap(), 5_000) }.message)
+        assertEquals("GitLab is limiting requests: try again in a minute", assertThrows(CliException::class.java) { api.query("q", emptyMap(), 5_000) }.message)
+        assertEquals("POST /api/graphql Bearer tok", asked.first())
+    }
+
+    @Test
+    fun `GitLab is asked before GitHub, which claims every server`() =
+        assertEquals(listOf("GitLabKind", "GitHubKind"), io.github.vatsarishabh22.reviewlens.host.ReviewHosts.kinds.map { it::class.simpleName })
+}

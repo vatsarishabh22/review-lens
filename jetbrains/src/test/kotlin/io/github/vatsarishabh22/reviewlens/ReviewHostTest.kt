@@ -113,6 +113,7 @@ class ReviewHostTest {
     @Test
     fun `GitHub's SSH over port 443 is github_com, other hosts stay as they are`() {
         assertEquals("github.com", sshHost("ssh.github.com"))
+        assertEquals("GitLab's SSH over 443 is gitlab.com", "gitlab.com", sshHost("altssh.gitlab.com"))
         assertEquals("github.example.com", sshHost("github.example.com"))
     }
 
