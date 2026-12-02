@@ -1,6 +1,8 @@
 package io.github.vatsarishabh22.reviewlens
 
 import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.ui.repoLineText
+import io.github.vatsarishabh22.reviewlens.ui.viewedTip
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -26,9 +28,32 @@ class PreviousIndexTest {
 
     // Every "#7" the UI shows comes from ref; the stored label keeps its old text so existing state files still read.
     @Test fun `a PR is named by its number and a branch by nothing`() {
-        val pr = ReviewTarget.forPr(7, "Add CSV export", "h", "origin/main")
+        val pr = ReviewTarget.forPr(7, "Add CSV export", "h", "origin/main", unit = ReviewUnit.PR)
         assertEquals("#7", pr.ref)
         assertEquals("#7 Add CSV export", pr.label)
         assertEquals(null, ReviewTarget.forBranch("origin/feat", "origin/main").ref)
+    }
+}
+
+class ReviewUnitTest {
+    @Test fun `GitHub keeps every word it had`() {
+        val u = ReviewUnit.PR
+        assertEquals(listOf("pr", "#7", "PR", "pull request", "Pull request"), listOf(u.prefix, u.ref(7), u.short, u.noun, u.heading))
+        assertEquals("Pull requests on the parent of this fork", repoLineText(Fork("me/shop", "acme/shop"), "acme/shop"))
+    }
+
+    @Test fun `a merge request is named by its key, with no host to ask`() {
+        val mr = ReviewTarget.forPr(5, "Retry webhooks", "h", "origin/main", unit = ReviewUnit.MR)
+        assertEquals(listOf("mr-5", "!5 Retry webhooks", "!5"), listOf(mr.key, mr.label, mr.ref))
+        // read back from a saved file, as the banner does after glab signs out
+        val saved = ReviewTarget("mr-5-1194ea87", "!5 t", 5, "h", "main", "my_team/app")
+        assertEquals(listOf(ReviewUnit.MR, "!5"), listOf(saved.unit, saved.ref))
+        assertEquals("a branch named like an MR is no MR", null, ReviewTarget.forBranch("origin/mr-5", "origin/main").ref)
+        assertEquals("Merge requests on this fork", repoLineText(Fork("me/shop", "acme/shop"), "me/shop", unit = ReviewUnit.MR))
+    }
+    @Test fun `the Viewed tooltip adds why only when the host can't take the tick`() {
+        assertEquals("Mark viewed (⌥R)", viewedTip(false, null, "GitHub"))
+        assertEquals("Viewed — click to unmark (⌥R). Not in the PR's files on GitHub (its net change is empty), so it's ticked here only.",
+            viewedTip(true, ReviewUnit.PR, "GitHub"))
     }
 }

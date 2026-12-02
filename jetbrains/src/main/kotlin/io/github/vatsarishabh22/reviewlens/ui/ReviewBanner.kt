@@ -115,8 +115,7 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
         fun show() {
             val viewed = service.badge(change) == Badge.REVIEWED
             toggle.icon = if (viewed) BadgeIcon(Badge.REVIEWED) else BOX
-            toggle.toolTipText = (if (viewed) "Viewed — click to unmark (⌥R)" else "Mark viewed (⌥R)") +
-                if (service.meta?.target?.reviewable == true && !HostViewed.of(project).sends(service.meta, change)) ". Not in the PR's files on ${service.hostName} (its net change is empty), so it's ticked here only." else ""
+            toggle.toolTipText = viewedTip(viewed, service.meta?.takeIf { it.target.reviewable && !HostViewed.of(project).sends(it, change) }?.target?.unit, service.hostName)
             toggle.foreground = if (viewed) ReviewColors.ok else ReviewColors.text
         }
         show()
@@ -203,3 +202,8 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
         }
     }
 }
+
+/** The Viewed button's tooltip; [localOnly] names the review when the host can't take this tick (its net change is empty). */
+fun viewedTip(viewed: Boolean, localOnly: ReviewUnit?, hostName: String): String =
+    (if (viewed) "Viewed — click to unmark (⌥R)" else "Mark viewed (⌥R)") +
+        localOnly?.let { ". Not in the ${it.short}'s files on $hostName (its net change is empty), so it's ticked here only." }.orEmpty()

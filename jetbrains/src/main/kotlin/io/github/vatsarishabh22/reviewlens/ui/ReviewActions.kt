@@ -9,6 +9,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
 import io.github.vatsarishabh22.reviewlens.services.*
 
 /** Base for actions that only apply while a review is in progress. */
@@ -77,7 +78,7 @@ class FinishReviewAction : ReviewAction() {
         e.getData(Notification.KEY)?.expire()
         val project = e.project ?: return
         if (finishable(project)) showFinishReview(project, null)
-        else notify(project, "Nothing to finish", "Finish review posts to a pull request, and no PR review is in progress.")
+        else ReviewHosts.unitOf(ReviewService.of(project).git).let { u -> notify(project, "Nothing to finish", "Finish review posts to a ${u.noun}, and no ${u.short} review is in progress.") }
     }
 
     private fun finishable(project: Project) = ReviewService.of(project).let { it.isActive && it.meta?.target?.reviewable == true }

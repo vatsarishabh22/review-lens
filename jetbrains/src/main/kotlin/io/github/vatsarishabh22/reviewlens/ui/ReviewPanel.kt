@@ -35,6 +35,12 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private var git: GitClient? = null
     private var progress: Map<String, ReviewProgress> = emptyMap()
     private var listing: Listing? = null
+
+    /** What origin's kind of host calls a review, as the last pick said. */
+    private fun unit() = ReviewHosts.unitOf(git)
+
+    /** The screen shown, so the header is named again once the list's host is known. */
+    private var card = LIST
     private var wasActive: Boolean? = null
     /** Waiting on the listing in flight; once it is in, they wait on its host counts ([counted]), and a new load may start. */
     private val waiting = Waiters()
@@ -68,7 +74,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun listFrom(row: SwitchRow) {
         val git = git ?: return
         background(project, "Switching to ${row.name}", { ListedPick(git).pick(row.repo.takeUnless { row.forgets }) }, current = { true }) {
-            notify(project, "Pull requests on ${row.name}", if (row.forgets) "gh's default: your pick is forgotten." else "Remembered for this project.")
+            notify(project, "${unit().heading}s on ${row.name}", if (row.forgets) "gh's default: your pick is forgotten." else "Remembered for this project.")
             if (!row.repo.equals(listing?.listed, ignoreCase = true)) listAgain()
         }
     }
@@ -82,14 +88,14 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Runs [then] (on EDT) once a listing started now, or the one already in flight, came in (true) or failed. */
     fun whenListed(then: (Boolean) -> Unit) {
         if (!waiting.add { listed -> if (listed) counted.add(then) else then(false) }) return
-        list.loading()
+        list.loading(unit())
         // always current: the newest list is always the one to show, and every waiter must hear
-        background(project, "Listing pull requests", {
+        background(project, "Listing ${unit().noun}s", {
             val git = git ?: GitClient.forProject(project.basePath!!)
             val source = ReviewTargets(git)
             val listing = source.list()
             Triple(git, listing, listing.targets.mapNotNull { t -> source.progress(t)?.let { t.target.key to it } }.toMap())
-        }, current = { true }, failed = { list.failed(); waiting.settle(false) }) { (git, listing, progress) ->
+        }, current = { true }, failed = { list.failed(unit()); waiting.settle(false) }) { (git, listing, progress) ->
             this.git = git
             this.progress = progress
             this.listing = listing
@@ -100,6 +106,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             val counts = Waiters().also { counted = it }
             try {
                 list.show(listing, progress)
+                show(card) // the header's words follow the host just picked
                 fillStackCounts(git, listing)
                 waiting.settle(true)
                 fillChangedSince(git, listing) { counts.settle(true) }
@@ -112,7 +119,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         val repo = listing.listed?.takeIf { listing.stackKeys.isNotEmpty() } ?: return
         val counts = StackStore(git)
         list.counts(counts.counts(repo))
-        background(project, "Counting stacked pull requests", {
+        background(project, "Counting stacked ${listing.unit.noun}s", {
             listing.host?.let { host -> counts.fill(repo, listing.stackKeys.values, host::changedFiles) }
         }, current = { this.listing === listing }) { filled ->
             if (filled != null) list.counts(filled)
@@ -162,8 +169,9 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     /** Shows a screen and names it in the tool window header, as the prototype does (the stripe title is the header's text). */
     private fun show(card: String) {
+        this.card = card
         (layout as CardLayout).show(this, card)
-        toolWindow.stripeTitle = when (card) { LIST -> "Pull requests"; DETAIL -> "Pull request"; else -> "Review" }
+        toolWindow.stripeTitle = when (card) { LIST -> "${unit().heading}s"; DETAIL -> unit().heading; else -> "Review" }
     }
 
     override fun dispose() = Unit

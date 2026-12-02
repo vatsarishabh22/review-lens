@@ -21,6 +21,8 @@ data class Listing(
     val switch: Switch = Switch(), val listed: String? = null,
     /** The host that listed these PRs: what follows from the list (counts, changed since) asks it, never a newer pick. */
     val host: ReviewHost? = null,
+    /** What origin's kind of host calls a review, signed in or not. */
+    val unit: ReviewUnit = ReviewUnit.PR,
 )
 
 /** What the Review panel lists: open PRs, or remote branches when this repo has no reachable GitHub. Runs CLIs: call off EDT. */
@@ -39,16 +41,16 @@ class ReviewTargets(
         val prs = answer?.getOrNull()
         // the host's own reason (a refused token, an untrusted certificate) is one the user can act on
         if (prs == null) return Listing(branches(), branchesOnly = true, host?.name ?: ReviewHosts.nameOf(null), why = picked.why ?: (answer?.exceptionOrNull() as? CliException)?.message,
-            switch = picked.switch, listed = host?.repository, host = host)
+            switch = picked.switch, listed = host?.repository, host = host, unit = picked.unit)
         // what this list sees is written down, so a parent pushed to before the next list is said to have moved, not guessed
         val parents = StackStore(git).observe(prs, host.repository)
         val repo = listedRepo(git.originUrl(), host.repository)
         val targets = prs.map { pr ->
-            ListedTarget(ReviewTarget.forPr(pr.number, pr.title, pr.head, ReviewTarget.baseOn(pr.base, repo), repo, host.server, host.repository), pr.title, pr, parents[pr.number])
+            ListedTarget(ReviewTarget.forPr(pr.number, pr.title, pr.head, ReviewTarget.baseOn(pr.base, repo), repo, host.server, host.repository, picked.unit), pr.title, pr, parents[pr.number])
         }
         val byNumber = targets.associateBy { it.pr!!.number }
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }
-        return Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host)
+        return Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host, unit = picked.unit)
     }
 
     /**

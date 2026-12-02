@@ -52,7 +52,7 @@ export function activeReview(gitDir: string): ActiveReview | undefined {
   return o && parseActive(o);
 }
 
-/** The saved state of review [key] ("pr-7", or a branch key), if this repository has one. */
+/** The saved state of review [key] ("pr-7", "mr-5" for a GitLab merge request, or a branch key), if this repository has one. */
 export function reviewMeta(gitDir: string, key: string): ReviewMeta | undefined {
   const o = read(join(gitDir, "review-lens", `${key}.json`));
   return o && parseMeta(o);

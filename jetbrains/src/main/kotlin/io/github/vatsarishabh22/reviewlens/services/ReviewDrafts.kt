@@ -50,7 +50,7 @@ class ReviewDrafts(private val project: Project) {
      */
     fun submit(summary: String, verdict: Verdict): String {
         val meta = review.meta ?: error("No review in progress")
-        val number = meta.target.prNumber ?: error("Only a pull request can be reviewed on its host")
+        val number = meta.target.prNumber ?: error("Only a ${ReviewHosts.unitOf(review.git).noun} can be reviewed on its host")
         val sending = outbox()
         val host = ReviewHosts.forReview(review.git!!, meta.target)
         (host.finish ?: throw CliException("${host.name} takes no review here")).submitReview(number, meta.range.to, summary, verdict, sending.comments, sending.replies)

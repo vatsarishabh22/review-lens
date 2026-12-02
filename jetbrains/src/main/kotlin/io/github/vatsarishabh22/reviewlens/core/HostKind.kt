@@ -4,13 +4,18 @@ package io.github.vatsarishabh22.reviewlens.core
  * What a pick found: the [host] (none means the branch list), [why] there is none when the user can act on it (an old
  * `gh`), and for a list, what the header's [switch] offers (spec/README.md, Forks).
  */
-data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Switch = Switch())
+data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Switch = Switch(),
+                /** What the claiming kind calls a review, known with no account signed in; GitHub's words when no kind claimed origin. */
+                val unit: ReviewUnit = ReviewUnit.PR)
 
 /**
  * One kind of code host (GitHub; GitLab next): the picker asks each registered kind in turn whether it [claims] origin's
  * server, and the first that does [connect]s the checkout (spec/gitlab.md, Picking the host).
  */
 interface HostKind {
+    /** What this kind of host calls one review (`#7` pull request, `!5` merge request). */
+    val unit: ReviewUnit
+
     /** Whether [server] (origin's host, an SSH alias resolved) is this kind's. */
     fun claims(server: String): Boolean
 

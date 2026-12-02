@@ -234,7 +234,7 @@ fun loadDiff(project: Project, change: FileChange, then: (SimpleDiffRequest) -> 
         // a deleted file has no tab: the impact map puts its removed functions above this side
         if (change.status == 'D') base.document.putUserData(ImpactInlays.DELETED_FILE, change.path)
         then(SimpleDiffRequest("${change.path} · ${meta.scopeLabel}", base,
-            factory.create(project, after, fileType), "Base ${meta.range.from.take(9)}", "PR ${meta.range.to.take(9)}"))
+            factory.create(project, after, fileType), "Base ${meta.range.from.take(9)}", "${meta.target.unit.short} ${meta.range.to.take(9)}"))
     }
 }
 
