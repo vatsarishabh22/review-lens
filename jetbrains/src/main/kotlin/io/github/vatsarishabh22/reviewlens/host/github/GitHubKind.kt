@@ -8,6 +8,8 @@ import java.util.concurrent.ConcurrentHashMap
  * with origin's fork for the header's switch (spec/README.md, Forks).
  */
 object GitHubKind : HostKind {
+    override val unit = ReviewUnit.PR
+
     /** Each origin's fork answer this session, by account: a fork's parent doesn't change; null inside when it isn't one. */
     private class Looked(val fork: Fork?)
     private val forks = ConcurrentHashMap<String, Looked>()

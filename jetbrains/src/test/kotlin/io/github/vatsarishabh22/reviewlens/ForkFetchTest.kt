@@ -73,7 +73,7 @@ class ForkFetchTest {
 
     private val session = ReviewSession(work) { host }
     private val repo = listedRepo(work.originUrl(), host.repository)
-    private val target = ReviewTarget.forPr(7, "t", "feat", ReviewTarget.baseOn("main", repo), repo, host.server)
+    private val target = ReviewTarget.forPr(7, "t", "feat", ReviewTarget.baseOn("main", repo), repo, host.server, unit = ReviewUnit.PR)
     private val own = listOf("pr B", "pr A")
 
     @Test
@@ -86,7 +86,7 @@ class ForkFetchTest {
 
     @Test
     fun `origin's PR and the parent's PR of the same number keep apart`() {
-        val mine = ReviewTarget.forPr(7, "t", "feat", ReviewTarget.baseOn("main", null))
+        val mine = ReviewTarget.forPr(7, "t", "feat", ReviewTarget.baseOn("main", null), unit = ReviewUnit.PR)
         assertEquals("pr-7", mine.key) // as every review saved before forks: those fetched origin's pull/7/head
         assertEquals("pr-7-fe4abaed", target.key) // SHA-1 of github.com/acme/shop
         assertNotEquals(mine.key, target.key)
@@ -109,7 +109,7 @@ class ForkFetchTest {
     fun `a stacked parent's head is kept under its own repository's key, never origin's PR of that number`() {
         val mine = work.revParse("refs/remotes/origin/main")
         work.pin(work.reviewRef("pr-7"), mine) // origin's own PR 7, reviewed before
-        val child = ReviewTarget.forPr(8, "t", "feat2", ReviewTarget.baseOn("feat", repo), repo, host.server)
+        val child = ReviewTarget.forPr(8, "t", "feat2", ReviewTarget.baseOn("feat", repo), repo, host.server, unit = ReviewUnit.PR)
         assertEquals(listOf("pr C"), session.load(child, StackParent(7)).commits.map { it.subject })
         assertEquals("origin's PR 7 untouched", mine, work.revParse(work.reviewRef("pr-7")))
     }
@@ -126,7 +126,7 @@ class ForkFetchTest {
     @Test
     fun `a PR of origin's own repository reads origin's base, whatever was fetched for a fork before`() {
         val head = session.load(target).head // leaves refs/review-lens/pr-7-into behind
-        val mine = ReviewTarget.forPr(7, "t", "feat", ReviewTarget.baseOn("main", null))
+        val mine = ReviewTarget.forPr(7, "t", "feat", ReviewTarget.baseOn("main", null), unit = ReviewUnit.PR)
         assertEquals("main", mine.baseBranch)
         // origin's main is the fork's, 3 behind: read by name as before, never the parent's copy left in pr-7-into
         assertEquals(listOf("pr B", "pr A", "parent main 3", "parent main 2", "parent main 1"), session.local(mine, head).commits.map { it.subject })
@@ -154,7 +154,7 @@ class ForkFetchTest {
     @Test
     fun `a review's host calls name the repository it was started on, whatever the list shows`() {
         assertEquals("acme/shop", ReviewHosts.onRepositoryOf(work, listing("me/shop"), target).repository)
-        val mine = ReviewTarget.forPr(7, "t", "feat", "origin/main") // origin's own: me/shop
+        val mine = ReviewTarget.forPr(7, "t", "feat", "origin/main", unit = ReviewUnit.PR) // origin's own: me/shop
         assertEquals("me/shop", ReviewHosts.onRepositoryOf(work, listing("acme/shop"), mine).repository)
         val github = GitHubClient(GitHubApi("github.com", "t", http = java.net.http.HttpClient.newHttpClient()), GitHubRepo("me", "shop"))
         assertEquals("acme/shop", github.on("acme/shop").repository)
@@ -166,11 +166,22 @@ class ForkFetchTest {
 
     @Test
     fun `a review on origin's own PR whose origin is gone is refused, never sent to the listed repository`() {
-        val mine = ReviewTarget.forPr(7, "t", "feat", "origin/main") // origin's own: no repo of its own
+        val mine = ReviewTarget.forPr(7, "t", "feat", "origin/main", unit = ReviewUnit.PR) // origin's own: no repo of its own
         work.run { check(ProcessBuilder("git", "remote", "rename", "origin", "fork").directory(root.toFile()).start().waitFor() == 0) }
         val e = assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, listing("acme/shop"), mine) }
         assertEquals("Can't tell which repository this review is on: `origin` no longer names one", e.message)
         assertEquals("a review naming its own repository still reaches it", "acme/shop", ReviewHosts.onRepositoryOf(work, listing("me/shop"), target).repository)
+    }
+
+    @Test
+    fun `a host's list names its reviews its own way, keys and words`() {
+        val gitlab = object : ReviewHost by listing("me/shop") {
+            override fun openPullRequests() = listOf(PullRequest(5, "t", "feat", "abc", "main", Person("a", "A")))
+        }
+        val listing = ReviewTargets(work, { Pick(gitlab, unit = ReviewUnit.MR) }).list()
+        assertEquals(listOf("mr-5", "!5 t", "merge request"), listing.targets.single().target.let { listOf(it.key, it.label, listing.unit.noun) })
+        // signed out, the branches stand in, still in the words of origin's kind of host
+        assertEquals("merge request", ReviewTargets(work, { Pick(null, unit = ReviewUnit.MR) }).list().unit.noun)
     }
 
     @Test
@@ -186,9 +197,9 @@ class ForkFetchTest {
         val fetch = assertThrows(CliException::class.java) { ReviewSession(work) { ReviewHosts.onRepositoryOf(work, listing("acme/shop"), it) }.load(listed) }
         assertEquals("nor is its head fetched from the repository origin names now", e.message, fetch.message)
         assertEquals("its stack notes stay on the repository it was listed on", "me/shop", ReviewHosts.repositoryOf(work, listed))
-        val saved = ReviewTarget.forPr(7, "t", "feat", "origin/main") // saved before origin was kept: follows origin, as it did
+        val saved = ReviewTarget.forPr(7, "t", "feat", "origin/main", unit = ReviewUnit.PR) // saved before origin was kept: follows origin, as it did
         assertEquals("acme/shop", ReviewHosts.onRepositoryOf(work, listing("me/shop"), saved).repository)
-        assertEquals("another repository's PR keeps no origin", null, ReviewTarget.forPr(7, "t", "feat", "main", "acme/shop", "github.com", "me/shop").origin)
+        assertEquals("another repository's PR keeps no origin", null, ReviewTarget.forPr(7, "t", "feat", "main", "acme/shop", "github.com", "me/shop", unit = ReviewUnit.PR).origin)
     }
 
     @Test
@@ -197,7 +208,7 @@ class ForkFetchTest {
         StackStore(work).observe(listOf(pr(6, listOf("a")), pr(7, listOf("a", "b"))), "acme/shop") // the parent's #7 sits on its #6
         val offline = ReviewSession(work) { throw CliException("Can't reach github.com") }
         assertEquals(StackParent(6), offline.current(target).second)
-        val mine = ReviewTarget.forPr(7, "t", "feat", "origin/main") // origin's #7 is another PR
+        val mine = ReviewTarget.forPr(7, "t", "feat", "origin/main", unit = ReviewUnit.PR) // origin's #7 is another PR
         assertEquals(null, offline.current(mine).second)
     }
 

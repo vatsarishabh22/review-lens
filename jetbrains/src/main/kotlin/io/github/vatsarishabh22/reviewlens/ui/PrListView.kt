@@ -3,6 +3,7 @@ package io.github.vatsarishabh22.reviewlens.ui
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionToolbar
+import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.impl.ActionButton
 import com.intellij.openapi.project.DumbAwareAction
@@ -34,6 +35,9 @@ import javax.swing.event.DocumentEvent
  */
 class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Unit, private val onListFrom: (SwitchRow) -> Unit) : JPanel(BorderLayout()) {
 
+    /** What the last listing's host calls a review: the list's words follow it. */
+    private var unit = ReviewUnit.PR
+    private val refresh: ActionButton
     private val search = SearchTextField(false).apply { textEditor.emptyText.text = "Search pull requests" }
     private val rows = ScrollStack(JBUI.Borders.emptyBottom(8))
     private val empty = mutedLabel("Loading pull requests…", small = false).apply { border = JBUI.Borders.empty(16, 12) }
@@ -68,8 +72,10 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
         // IntelliJ's own toolbar button (hover highlight, tooltip): a bare icon was easy to miss
         val action = object : DumbAwareAction("Refresh", "List the pull requests again", AllIcons.Actions.Refresh) {
             override fun actionPerformed(e: AnActionEvent) = onRefresh()
+            override fun update(e: AnActionEvent) { e.presentation.description = "List the ${unit.noun}s again" }
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
         }
-        val refresh = ActionButton(action, action.templatePresentation.clone(), ActionPlaces.TOOLWINDOW_CONTENT, ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE)
+        refresh = ActionButton(action, action.templatePresentation.clone(), ActionPlaces.TOOLWINDOW_CONTENT, ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE)
             .apply { cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) }
         val bar = JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
             border = JBUI.Borders.empty(6, 10, 6, 6)
@@ -84,29 +90,37 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
         showEmpty()
     }
 
-    fun loading() {
-        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false
-        empty.text = "Loading pull requests…"; showEmpty()
+    /** The list's words follow [unit]: the search box, Refresh's tooltip, the empty line. */
+    private fun named(unit: ReviewUnit) {
+        this.unit = unit; search.textEditor.emptyText.text = "Search ${unit.noun}s"; refresh.update()
     }
 
-    fun failed() {
+    fun loading(unit: ReviewUnit) {
+        named(unit)
         all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false
-        empty.text = "Couldn't list pull requests"; showEmpty()
+        empty.text = "Loading ${unit.noun}s…"; showEmpty()
+    }
+
+    fun failed(unit: ReviewUnit) {
+        named(unit)
+        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false
+        empty.text = "Couldn't list ${unit.noun}s"; showEmpty()
     }
 
     /** [progress] per target key, for PRs this reviewer started before (the "Resume" pill). */
     fun show(listing: Listing, progress: Map<String, ReviewProgress>) {
+        named(listing.unit)
         all = listing.targets; stacks = listing.stacks; stackKeys = listing.stackKeys; counts = emptyMap(); this.progress = progress
         scrolled = emptyMap() // a new listing opens each stack at its next PR
         listed = listing.listed; switchRows = switchRows(listing.switch, listing.listed)
-        val what = switchRows.takeIf { it.isNotEmpty() && listing.listed != null }?.let { repoLineText(listing.switch.fork, listing.listed, listing.branchesOnly) }
+        val what = switchRows.takeIf { it.isNotEmpty() && listing.listed != null }?.let { repoLineText(listing.switch.fork, listing.listed, listing.branchesOnly, unit) }
         repoLine.isVisible = what != null
         what?.let { repoWhat.text = "$it ▾"; repoName.text = listing.listed; repoLine.toolTipText = listing.listed
             repoLine.accessibleContext.accessibleName = "${repoWhat.text} ${listing.listed}" }
         fallbackNote.isVisible = listing.branchesOnly
-        fallbackNote.text = "${listing.why ?: "Couldn't get pull requests from ${listing.hostName}"} · showing branches"
+        fallbackNote.text = "${listing.why ?: "Couldn't get ${unit.noun}s from ${listing.hostName}"} · showing branches"
         fallbackNote.toolTipText = fallbackNote.text // GitHub's reason can be longer than the panel is wide
-        empty.text = if (listing.branchesOnly) "No branches to review" else "No open pull requests"
+        empty.text = if (listing.branchesOnly) "No branches to review" else "No open ${unit.noun}s"
         rebuild()
     }
 
@@ -133,7 +147,7 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
 
     /** "Pull requests from": [switchRows], a tick on the listed one; a greyed row can't be picked, the popup staying open, as in the prototype. */
     private fun repoPopup() {
-        JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<SwitchRow>("Pull requests from", switchRows) {
+        JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<SwitchRow>("${unit.heading}s from", switchRows) {
             override fun isSelectable(value: SwitchRow) = value.enabled
             override fun getTextFor(value: SwitchRow): String {
                 val tick = if (value.repo.equals(listed, ignoreCase = true)) "✓" else "&nbsp;&nbsp;"
@@ -192,7 +206,7 @@ private class PrRow(listed: ListedTarget, progress: ReviewProgress?, files: Int?
         val title = JBLabel(listed.title).apply { font = JBFont.label().asBold() }
         val meta = mutableListOf<JComponent>()
         if (pr != null) {
-            meta += mutedLabel(ReviewTarget.refOf(pr.number)); meta += mutedLabel(pr.author.name)
+            meta += mutedLabel(listed.target.unit.ref(pr.number)); meta += mutedLabel(pr.author.name)
             files?.let { meta += mutedLabel(files(it)) }
         }
         if (progress != null) meta += if (progress.done) Pill(progress.label, ReviewColors.okSoft, ReviewColors.ok)
@@ -246,9 +260,9 @@ fun switchRows(switch: Switch, listed: String?): List<SwitchRow> {
  * When it is neither (gh's choice of a third, a parent that can't be read named by an `upstream`) or its PRs couldn't be
  * had ([branchesOnly], the note under it saying why), it names only where they come from, so the switch is always there.
  */
-fun repoLineText(fork: Fork?, listed: String?, branchesOnly: Boolean = false): String = when {
-    fork == null || branchesOnly || listOfNotNull(fork.origin, fork.parent).none { it.equals(listed, ignoreCase = true) } -> "Pull requests from"
-    fork.parent != null && fork.parent.equals(listed, ignoreCase = true) -> "Pull requests on the parent of this fork"
-    fork.parent == null -> "Pull requests on this fork · its parent can't be read"
-    else -> "Pull requests on this fork"
+fun repoLineText(fork: Fork?, listed: String?, branchesOnly: Boolean = false, unit: ReviewUnit = ReviewUnit.PR): String = "${unit.heading}s " + when {
+    fork == null || branchesOnly || listOfNotNull(fork.origin, fork.parent).none { it.equals(listed, ignoreCase = true) } -> "from"
+    fork.parent != null && fork.parent.equals(listed, ignoreCase = true) -> "on the parent of this fork"
+    fork.parent == null -> "on this fork · its parent can't be read"
+    else -> "on this fork"
 }

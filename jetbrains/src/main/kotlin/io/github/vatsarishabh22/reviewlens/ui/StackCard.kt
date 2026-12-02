@@ -81,7 +81,7 @@ class StackCard(rows: List<StackRow>, scrolledTo: Int?, onPick: (ListedTarget) -
         val name = JBLabel(rows.first().listed.title).apply { font = JBFont.label().asBold() }
         val sub = JPanel(BorderLayout()).apply {
             isOpaque = false
-            add(mutedLabel("Stack of ${rows.size} PRs"), BorderLayout.WEST)
+            add(mutedLabel("Stack of ${rows.size} ${rows.first().listed.target.unit.short}s"), BorderLayout.WEST)
             add(mutedLabel("$reviewed of ${rows.size} reviewed"), BorderLayout.EAST)
         }
         val head = stack(name, vgap(2), sub, vgap(6), SegmentBar(rows.map { if (it.done) ReviewColors.ok else if (it == next) ReviewColors.accent else ReviewColors.line }))
@@ -156,8 +156,9 @@ private class RailRow(val row: StackRow, index: Int, size: Int, val next: Boolea
             foreground = if (row.done) ReviewColors.muted else ReviewColors.text
             if (next) font = JBFont.label().asBold()
         }
-        val meta = mutableListOf<JComponent>(mutedLabel(ReviewTarget.refOf(pr.number)))
-        onParent?.let { meta += mutedLabel("on ${ReviewTarget.refOf(it)}") }
+        val unit = row.listed.target.unit
+        val meta = mutableListOf<JComponent>(mutedLabel(unit.ref(pr.number)))
+        onParent?.let { meta += mutedLabel("on ${unit.ref(it)}") }
         row.files?.let { meta += mutedLabel(files(it)) }
         val progress = row.progress
         when {
@@ -165,7 +166,7 @@ private class RailRow(val row: StackRow, index: Int, size: Int, val next: Boolea
             row.done -> meta += mutedLabel(progress.verdict?.done ?: "reviewed")
             else -> meta += Pill(progress.label, ReviewColors.review, ReviewColors.reviewFg)
         }
-        row.listed.parent?.takeIf { it.moved }?.let { meta += JBLabel("${ReviewTarget.refOf(it.number)} changed under it").apply { foreground = ReviewColors.warn; font = JBFont.small() } }
+        row.listed.parent?.takeIf { it.moved }?.let { meta += JBLabel("${unit.ref(it.number)} changed under it").apply { foreground = ReviewColors.warn; font = JBFont.small() } }
         val text = stack(*listOfNotNull(
             if (next) JBLabel("NEXT · ${index + 1} OF $size").apply { font = JBFont.small().asBold(); foreground = ReviewColors.accent } else null,
             title, vgap(2), row(*meta.toTypedArray(), gap = 6),

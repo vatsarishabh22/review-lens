@@ -9,7 +9,7 @@ import org.junit.Test
 /** What the PR list shows and where (spec/README.md, Stacks): whole stacks, the request pulling one in, Next, "on #p". */
 class ListSectionsTest {
     private fun t(n: Int, title: String = "PR $n", requested: Boolean = false, parent: Int? = null) =
-        ListedTarget(ReviewTarget.forPr(n, title, "b$n", "origin/main"), title, PullRequest(n, title, "b$n", "h$n", "main", Person("a", "a"), requested = requested), parent?.let { StackParent(it) })
+        ListedTarget(ReviewTarget.forPr(n, title, "b$n", "origin/main", unit = ReviewUnit.PR), title, PullRequest(n, title, "b$n", "h$n", "main", Person("a", "a"), requested = requested), parent?.let { StackParent(it) })
     private val stack = listOf(t(1, "parse"), t(2, "validate", requested = true, parent = 1), t(3, "report", parent = 2))
     private val lone = t(9, "docs")
     private fun shape(sections: List<ListSection>) = sections.map { s -> s.title to (s.stacks.map { st -> st.map { it.pr!!.number } } to s.rows.map { it.pr!!.number }) }

@@ -15,8 +15,8 @@
       "properties": {
         "key": {
           "type": "string",
-          "pattern": "^(pr-[0-9]+(-[0-9a-f]{8})?|branch-[A-Za-z0-9._-]+)$",
-          "description": "pr-<number>, pr-<number>-<code> outside the default repository, or branch-<name> with anything outside [A-Za-z0-9._-] replaced by _"
+          "pattern": "^((pr|mr)-[0-9]+(-[0-9a-f]{8})?|branch-[A-Za-z0-9._-]+)$",
+          "description": "pr-<number> (a pull request) or mr-<iid> (a GitLab merge request), with -<code> outside the default repository, or branch-<name> with anything outside [A-Za-z0-9._-] replaced by _"
         },
         "label": {
           "type": "string"

@@ -25,7 +25,7 @@ class ReviewSession(val git: GitClient, private val host: (ReviewTarget) -> Revi
         val from = parent?.takeUnless { it.moved || it.onBranch }
         // a PR in another repository is fetched from it, the way origin is reached (spec/README.md, Forks)
         val source = target.repo?.let { repo -> ReviewHosts.fetchSource(git, repo) ?: throw CliException("Can't reach $repo: origin names no repository") }
-        val parentKey = from?.let { ReviewTarget.keyOf(it.number, target.repo, host.server) }
+        val parentKey = from?.let { ReviewTarget.keyOf(it.number, target.repo, host.server, target.unit) }
         val head = git.revParse(git.fetchReview(host.headRef(n), target.key, target.baseBranch,
             from?.let { host.headRef(it.number) to parentKey!! }, source, target.repo?.let { baseInto(target) }))
         return loaded(target, head, parent, parentKey?.let { git.revParse(git.reviewRef(it)) })
@@ -38,10 +38,10 @@ class ReviewSession(val git: GitClient, private val host: (ReviewTarget) -> Revi
         if (parent == null || parent.onBranch) return LoadedTarget(target, head, mergeBase, git.commits(mergeBase, head), parent?.number)
         val from = parentHead?.let { ownStart(target, it, head, mergeBase) }
         if (from != null) return LoadedTarget(target, head, from, git.commits(from, head), parent.number, parentHead = parentHead)
-        val p = ReviewTarget.refOf(parent.number)
+        val p = target.unit.ref(parent.number)
         val base = target.baseBranch
-        val note = if (parentHead == null || !git.isAncestor(parentHead, head)) "$p changed after this PR was built on it, so for now it is compared with $base: $p's changes show here too."
-            else "This PR took a newer $base than $p, and the two don't merge cleanly, so it is compared with $base: $p's changes show here too."
+        val note = if (parentHead == null || !git.isAncestor(parentHead, head)) "$p changed after this ${target.unit.short} was built on it, so for now it is compared with $base: $p's changes show here too."
+            else "This ${target.unit.short} took a newer $base than $p, and the two don't merge cleanly, so it is compared with $base: $p's changes show here too."
         return LoadedTarget(target, head, mergeBase, git.commits(mergeBase, head), note = note)
     }
 

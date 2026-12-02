@@ -48,7 +48,7 @@ class HostThreadsTest {
         }
     }
 
-    private fun review() = number?.let { ReviewTarget.forPr(it, "t", "h", ReviewTarget.baseOn("main", repo), repo, "github.com") }
+    private fun review() = number?.let { ReviewTarget.forPr(it, "t", "h", ReviewTarget.baseOn("main", repo), repo, "github.com", unit = ReviewUnit.PR) }
     private fun threads() = HostThreads({ host }, ::review, { it() }, { it() }).also { threads = it }
 
     @Test

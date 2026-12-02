@@ -11,7 +11,7 @@ class ReviewFileTest {
     private val git = GitClient(Files.createTempDirectory("review-lens-file").also {
         check(ProcessBuilder("git", "init", "-q").directory(it.toFile()).start().waitFor() == 0)
     })
-    private val target = ReviewTarget.forPr(7, "t", "h", "origin/main")
+    private val target = ReviewTarget.forPr(7, "t", "h", "origin/main", unit = ReviewUnit.PR)
     private val start = ReviewMeta(target, ScopeRange("f", "t1"), "All commits (2)")
 
     @Test
@@ -56,7 +56,7 @@ class ReviewFileTest {
     fun `the host's answer confirms ticks only in the review they were sent for`() {
         val a = start.copy(unsent = mapOf("x.py" to true))
         assertEquals(null, confirmedIn(a, target.key, mapOf("x.py" to true)).unsent)
-        val other = a.copy(target = ReviewTarget.forPr(8, "t", "h", "origin/main"))
+        val other = a.copy(target = ReviewTarget.forPr(8, "t", "h", "origin/main", unit = ReviewUnit.PR))
         assertEquals("a late answer for review 7 never clears review 8's queue", mapOf("x.py" to true), confirmedIn(other, target.key, mapOf("x.py" to true)).unsent)
     }
 }

@@ -52,6 +52,9 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
     private var listFiles: Int? = null
 
     private var listed: ListedTarget? = null
+
+    /** What origin's kind of host calls a review (`!5`, "MR"), as the list says, a branch's page too. */
+    private val unit get() = ReviewHosts.unitOf(session?.git)
     /** Bumped at each opening of the page: an answer belongs to the opening that asked, not to the PR (reopened, it is the same object). */
     private var opened = 0
     private var session: ReviewSession? = null
@@ -94,7 +97,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         }
         target.pr?.let { pr ->
             checksLabel.text = ""
-            background(project, "Loading checks for ${ReviewTarget.refOf(pr.number)}", { ReviewHosts.of(git)?.let { ReviewHosts.onRepositoryOf(git, it, target.target) }?.checks?.checks(pr.number) ?: Checks(ChecksState.NONE) }, current = { opened == opening }) { checks ->
+            background(project, "Loading checks for ${unit.ref(pr.number)}", { ReviewHosts.of(git)?.let { ReviewHosts.onRepositoryOf(git, it, target.target) }?.checks?.checks(pr.number) ?: Checks(ChecksState.NONE) }, current = { opened == opening }) { checks ->
                 checksLabel.text = checks.text
                 checksLabel.foreground = when (checks.state) {
                     ChecksState.FAILING -> ReviewColors.del
@@ -118,9 +121,9 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         val target = listed!!
         val pr = target.pr
         content.removeAll()
-        content.add(JButton("All pull requests", AllIcons.Actions.Back).apply { addActionListener { onBack() } }.let { row(it) })
+        content.add(JButton("All ${unit.noun}s", AllIcons.Actions.Back).apply { addActionListener { onBack() } }.let { row(it) })
         content.add(vgap(10))
-        content.add(titleText(target.title, pr?.let { ReviewTarget.refOf(it.number) }, JBFont.label().biggerOn(2f)))
+        content.add(titleText(target.title, pr?.let { unit.ref(it.number) }, JBFont.label().biggerOn(2f)))
         content.add(vgap(6))
         val base = target.target.baseBranch
         if (pr != null) {
@@ -155,7 +158,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
     private fun showStack() {
         val loaded = loaded
         onTop.removeAll(); stackSlot.removeAll()
-        loaded?.parent?.let { p -> onTop.add(row(mutedLabel("· on top of"), ActionLink(ReviewTarget.refOf(p)) { onOpen(p) }, gap = 4)) }
+        loaded?.parent?.let { p -> onTop.add(row(mutedLabel("· on top of"), ActionLink(unit.ref(p)) { onOpen(p) }, gap = 4)) }
         loaded?.note?.let { stackSlot.add(wrappingText(it, JBFont.small()).apply { foreground = ReviewColors.warn; border = JBUI.Borders.emptyTop(6) }) }
         listOf(onTop, stackSlot).forEach { it.revalidate(); it.repaint() }
     }
@@ -182,11 +185,11 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         // while greyed out, the button says why: on hover, and beside it while the fetch runs
         val (status, hint) = when {
             busy != null -> null to "${busy.busy} Start review is back once that's done."
-            fetchFailed -> null to "Couldn't fetch the PR from ${ReviewHosts.nameOf(session?.git)}."
-            loaded == null -> JBLabel("Fetching the PR from ${ReviewHosts.nameOf(session?.git)}…", AnimatedIcon.Default.INSTANCE, SwingConstants.LEFT)
+            fetchFailed -> null to "Couldn't fetch the ${unit.short} from ${ReviewHosts.nameOf(session?.git)}."
+            loaded == null -> JBLabel("Fetching the ${unit.short} from ${ReviewHosts.nameOf(session?.git)}…", AnimatedIcon.Default.INSTANCE, SwingConstants.LEFT)
                 .apply { foreground = ReviewColors.muted; font = JBFont.small() } to null
             loaded!!.commits.isEmpty() -> null to "Nothing to review: no commits beyond ${listed!!.target.baseBranch}."
-            else -> null to "Opens the PR in this window, read-only."
+            else -> null to "Opens the ${unit.short} in this window, read-only."
         }
         if (!ready) start.toolTipText = hint ?: status?.text
         val retry = ActionLink("Try again") { open(session!!.git, listed!!, progress, stacked, listFiles) }.takeIf { fetchFailed }
@@ -235,9 +238,9 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         val loaded = loaded ?: return
         val pr = listed!!.target.prNumber
         val steps = listOfNotNull(
-            if (pr != null) "Fetching PR ${ReviewTarget.refOf(pr)}" else "Fetching ${listed!!.target.head}",
+            if (pr != null) "Fetching ${unit.short} ${unit.ref(pr)}" else "Fetching ${listed!!.target.head}",
             if (dirty.isNotEmpty()) "Parking your ${dirty.size} ${if (dirty.size == 1) "change" else "changes"} on $branch" else null,
-            "Checking out the PR head",
+            "Checking out the ${unit.short} head",
             "Opening the first file",
         )
         fun showSteps(now: Int) = setAction(stack(*steps.mapIndexed { i, text ->
@@ -260,7 +263,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
     private fun showScope() {
         val loaded = loaded
         if (loaded == null) {
-            val text = if (fetchFailed) "Commits appear once the PR is fetched." else "Loading commits…"
+            val text = if (fetchFailed) "Commits appear once the ${unit.short} is fetched." else "Loading commits…"
             scopeSlot.removeAll(); scopeSlot.add(row(mutedLabel(text))); scopeSlot.revalidate(); return
         }
         val box = JPanel().apply {
@@ -271,7 +274,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         }
         val base = listed!!.target.baseBranch
         val all = JRadioButton().apply { isSelected = picked.isEmpty() && !sinceChosen; isOpaque = false }
-        val whole = loaded.parent?.let { "Everything this PR adds on top of ${ReviewTarget.refOf(it)}" } ?: "The whole PR against $base"
+        val whole = loaded.parent?.let { "Everything this ${unit.short} adds on top of ${unit.ref(it)}" } ?: "The whole ${unit.short} against $base"
         box.add(scopeRow(all, stack(JBLabel("All commits").apply { font = JBFont.label().asBold() }, mutedLabel(whole))) {
             picked = emptySet(); sinceChosen = false; scopePicked = true; showScope()
         })

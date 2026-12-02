@@ -52,7 +52,7 @@ class SpecCasesTest(private val rule: String) {
         private fun commits(shas: List<String>) = shas.map { Commit(it, "") }
         private fun range(range: ScopeRange, label: String) = JsonObject().apply { addProperty("from", range.from); addProperty("to", range.to); addProperty("label", label) }
         private fun meta(reviewed: Map<String, String>, unsent: Map<String, Boolean>) =
-            ReviewMeta(ReviewTarget.forPr(1, "t", "h", "origin/main"), ScopeRange("f", "t"), "All", reviewed, unsent = unsent.ifEmpty { null })
+            ReviewMeta(ReviewTarget.forPr(1, "t", "h", "origin/main", unit = ReviewUnit.PR), ScopeRange("f", "t"), "All", reviewed, unsent = unsent.ifEmpty { null })
 
         /** Rule name (the file's path under spec/cases, without .json) -> the real function, JSON in and out. */
         internal val ADAPTERS: Map<String, (JsonObject) -> JsonElement> = mapOf(
@@ -84,7 +84,10 @@ class SpecCasesTest(private val rule: String) {
                 val scope = g.changes("changes")
                 JsonObject().apply { add("comments", tree(toPost(drafts, scope).map { it.body })); add("replies", tree(repliesToPost(drafts, threads).map { it.body })) }
             },
-            "state-key" to { g -> tree(g["pr"]?.let { ReviewTarget.forPr(it.asInt, "t", "h", "origin/main", g.str("repo"), g.str("host")).key } ?: ReviewTarget.forBranch(g.str("branch")!!, "origin/main").key) },
+            "state-key" to { g ->
+                val unit = if (g.has("mr")) ReviewUnit.MR else ReviewUnit.PR
+                tree((g["pr"] ?: g["mr"])?.let { ReviewTarget.forPr(it.asInt, "t", "h", "origin/main", g.str("repo"), g.str("host"), unit = unit).key } ?: ReviewTarget.forBranch(g.str("branch")!!, "origin/main").key)
+            },
             "badge" to { g -> tree(badgeOf(g.map("reviewed"), g.change("change")).symbol) },
             "git-changes" to { g ->
                 tree(parseChanges(g.str("raw")!!, g.str("numstat")!!).map { c ->

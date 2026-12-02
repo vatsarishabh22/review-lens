@@ -1,6 +1,6 @@
 {
   "rule": "state-key",
-  "about": "The state file's key: `pr-<number>` in origin's repository, `pr-<number>-<code>` in any other (the first 8 hex digits of the SHA-1 of `<host>/<repository path>`, lowercased), or `branch-<name>` without `origin/` and with anything outside [A-Za-z0-9._-] as `_`, so no branch or other repository can name another state file.",
+  "about": "The state file's key: `pr-<number>` (`mr-<iid>` for a GitLab merge request) in origin's repository, `pr-<number>-<code>` (`mr-<iid>-<code>`) in any other (the first 8 hex digits of the SHA-1 of `<host>/<repository path>`, lowercased), or `branch-<name>` without `origin/` and with anything outside [A-Za-z0-9._-] as `_`, so no branch or other repository can name another state file.",
   "cases": [
     {
       "name": "a PR",
@@ -17,6 +17,22 @@
         "repo": "acme-platform-engineering/invoice-ledger-service"
       },
       "expect": "pr-9-c1d2479c"
+    },
+    {
+      "name": "a merge request",
+      "given": {
+        "mr": 5
+      },
+      "expect": "mr-5"
+    },
+    {
+      "name": "a merge request in another project has its code",
+      "given": {
+        "mr": 7,
+        "host": "gitlab.com",
+        "repo": "my_team/app"
+      },
+      "expect": "mr-7-1194ea87"
     },
     {
       "name": "the code reads the path in any case",
@@ -58,6 +74,13 @@
         "branch": "origin/pr-7"
       },
       "expect": "branch-pr-7"
+    },
+    {
+      "name": "a branch named like an MR doesn't share that MR's state",
+      "given": {
+        "branch": "origin/mr-5"
+      },
+      "expect": "branch-mr-5"
     },
     {
       "name": "branch keys keep only file-safe characters",

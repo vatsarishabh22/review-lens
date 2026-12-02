@@ -36,6 +36,13 @@ object ReviewHosts {
      */
     fun nameOf(git: GitClient?): String = git?.let { picked[it.root]?.host?.name } ?: "your code host"
 
+    /**
+     * What origin's kind of host calls a review, read without picking, signed in or not. ponytail: GitHub's words before
+     * the first pick (the first "Loading pull requests…", and a first load that fails in git), as the panel's checkout is
+     * found off EDT; knowing the kind sooner means picking on EDT.
+     */
+    fun unitOf(git: GitClient?): ReviewUnit = git?.let { picked[it.root]?.unit } ?: ReviewUnit.PR
+
     /** [of] for a call that can't go on without the host; the balloon's title already says which call. */
     fun required(git: GitClient): ReviewHost = of(git) ?: throw notSignedIn(git)
 
@@ -84,7 +91,13 @@ object ReviewHosts {
     /** The host and account for [git], from the kind that claims origin's host; for a [list], on the repository it lists. */
     private fun pick(git: GitClient, list: Boolean): Pick {
         val (server, remotes) = originsHost(git) ?: return Pick(null)
-        return kinds.firstOrNull { it.claims(server) }?.connect(git, server, remotes, list) ?: Pick(null)
+        return connect(kinds, server) { it.connect(git, server, remotes, list) }
+    }
+
+    /** The first of [kinds] claiming [server] connects; the pick carries that kind's [HostKind.unit], whatever the kind put in it. */
+    internal fun connect(kinds: List<HostKind>, server: String, connect: (HostKind) -> Pick): Pick {
+        val kind = kinds.firstOrNull { it.claims(server) } ?: return Pick(null)
+        return connect(kind).copy(unit = kind.unit)
     }
 
     /** What ssh connects to for [alias]: an `~/.ssh/config` Host alias (`github-personal`) names its real HostName. */

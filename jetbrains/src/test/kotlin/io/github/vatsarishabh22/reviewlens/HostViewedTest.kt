@@ -101,7 +101,7 @@ class HostViewedTest {
     private val a = FileChange("a.kt", null, 'M', "a2", 1, 0)
     private val b = FileChange("b.kt", null, 'M', "b2", 1, 0)
     private val c = FileChange("c.kt", null, 'M', "c2", 1, 0)
-    private val pr = ReviewMeta(ReviewTarget.forPr(1, "t", "h", "origin/main"), ScopeRange("f", "t"), "All", mapOf("b.kt" to "b2"))
+    private val pr = ReviewMeta(ReviewTarget.forPr(1, "t", "h", "origin/main", unit = ReviewUnit.PR), ScopeRange("f", "t"), "All", mapOf("b.kt" to "b2"))
 
     @Test
     fun `at load the host's ticks fold in, and only the files it lists send ticks`() {
@@ -227,7 +227,7 @@ class HostViewedTest {
         val outcomes = mutableListOf<Map<String, Boolean>?>()
         viewed.send(git, mapOf("a.kt" to true)) { outcomes += it }
         answer = ViewedStates("PR_2", mapOf("a.kt" to ViewedState.UNVIEWED))
-        viewed.fold(git, pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main")), listOf(a))
+        viewed.fold(git, pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main", unit = ReviewUnit.PR)), listOf(a))
         now = 600
         assertEquals(0, viewed.waiting())
         assertFalse(viewed.sending("a.kt"))
@@ -268,7 +268,7 @@ class HostViewedTest {
         viewed.fold(git, pr, listOf(a, b))
         viewed.send(git, mapOf("a.kt" to true)) {}
         answer = ViewedStates("PR_2", mapOf("a.kt" to ViewedState.UNVIEWED))
-        viewed.fold(git, pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main")), listOf(a))
+        viewed.fold(git, pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main", unit = ReviewUnit.PR)), listOf(a))
         takes = false
         held.removeAt(0)()
         assertEquals(HostViewed.Status.HOST, viewed.status)
@@ -279,13 +279,13 @@ class HostViewedTest {
     fun `a load's answer changes nothing until it is adopted, so a late one never redirects the ticks`() {
         val viewed = synced(host(viewedSync))
         answer = ViewedStates("PR_2", mapOf("a.kt" to ViewedState.UNVIEWED))
-        viewed.fold(git, pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main")), listOf(a))
+        viewed.fold(git, pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main", unit = ReviewUnit.PR)), listOf(a))
         answer = null // the late load, of the review left, fails: kept, it would mark this one failed
         viewed.answer(git, pr, listOf(a, b))
         answer = ViewedStates("PR_1", mapOf("b.kt" to ViewedState.UNVIEWED)) // kept, it would send to PR_1 and drop a.kt
         viewed.answer(git, pr, listOf(a, b))
         assertEquals(HostViewed.Status.HOST, viewed.status)
-        val pr2 = pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main"))
+        val pr2 = pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main", unit = ReviewUnit.PR))
         assertEquals(true, viewed.sends(pr2, a))
         viewed.send(git, mapOf("a.kt" to true)) {}
         assertEquals(listOf("PR_2 {a.kt=true}"), sent)

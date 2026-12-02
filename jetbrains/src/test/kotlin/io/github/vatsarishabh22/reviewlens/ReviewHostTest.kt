@@ -18,6 +18,19 @@ class ReviewHostTest {
     @Test
     fun `GitHub, which claims every server, is the last kind asked`() = assertSame(GitHubKind, ReviewHosts.kinds.last())
 
+    @Test
+    fun `a pick carries the claiming kind's unit, whatever its connect put in, signed in or not`() {
+        fun kind(u: ReviewUnit) = object : HostKind {
+            override val unit = u
+            override fun claims(server: String) = server == "gitlab.com" || u == ReviewUnit.PR
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean) = Pick(null)
+        }
+        val kinds = listOf(kind(ReviewUnit.MR), kind(ReviewUnit.PR))
+        assertEquals(ReviewUnit.MR, ReviewHosts.connect(kinds, "gitlab.com") { Pick(null) }.unit)
+        assertEquals(ReviewUnit.PR, ReviewHosts.connect(kinds, "github.com") { Pick(null, unit = ReviewUnit.MR) }.unit)
+        assertEquals("no kind claims: GitHub's words", ReviewUnit.PR, ReviewHosts.connect(kinds.take(1), "example.org") { error("never asked") }.unit)
+    }
+
     // its own client: the IDE's needs a running IDE, which this plain test doesn't start
     private val github = GitHubClient(GitHubApi("github.com", "", http = java.net.http.HttpClient.newHttpClient()), GitHubRepo("acme", "shop"))
 
