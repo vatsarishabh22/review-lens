@@ -1,7 +1,7 @@
 # GitLab merge requests
 
-Status: **in progress for 0.2.0**. JetBrains lists, opens and reads merge requests on `glab`'s token; threads,
-Finish, checks and the sign-in come next, and GitLab ships with all of them. When GitLab ships, the schema, a fixture and the [README](README.md)'s flow
+Status: **in progress for 0.2.0**. JetBrains lists, opens and reads merge requests on its own sign-in ([Signing in](#signing-in)) or `glab`'s token; threads,
+Finish and checks come next, and GitLab ships with all of them. When GitLab ships, the schema, a fixture and the [README](README.md)'s flow
 table change in the same PR, as [CONTRIBUTING](../CONTRIBUTING.md) asks.
 
 Same product, same flow, same `.git/review-lens/` files. Only the host calls change: `glab` instead of `gh`, merge
@@ -71,6 +71,55 @@ A fork lists its parent's merge requests as in the README's [Forks](README.md#fo
 merge requests until the fork switch comes to GitLab.
 
 Self-managed GitLab works the same way: the host is whatever `origin` points at.
+
+## Signing in
+
+Review Lens signs in itself, so neither `gh` nor `glab` is needed. This covers `github.com` and `gitlab.com`; a company
+server takes a pasted token (next piece). `gh`'s or `glab`'s token stands in only for a server Review Lens was never
+signed in to, and when they hold none, or the host refuses theirs (a 401 with nothing to renew), the list offers the sign-in
+card above the branches; any other failure (offline, a 5xx) keeps its own reason and no card.
+Once you sign in, a refused renewal brings back the card naming your account, never another tool's account.
+
+1. **A code.** "Sign in with GitHub" asks for a device code: GitHub `POST https://github.com/login/device/code` with
+   client id `Ov23liJhGEuX2IddUX2Y` and scope `repo read:org`; GitLab `POST https://gitlab.com/oauth/authorize_device`
+   with application id `b6b70d7c0d4360015f8e14d73c2c3acb3f7507411a36f4848f55ecf697042922` and scope `api`. Both are
+   public clients: no secret ships in the plugin. The card shows the code, copies it, and opens the page to enter it.
+2. **Waiting.** Review Lens asks for the token at the interval the server gave (5 s on both, measured); a `slow_down`
+   answer waits longer and shows nothing (GitHub names the new interval, 10 then 15 s; GitLab names none, so 5 s more; measured). A code nobody approves runs out (GitHub 899 s, GitLab 300 s, measured; GitLab then
+   answers `invalid_grant`, not `expired_token`, measured): "The code ran out", with "Get a new code". Cancel pressed on GitHub's page (`access_denied`): "Sign-in was cancelled on
+   GitHub", with "Sign in again" (GitLab's page offers only Authorize, seen, so a GitLab code just runs out). The wait runs in the background and claims no review's busy state;
+   Cancel stops it.
+3. **The token.** Both hosts answer (GitHub every answer, refusals too, with a 200 and an `error`; GitLab with a 400; measured) with an access token and a refresh token: GitHub's lasts 8 h (`expires_in` 28800)
+   and its refresh token about 6 months; GitLab's lasts 2 h (all measured with our own apps). `GET /user` then names the
+   account. The pair is kept in the IDE's password store under the server and the account, never in the project.
+4. **Renewal.** A 401 is renewed with the refresh token and the client id alone (200 on
+   both, measured). A renewal spends the refresh token: the new pair replaces the old at once, the old access token stops
+   working (GitHub: 401 right after, measured), and the old refresh token is refused (GitHub: `incorrect_client_credentials`
+   in a 200 answer; GitLab: 400 `invalid_grant`; both measured). So one renewal runs at a time per server and account,
+   across every project window; before renewing, the store is read again, as another IDE sharing the keychain may
+   have renewed already. The renewal finishes and is stored even when the call that asked for it gives up first (a
+   refresh cut off after it was sent would spend the token and lose the new pair). Only a refusal (`incorrect_client_credentials`,
+   `invalid_grant`: a spent refresh token, or the app revoked on the host, both measured on both hosts; GitHub's
+   `bad_refresh_token` for an expired one, from its docs), or a 401 on a pair with no refresh token, drops the pair; no
+   answer keeps it. Revoking the app ends its access tokens within about 2 minutes (measured: 110 s GitLab, 120 s GitHub).
+   Reusing a spent refresh token is refused and leaves the new pair working (measured, both hosts). The card then says
+   "Your sign-in as <account> ended", with "Sign in again as <account>" and "Sign out of <account>" (gh's or glab's
+   account is used again). A list refused on Review Lens's own account loads once more from a new pick: the pair gone
+   shows that card alone, renewed meanwhile it lists, still kept and refused shows the reason and no card. A renewal's
+   pair is
+   kept only while that account is still the server's: a Sign out, or another account's sign-in, while it was on its
+   way wins.
+5. **Sign out**, from the account menu ("Reviewing as <account> ▾"), removes the pair and the account from the store.
+   It forgets only the account it names (a stale menu never signs out another), and waits while any open project
+   reviews, starting or restoring one included: checked at the click, from the menu and from the ended card alike. A
+   new sign-in as another account on the same server forgets the first account's pair. Not covered yet, as on `main`
+   with gh alone: a review restored after a restart, or a project closed meanwhile, picks again and may find another
+   account; an idle window keeps its pick until it lists again. The account rule closes both: a repository remembers
+   its account, and a review follows it.
+6. **The password store** may ask the OS keychain, which can wait on a prompt nobody answers: every read and write
+   stops after 10 s and says "check for a keychain prompt", with no card, and is never taken as "not signed in" (that
+   would fall back to gh's or glab's account). The host still lists Review Lens under your
+   authorised apps; revoke it there to end the token at once.
 
 ## Calling GitLab
 

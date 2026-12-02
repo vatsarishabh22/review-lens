@@ -467,6 +467,9 @@ div.cm-row .jump { text-align: left; }
     <label class="chip-btn" title="What example-login may do on origin (vatsarishabh22 can always push)">example-login here <select id="opt-v4">
       <option value="push" selected>can push</option><option value="read">can read</option><option value="none">no access</option></select></label>
     <label class="chip-btn" title="The browser that approves the code, or the token you paste, belongs to example-login"><input type="checkbox" id="opt-wrongbrowser"> Sign-in comes back as example-login</label>
+    <label class="chip-btn" title="What happens in the browser after Open: approved, Cancel pressed there, or nobody approves before the code runs out">Browser <select id="opt-device">
+      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option></select></label>
+    <label class="chip-btn" title="With 'Review Lens, git's account': its token was revoked on the host, or unused for 6 months, so renewing it was refused"><input type="checkbox" id="opt-ended"> Review Lens sign-in ended</label>
     <button class="chip-btn" id="opt-limited" title="GitLab answers 429: about 30 calls at once hit its per-minute limit">GitLab busy</button>
     <button class="chip-btn" id="opt-webdrafts" title="You wrote 2 comments on GitLab's own page and never submitted them">Drafts from GitLab's page</button>
     <button class="chip-btn" id="opt-held" title="Your last Finish timed out while publishing: 3 drafts are still on the MR">Couldn't tell: drafts</button>
@@ -681,6 +684,8 @@ function resolve(s, dry) {
   const cli = s.gl ? [{ login: "vatsarishabh22", via: "From your glab sign-in" }] : [{ login: "vatsarishabh22", via: "From your gh sign-in" }, { login: "example-login", via: "From your gh sign-in" }];
   s.tokens = !o ? [] : s.signed === "cli" && !o.self ? cli : s.signed === "other" && !o.self && !s.gl ? [{ login: "example-login", via: "From your gh sign-in" }]
     : s.signed === "rl" ? [{ login: o.who || (o.self ? "rishabh" : "vatsarishabh22"), via: "Signed in with Review Lens" }] : [];
+  s.ended = !dry && s.signed === "rl" && !o?.self && document.getElementById("opt-ended").checked ? s.tokens[0]?.login : null;
+  if (s.ended) s.tokens = [];
   decide(s, dry);
   // an HTTPS company server is asked, signed out, what it runs (the last resort: SSH's greeting already says)
   if (!dry && o?.probe && !saved) setTimeout(() => { if (S.probe !== "asking" || S.origin !== s.origin) return; S.probe = o.probe; S.tokenKind = o.probe === "unknown" ? null : o.probe; render(); renderTable(); }, 1200);
@@ -1009,7 +1014,7 @@ const gl = () => hostKind() === "GitLab";
 // GitLab's words for what the UI says in GitHub's (spec/gitlab.md, "What's the same, what differs"): applied to the whole window
 const GL_WORDS = [[/github\.com\/login\/device/g, "gitlab.com/oauth/device"], [/github\.com/g, "gitlab.com"], [/GitHub/g, "GitLab"], [/\bgh sign-in/g, "glab sign-in"],
   [/Pull requests/g, "Merge requests"], [/pull requests/g, "merge requests"], [/Pull request/g, "Merge request"], [/pull request/g, "merge request"],
-  [/\bPRs\b/g, "MRs"], [/\bPR\b/g, "MR"], [/#(1[45]\d)\b/g, "!$1"]];
+  [/in 15 minutes/g, "in 5 minutes"], [/for 15 minutes/g, "for 5 minutes"], [/\bPRs\b/g, "MRs"], [/\bPR\b/g, "MR"], [/#(1[45]\d)\b/g, "!$1"]];
 // a name that must survive the swap (the token card's "GitHub Enterprise" choice) is written with an entity, Git&#72;ub
 const glWords = html => GL_WORDS.reduce((h, [re, to]) => h.replace(re, to), html);
 // always on top of the Review panel once signed in: who posts, and why that account
@@ -1042,6 +1047,19 @@ function repoPop() {
 // what the panel shows instead of the PR list until an account is picked
 function signIn() {
   const cancel = `<button class="secondary" data-act="signin-cancel">Cancel</button>`;
+  if (S.auth === "code" && S.codeEnd === "failed") return `<div class="detail signin"><div class="card"><b>Couldn't sign in to GitHub</b>
+      <span class="fineprint">GitHub didn't say who signed in (502), so nothing was kept. Approving again takes a new code.</span>
+      <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
+  if (S.ended && S.auth !== "code") return `<div class="detail signin"><div class="card"><b>Your sign-in as ${S.ended} ended</b>
+      <span class="fineprint">GitHub no longer takes Review Lens's token for ${S.ended}: it was revoked on github.com, or unused for 6 months. Sign in again as ${S.ended}, or sign out to use ${gl() ? "glab" : "gh"}'s account.</span>
+      <div class="btns"><button class="primary" data-act="signin">Sign in again as ${S.ended}</button><button class="secondary" data-act="ended-signout">Sign out of ${S.ended}</button></div></div>
+    <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
+  if (S.auth === "code" && S.codeEnd === "expired") return `<div class="detail signin"><div class="card"><b>The code ran out</b>
+      <span class="fineprint">Nobody approved it on github.com in 15 minutes. A new code starts the sign-in again.</span>
+      <div class="btns"><button class="primary" data-act="signin">Get a new code</button>${cancel}</div></div></div>`;
+  if (S.auth === "code" && S.codeEnd === "denied") return `<div class="detail signin"><div class="card"><b>Sign-in was cancelled on GitHub</b>
+      <span class="fineprint">Cancel was pressed on github.com, so Review Lens got no token.</span>
+      <div class="btns"><button class="primary" data-act="signin">Sign in again</button><button class="secondary" data-act="token">Use a token</button>${cancel}</div></div></div>`;
   if (S.auth === "code") return `<div class="detail signin"><div class="card"><b>Enter this code on GitHub</b>
       <div class="devcode">4TSN-3TS0 <button class="secondary" data-act="copy-code">Copy</button></div>
       <div class="btns"><button class="primary" data-act="open-browser">Open github.com/login/device</button>${cancel}</div>
@@ -1536,18 +1554,22 @@ document.getElementById("ide").addEventListener("click", e => {
     case "unfold": e.stopPropagation(); S.unfold[t.dataset.id] = !S.unfold[t.dataset.id]; keepScroll = true; break;
     case "diff": S.diff = t.dataset.v === "1"; S.hunk = null; break;
     case "viewer": S.unified = !S.unified; break;
-    case "add-account": S.pop = null; S.adding = true; S.authFrom = S.auth; S.auth = "code"; S.approving = false; break;
+    case "add-account": S.pop = null; S.adding = true; S.authFrom = S.auth; S.auth = "code"; S.approving = false; S.codeEnd = null; break;
     case "use-other": S.got = t.dataset.login; // falls through: reviewing as another account on purpose
     case "anyway": if (S.pending?.login === S.got && !S.tokens.some(t => t.login === S.got)) S.tokens.push(S.pending); S.pending = null; REMEMBERED[S.origin] = S.got; decide(S); if (S.account !== S.got) break; say(`Reviewing as ${S.got}`, "Remembered for this repository. Change it any time from \"Reviewing as\"."); break;
-    case "signin": S.pop = null; S.pending = null; S.authFrom = S.auth; S.auth = "code"; S.approving = false; break;
+    case "signin": S.pop = null; S.pending = null; S.authFrom = S.auth === "code" ? S.authFrom : S.auth; S.auth = "code"; S.approving = false; S.codeEnd = null; break;
     case "token": S.pop = null; S.authFrom = S.auth; S.auth = "token"; S.tokenErr = null; break;
     case "token-kind": S.tokenKind = t.dataset.v; break;
-    case "signin-cancel": S.pending = null; S.auth = ["in", "pick", "blind"].includes(S.authFrom) ? S.authFrom : "out"; S.approving = false; S.adding = false; break;
+    case "ended-signout": say(`Signed out of ${S.ended}`, "Its token is removed from your IDE's password store."); S.ended = null; decide(S); break;
+    case "signin-cancel": S.pending = null; S.codeEnd = null; S.auth = ["in", "pick", "blind"].includes(S.authFrom) ? S.authFrom : "out"; S.approving = false; S.adding = false; break;
     case "copy-code": say("Code copied", "Paste it on github.com/login/device."); break;
     case "open-browser": S.approving = true; render();
       // the browser approves; Review Lens polls GitHub and picks up the token
       // then checks who approved: the browser may be signed in to the other account
       setTimeout(() => { if (S.auth !== "code") return; S.approving = false;
+        const end = document.getElementById("opt-device").value;
+        if (end !== "ok") { S.codeEnd = end; render(); return; }
+        S.ended = null;
         const got = document.getElementById("opt-wrongbrowser").checked ? "example-login" : S.expect || "vatsarishabh22";
         const token = { login: got, via: "Signed in with Review Lens" };
         if (S.adding) { // a second account: added to the menu, the one you review as stays
@@ -1558,7 +1580,7 @@ document.getElementById("ide").addEventListener("click", e => {
         if (S.expect && got !== S.expect) { S.pending = token; S.auth = "mismatch"; S.got = got; render(); return; }
         if (!S.tokens.some(t => t.login === got)) S.tokens.push(token);
         decide(S); if (S.auth === "in" && S.account === got && !S.expect) S.why = "new";
-        if (S.auth === "in") say(`Signed in to GitHub as ${got}`, "Kept in your IDE's password store. Review Lens uses it for this repository.");
+        if (S.auth === "in") say(`Signed in to GitHub as ${got}`, "Kept in your IDE's password store.");
         render(); renderTable(); }, 2200);
       return;
     case "token-save": {
@@ -1739,6 +1761,7 @@ const pickOrigin = () => { S = resolve(blank()); S.tool = "review"; render(); re
 document.getElementById("opt-origin").addEventListener("change", pickOrigin);
 document.getElementById("opt-signed").addEventListener("change", pickOrigin);
 document.getElementById("opt-v4").addEventListener("change", pickOrigin);
+document.getElementById("opt-ended").addEventListener("change", pickOrigin);
 document.getElementById("opt-fork").addEventListener("change", pickOrigin);
 document.getElementById("opt-limited").addEventListener("click", () => { glOn(); S.limited = true; if (S.mode !== "review") S.tool = "review"; render(); setTimeout(() => { S.limited = false; render(); }, 3500); });
 const toFinish = () => { if (S.mode === "review") { S.pop = "submit"; S.popAt = S.tabs.length ? "bar" : "panel"; if (S.popAt === "panel") S.tool = "review"; } else say("Start the review of !148 first", "Then open Finish review."); };
