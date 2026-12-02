@@ -1,7 +1,7 @@
 # GitLab merge requests
 
-Status: **planned for 0.2.0**. The seam is in JetBrains 0.1.4: every host call goes through `ReviewHost`, picked as
-below, and GitHub is the only host yet. When GitLab ships, the schema, a fixture and the [README](README.md)'s flow
+Status: **in progress for 0.2.0**. JetBrains lists, opens and reads merge requests on `glab`'s token; threads,
+Finish, checks and the sign-in come next, and GitLab ships with all of them. When GitLab ships, the schema, a fixture and the [README](README.md)'s flow
 table change in the same PR, as [CONTRIBUTING](../CONTRIBUTING.md) asks.
 
 Same product, same flow, same `.git/review-lens/` files. Only the host calls change: `glab` instead of `gh`, merge
@@ -46,6 +46,10 @@ What git already knows comes first; the host is asked only when git can't say.
    github.com: 404 plain text); `GET https://<host>/api/v3/meta` answering with an `X-GitHub-Request-Id` header is
    GitHub Enterprise (api.github.com/meta carries it, measured; an Enterprise server's answer is from GitHub's docs).
    No answer within 5 s, or any other answer: the token card asks which the server runs. You can change the kind there.
+   Until the sign-in ships, `glab` stands in: a server other than these two is GitLab when `glab config get token --host
+   <server>` gives a token (0.58 to 1.7 s, measured, a signed-in company server's included, tried on a throwaway
+   config; an unknown server answers empty, also with `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN` or `OAUTH_TOKEN` set), its answer kept for the session (a `glab` sign-in to
+   a new server shows after the IDE restarts); a `glab` that failed, as on a prompt nobody answered, is asked again at the next pick. `github.com` never asks `glab`.
 5. **The account Review Lens acts as** needs a token, as an SSH key can't call the API. Only accounts whose token can
    **see** the listed repository count (in a fork, the parent: README's [Forks](README.md#forks)), and "can push" is read
    on `origin`. Seeing means a read of the repository answers: an account without access gets **404**, measured with one account's token on another account's private repository; an organisation's single sign-on not authorised for the token answers 403 with an `X-GitHub-SSO` header, from GitHub's docs, not measured. In order: the account you
@@ -63,12 +67,22 @@ What git already knows comes first; the host is asked only when git can't say.
    - A company server's kind is saved with its token (the token card's choice), so a signed-in server is never asked.
 
 A fork lists its parent's merge requests as in the README's [Forks](README.md#forks); GitLab names the parent
-`forked_from_project` (GitLab's docs; no fork was measured on gitlab.com).
+`forked_from_project` (GitLab's docs; no fork was measured on gitlab.com). Not built yet: a GitLab fork lists its own
+merge requests until the fork switch comes to GitLab.
 
 Self-managed GitLab works the same way: the host is whatever `origin` points at.
 
-## Calling `glab`
+## Calling GitLab
 
+Calls go over HTTPS as on GitHub (`https://<host>/api/v4/…`, GraphQL at `https://<host>/api/graphql`), signed with
+`Authorization: Bearer <token>`. Until the sign-in ships the token is `glab`'s (`glab config get token --host <host>`,
+an OAuth token works as a Bearer one, measured); a call answered 401 runs one `glab` call (`glab api --hostname <host>
+user`, which renews an expired OAuth token) and reads the token again. No `glab`, or no token: the branch list, saying
+"Install glab and sign in (glab auth login)" or "Sign in to GitLab with glab auth login" (the same words for any call
+that needs the account, as they say what to run, not what failed). The facts below were measured through `glab api`; the ones about `glab` itself apply only to it.
+
+- GraphQL numbers an MR's `iid` as a string (`"iid": "3"`, measured); a project the token can't see answers
+  `project: null`, not an error (measured).
 - **Every call names the host and the project itself**: `glab api --hostname <host> projects/<group%2Fproject>/…`,
   and GraphQL `project(fullPath: "<group/project>")`, the path being the listed project's: `origin`'s URL, or in a
   fork its parent's (`forked_from_project`, or your pick; README's [Forks](README.md#forks)). `glab`'s own `:id` and
@@ -82,9 +96,11 @@ Self-managed GitLab works the same way: the host is whatever `origin` points at.
   its words.
 - `--hostname`, `--input` and `--paginate` are in `glab api` since 1.12.0 (glab's own history).
 - **A 429** ("rate limited by burst_traffic_per_user_free_plan, retry after *n*s", measured after about 30 calls at once)
-  means GitLab didn't take the call: it waits `Retry-After` and is sent again, and the panel says it is waiting. Free
-  allows 100 API calls a minute per user and 5,000 an hour (GitLab's docs), so every call goes one at a time; a Finish
-  makes about 6 calls plus one per comment or reply.
+  means GitLab didn't take the call: it waits `Retry-After` and is sent again, and the panel says it is waiting (Finish;
+  a list or a read says "GitLab is limiting requests: try again in a minute" and isn't sent again, as a load is 3 reads). Free
+  allows 100 API calls a minute per user and 5,000 an hour (GitLab's docs), so Finish's calls go one at a time (about 6
+  calls plus one per comment or reply). Reads may run side by side: 16 compares at once answered 200 all 32 times in two
+  rounds (1.1 to 1.4 s), as the burst limit sits near 30.
 - Time limits as in the README's rule 7: a read 30 s, a write 60 s. Measured: reads 1.3 to 3.6 s, writes 1.4 to 2.4 s.
 
 ## What's the same, what differs
@@ -94,7 +110,7 @@ Self-managed GitLab works the same way: the host is whatever `origin` points at.
 | Unit | Pull request `#<number>` | Merge request `!<iid>` |
 | State key | `pr-<number>`, `pr-<number>-<code>` in another repository | `mr-<iid>`, `mr-<iid>-<code>` in another project |
 | Head ref | `pull/<n>/head` | `refs/merge-requests/<iid>/head` |
-| "Viewed" ticks | Synced with GitHub | **Local only.** GitLab keeps its "Viewed" checkboxes in the browser and has no API for them |
+| "Viewed" ticks | Synced with GitHub | **Local only.** GitLab keeps its "Viewed" checkboxes in the browser and has no API for them; the review's `mr-` key says so, whichever host origin names now |
 | "*k* files changed since your review" | GitHub's DISMISSED Viewed state | Your ticked files' blobs against the MR head's, read from GitLab (below) |
 | One review | Pending review, then submit | Draft notes, then publish all |
 | Approve | Review event `APPROVE` | Separate approve call |
@@ -109,7 +125,7 @@ Every step not listed here is exactly as in the [README](README.md).
 
 | Step | What happens | git / glab |
 |---|---|---|
-| List | Open MRs, the ones waiting on you first, [stacks](README.md#stacks) grouped. Three reads run alongside: the MRs, their commits, their counts (one query with all three took 4.8 to 6.4 s for 100 MRs; split, 2.9 to 3.6 s each). When the commits read fails the list shows no stacks; when the counts read fails it shows no counts. Waiting on you: you are among the MR's `reviewers` and your `reviewState` is `UNREVIEWED` (added, or asked again) or `REVIEW_STARTED` (a draft of yours exists); once you publish it is `REVIEWED`, `REQUESTED_CHANGES`, `APPROVED` or `UNAPPROVED`, as GitHub drops a request once you review. From a fork: `sourceProjectId != targetProjectId` (48 of 100 open MRs on `gitlab-org/cli`); its head ref sits in this project (3 of 3) and its threads are placed the same way | GraphQL `currentUser{username}`, `project(fullPath){mergeRequests(state:opened, first:100)}` with `iid title description updatedAt sourceBranch targetBranch diffHeadSha sourceProjectId targetProjectId author{username name} reviewers{nodes{username mergeRequestInteraction{reviewState}}}` · `commits(first:100){nodes{sha}}` (**newest first**: reversed to GitHub's oldest first) · `diffStatsSummary{additions deletions fileCount}` |
+| List | Open MRs, the ones waiting on you first, [stacks](README.md#stacks) grouped. Four reads run alongside: the MRs, their commits, their counts, and who is asking with each MR's reviewers (one query with the first three took 4.8 to 6.4 s for 100 MRs; split, 2.9 to 3.6 s each; 0.5 to 0.7 s each for 3 MRs). Only the MRs' own read can fail the list: when the commits read fails the list shows no stacks, when the counts read fails it shows no counts, when the reviewers read fails (a field an older server lacks) nothing waits on you. An MR whose `diffHeadSha` is still null takes its newest commit as its head; with no commit, or when the commits read failed, it isn't listed on that load (nothing to review or stack on yet). Waiting on you: you are among the MR's `reviewers` and your `reviewState` is `UNREVIEWED` (added, or asked again) or `REVIEW_STARTED` (a draft of yours exists); once you publish it is `REVIEWED`, `REQUESTED_CHANGES`, `APPROVED` or `UNAPPROVED`, as GitHub drops a request once you review. From a fork: `sourceProjectId != targetProjectId` (48 of 100 open MRs on `gitlab-org/cli`); its head ref sits in this project (3 of 3) and its threads are placed the same way | GraphQL `project(fullPath){mergeRequests(state:opened, first:100)}` with `iid title description updatedAt sourceBranch targetBranch diffHeadSha sourceProjectId targetProjectId author{username name}` · `currentUser{username}` with `reviewers{nodes{username mergeRequestInteraction{reviewState}}}` · `commits(first:100){nodes{sha}}` (**newest first**: reversed to GitHub's oldest first) · `diffStatsSummary{additions deletions fileCount}` |
 | Detail | Description, stats, the head on GitLab, the pipeline | `mergeRequest(iid){diffHeadSha headPipeline{status jobs(statuses:[FAILED, CANCELED], retried:false){count}}}` |
 | Checks | The head pipeline's status, read with GitHub's rule (a cancelled check fails, one waiting on a person runs, a skipped one passes): `FAILED`, `CANCELED` → *n* failing, *n* the failed or cancelled jobs not retried, at least 1 (1 or 2 failed on 9 failed public MRs) · `CREATED`, `WAITING_FOR_RESOURCE`, `PREPARING`, `WAITING_FOR_CALLBACK`, `PENDING`, `RUNNING`, `SCHEDULED`, `CANCELING`, `MANUAL` → running · `SUCCESS`, `SKIPPED` → passed · no pipeline → nothing shown | Same query, `jobs(statuses:[FAILED, CANCELED], retried:false)` (`PipelineStatusEnum`, 13 values) |
 | Fetch | The MR's head into a private ref, plus its target branch. GitLab deletes the head ref 14 days after an MR closes (GitLab's docs), so a fetch failing on a closed MR says so | `git fetch --no-tags origin +refs/merge-requests/<iid>/head:refs/review-lens/mr-<iid> +refs/heads/<target>:refs/remotes/origin/<target>`, then as in the README |
@@ -255,7 +271,7 @@ GitLab's docs say the author can't approve by default; that refusal comes at ste
 | `drafts[].replyTo` | A GitLab discussion's global id for `mr-` keys |
 | `<key>.json` `uncertain` | New, for both hosts (issue #19): a Finish that couldn't tell what reached the host. GitHub: the pending review's id. GitLab: the newest note id read before posting and the drafts sent. While set, the next Finish greys Submit with the reason (settle it on the host first). It clears once the host's read shows it settled, and settles the drafts as it does: GitHub, the review submitted holding what was sent → `posted: true`, the review gone → they stay drafts (one read of the review by its id, as Finish already does); GitLab, no draft of yours left on the MR, then each sent draft as above |
 | Fixtures | `mr-5.json`, a GitLab review (its key, `!` label and ticks); the Finish piece adds a reply and a verdict |
-| Cases | `cases/gitlab/`: the list answer, checks, a draft's create answer (`line_code` null refused), the suggestion header. Run only by a GitLab client, as `cases/github/` is |
+| Cases | `cases/gitlab/`: the list answer (`list-answer.json`), a refusal's words (`refusal.json`), checks, a draft's create answer (`line_code` null refused), the suggestion header. Run only by a GitLab client, as `cases/github/` is |
 
 ## Open questions
 

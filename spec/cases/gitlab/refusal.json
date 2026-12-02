@@ -1,0 +1,76 @@
+{
+  "rule": "gitlab/refusal",
+  "about": "GitLab's reason from an error body (real shapes, gitlab.com 2026-12-02), or null when it gives none.",
+  "cases": [
+    {
+      "name": "REST",
+      "given": {
+        "body": "{\"message\":\"404 Project Not Found\"}"
+      },
+      "expect": "404 Project Not Found"
+    },
+    {
+      "name": "a GraphQL refusal, sent with a 200",
+      "given": {
+        "body": "{\"errors\":[{\"message\":\"Field 'nope' doesn't exist on type 'Project'\",\"locations\":[{\"line\":1,\"column\":31}],\"path\":[\"query\",\"project\",\"nope\"],\"extensions\":{\"code\":\"undefinedField\"}}]}"
+      },
+      "expect": "Field 'nope' doesn't exist on type 'Project'"
+    },
+    {
+      "name": "field errors (GitLab's docs: a message keyed by field)",
+      "given": {
+        "body": "{\"message\":{\"title\":[\"can't be blank\"]}}"
+      },
+      "expect": "title can't be blank"
+    },
+    {
+      "name": "OAuth (GitLab's docs, composed)",
+      "given": {
+        "body": "{\"error\":\"invalid_token\",\"error_description\":\"Token is expired. You can either do re-authorization or token refresh.\"}"
+      },
+      "expect": "Token is expired. You can either do re-authorization or token refresh."
+    },
+    {
+      "name": "the rate limit (plain text, measured through glab)",
+      "given": {
+        "body": "rate limited by burst_traffic_per_user_free_plan, retry after 12s"
+      },
+      "expect": "GitLab is limiting requests: try again in 12 s"
+    },
+    {
+      "name": "the rate limit with no wait said (GitLab's docs: Retry later)",
+      "given": {
+        "body": "Retry later\n"
+      },
+      "expect": "GitLab is limiting requests: try again in a minute"
+    },
+    {
+      "name": "REST message as a list (composed, GitLab's docs)",
+      "given": {
+        "body": "{\"message\":[\"a\",\"b\"]}"
+      },
+      "expect": "a, b"
+    },
+    {
+      "name": "OAuth error with no description (composed)",
+      "given": {
+        "body": "{\"error\":\"x\",\"error_description\":null}"
+      },
+      "expect": "x"
+    },
+    {
+      "name": "GraphQL errors as strings (composed)",
+      "given": {
+        "body": "{\"errors\":[\"boom\"]}"
+      },
+      "expect": "boom"
+    },
+    {
+      "name": "not GitLab's words",
+      "given": {
+        "body": "<html>bad gateway</html>"
+      },
+      "expect": null
+    }
+  ]
+}
