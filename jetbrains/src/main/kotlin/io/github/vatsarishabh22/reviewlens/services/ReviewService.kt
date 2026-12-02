@@ -171,8 +171,17 @@ class ReviewService(private val project: Project) : Disposable {
         ProjectView.getInstance(project).refresh()
     }, project.disposed)
 
+    /** Whether this project reviews now, so Sign out waits ([reviewing]). */
+    val reviewing get() = reviewing(meta != null, ending)
+
     companion object {
         fun of(project: Project): ReviewService = project.service()
+
+        /**
+         * A review that keeps its account (spec/gitlab.md, Signing in, step 5): one loaded, or one starting or restoring,
+         * which has picked its host already while its meta isn't set yet. Exit and Finish run on a loaded one.
+         */
+        fun reviewing(loaded: Boolean, ending: Ending?): Boolean = loaded || ending == Ending.SWITCHING || ending == Ending.LOADING
     }
 }
 

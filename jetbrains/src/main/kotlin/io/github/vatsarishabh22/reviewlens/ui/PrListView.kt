@@ -33,7 +33,13 @@ import javax.swing.event.DocumentEvent
  * "Waiting on you" over "Other open", filtered by the search box; picking a row opens its detail. Real components, not
  * a JList's painted stamps: a stack is a [StackCard] that scrolls on its own.
  */
-class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Unit, private val onListFrom: (SwitchRow) -> Unit) : JPanel(BorderLayout()) {
+class PrListView(
+    private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Unit, private val onListFrom: (SwitchRow) -> Unit,
+    /** The sign-in card, when Review Lens can sign in to origin's server itself; [onSignOut] forgets the account on a server. */
+    private val signInCard: SignInCard, private val onSignOut: (String, String) -> Unit,
+    /** The open project reviewing now, if any: Sign out waits until its review ends. */
+    private val reviewing: () -> String?,
+) : JPanel(BorderLayout()) {
 
     /** What the last listing's host calls a review: the list's words follow it. */
     private var unit = ReviewUnit.PR
@@ -66,6 +72,18 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
         border = JBUI.Borders.empty(6, 12, 0, 12); cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
     }
     private var switchRows: List<SwitchRow> = emptyList()
+    /** "Reviewing as <account> ▾": Review Lens's own sign-in, with Sign out (spec/gitlab.md, Signing in). */
+    private val accountName = JBLabel().apply { font = JBFont.small().asBold() }
+    // a borderless button, as the repository line, so the keyboard reaches Sign out too
+    private val accountLine = object : JButton() {
+        override fun getPreferredSize(): Dimension = layout.preferredLayoutSize(this)
+        override fun getMaximumSize() = Dimension(Int.MAX_VALUE, preferredSize.height)
+    }.apply {
+        layout = BorderLayout(); add(row(mutedLabel("Reviewing as"), accountName, mutedLabel("▾"), gap = 4))
+        isContentAreaFilled = false; isBorderPainted = false; isVisible = false
+        border = JBUI.Borders.empty(6, 12, 0, 12); cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+    }
+    private var signedIn: Pair<String, String>? = null
     private var listed: String? = null
 
     init {
@@ -82,7 +100,8 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
             add(search); add(refresh, BorderLayout.EAST)
         }
         repoLine.addActionListener { repoPopup() }
-        add(stack(repoLine, bar, fallbackNote), BorderLayout.NORTH)
+        accountLine.addActionListener { accountPopup() }
+        add(stack(accountLine, repoLine, signInCard, bar, fallbackNote), BorderLayout.NORTH)
         add(ScrollPaneFactory.createScrollPane(rows, true).apply { horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER })
         search.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = rebuild()
@@ -97,13 +116,14 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
 
     fun loading(unit: ReviewUnit) {
         named(unit)
-        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false
+        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false; accountLine.isVisible = false
         empty.text = "Loading ${unit.noun}s…"; showEmpty()
     }
 
     fun failed(unit: ReviewUnit) {
         named(unit)
-        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false
+        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false; accountLine.isVisible = false
+        signInCard.offer(null, null, unit) // an old offer never sits above a list that failed outright
         empty.text = "Couldn't list ${unit.noun}s"; showEmpty()
     }
 
@@ -117,7 +137,13 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
         repoLine.isVisible = what != null
         what?.let { repoWhat.text = "$it ▾"; repoName.text = listing.listed; repoLine.toolTipText = listing.listed
             repoLine.accessibleContext.accessibleName = "${repoWhat.text} ${listing.listed}" }
-        fallbackNote.isVisible = listing.branchesOnly
+        signInCard.offer(listing.signIn, listing.account, listing.unit)
+        signedIn = listing.host?.let { host -> listing.account?.let { host.server to it } }
+        accountLine.isVisible = signedIn != null
+        accountName.text = signedIn?.second.orEmpty()
+        accountLine.accessibleContext.accessibleName = "Reviewing as ${accountName.text}"
+        // the card says why branches stand in; a reason it doesn't carry (an old gh) still shows
+        fallbackNote.isVisible = listing.branchesOnly && (listing.signIn == null || listing.why != null)
         fallbackNote.text = "${listing.why ?: "Couldn't get ${unit.noun}s from ${listing.hostName}"} · showing branches"
         fallbackNote.toolTipText = fallbackNote.text // GitHub's reason can be longer than the panel is wide
         empty.text = if (listing.branchesOnly) "No branches to review" else "No open ${unit.noun}s"
@@ -144,6 +170,25 @@ class PrListView(private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Un
 
     /** Whether the list counts [t]'s own files, not the host's: a PR still built on its parent's head. */
     fun stacked(t: ListedTarget) = t.pr?.number?.let { it in stackKeys } == true
+
+    /** "Signed in to <server>": Sign out, greyed while an open project reviews (its review keeps its account). */
+    private fun accountPopup() {
+        val (server, login) = signedIn ?: return
+        val (item, enabled) = signOutItem(login, reviewing())
+        JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<String>("Signed in to $server", listOf(item)) {
+            override fun isSelectable(value: String) = enabled
+            override fun onChosen(selectedValue: String, finalChoice: Boolean): PopupStep<*>? {
+                onSignOut(server, login)
+                return FINAL_CHOICE
+            }
+        }).showUnderneathOf(accountLine)
+    }
+
+    companion object {
+        /** The Sign out item and whether it can be picked: greyed, saying where, while [reviewing] names an open project in review. */
+        fun signOutItem(login: String, reviewing: String?): Pair<String, Boolean> =
+            reviewing?.let { "Sign out of $login (exit the review in $it first)" to false } ?: ("Sign out of $login" to true)
+    }
 
     /** "Pull requests from": [switchRows], a tick on the listed one; a greyed row can't be picked, the popup staying open, as in the prototype. */
     private fun repoPopup() {

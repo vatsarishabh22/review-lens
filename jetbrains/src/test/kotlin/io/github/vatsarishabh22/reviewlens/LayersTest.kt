@@ -14,10 +14,11 @@ class LayersTest {
     private val allowed = mapOf(
         "core" to setOf("core"),
         "impact" to setOf("core", "impact"),
-        "host" to setOf("core", "host", "host.github", "host.gitlab"),
+        "host" to setOf("core", "host", "host.github", "host.gitlab", "host.signin"),
         "host.http" to setOf("core", "host.http"),
-        "host.github" to setOf("core", "host.http", "host.github"),
-        "host.gitlab" to setOf("core", "host.http", "host.gitlab"),
+        "host.signin" to setOf("core", "host.http", "host.signin"),
+        "host.github" to setOf("core", "host.http", "host.signin", "host.github"),
+        "host.gitlab" to setOf("core", "host.http", "host.signin", "host.gitlab"),
         "services" to setOf("core", "host", "impact", "services"),
         "ui" to setOf("core", "host", "impact", "services", "ui"),
     )
@@ -43,10 +44,10 @@ class LayersTest {
     @Test
     fun `no layer imports one above it`() = assertEquals(emptyList<String>(), sources().flatMap(::breaks))
 
-    /** A host's own package (`host.github`, later `host.gitlab`) is reached only through the picker; `host.http` is every host's. */
+    /** A host's own package (`host.github`, `host.gitlab`) is reached only through the picker; `host.http` and `host.signin` are every host's. */
     @Test
     fun `only ReviewHosts imports a host's package`() = assertEquals(listOf("ReviewHosts.kt"),
-        sources().filter { file -> uses(file).any { it.startsWith("host.") && it != "host.http" && it != packageOf(file) } }.map { it.fileName.toString() })
+        sources().filter { file -> uses(file).any { it.startsWith("host.") && it != "host.http" && it != "host.signin" && it != packageOf(file) } }.map { it.fileName.toString() })
 
     /** A service offers UI by an action id (CONTRIBUTING.md); a typo there makes `getAction` null and the balloon throw. */
     @Test

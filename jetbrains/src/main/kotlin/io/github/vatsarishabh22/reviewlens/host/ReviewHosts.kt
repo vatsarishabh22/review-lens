@@ -3,6 +3,7 @@ package io.github.vatsarishabh22.reviewlens.host
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.github.*
 import io.github.vatsarishabh22.reviewlens.host.gitlab.*
+import io.github.vatsarishabh22.reviewlens.host.signin.*
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -67,6 +68,12 @@ object ReviewHosts {
 
     /** The repository [target] is in (`acme/shop`): its own, else origin's when listed, else origin's now; null for a local-path origin. */
     fun repositoryOf(git: GitClient, target: ReviewTarget): String? = target.repo ?: target.origin ?: git.originUrl()?.let(::remotePath)
+
+    /** Review Lens's own sign-in to [server] (github.com, gitlab.com); null where it can't sign in itself. */
+    fun signIn(server: String): SignIn? = SignInApp.of(server)?.let { DeviceFlow(it) }
+
+    /** Forgets [login] on [server] and its token, only while it is still the server's account (the password store: off EDT). */
+    fun signOut(server: String, login: String): Boolean = Accounts.ide.signOut(server, login)
 
     /** No host for [git]: the reason the last pick found (an old `gh`), else sign in. */
     fun notSignedIn(git: GitClient) = noHost(picked[git.root]?.why)

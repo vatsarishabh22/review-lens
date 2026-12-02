@@ -6,7 +6,11 @@ package io.github.vatsarishabh22.reviewlens.core
  */
 data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Switch = Switch(),
                 /** What the claiming kind calls a review, known with no account signed in; GitHub's words when no kind claimed origin. */
-                val unit: ReviewUnit = ReviewUnit.PR)
+                val unit: ReviewUnit = ReviewUnit.PR,
+                /** The server when Review Lens can sign in to it itself (spec/gitlab.md, Signing in): the card is offered with no host, or when the host refuses the token. */
+                val signIn: String? = null,
+                /** The account Review Lens signed in as on this server: the one reviewing, or, with no host, the one to sign in as again. */
+                val account: String? = null)
 
 /**
  * One kind of code host (GitHub; GitLab next): the picker asks each registered kind in turn whether it [claims] origin's

@@ -1,0 +1,380 @@
+package io.github.vatsarishabh22.reviewlens
+
+import com.sun.net.httpserver.HttpServer
+import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.host.signin.*
+import io.github.vatsarishabh22.reviewlens.services.ReviewTargets
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.net.InetSocketAddress
+import java.net.http.HttpClient
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Review Lens's own sign-in (spec/gitlab.md, Signing in) against a local server answering as GitHub (200) or GitLab (400) do, measured. */
+class SignInTest {
+    private class MapVault : Vault {
+        val map = HashMap<String, String>()
+        override fun get(key: String) = synchronized(map) { map[key] }
+        override fun set(key: String, value: String?) { synchronized(map) { if (value == null) map.remove(key) else map[key] = value } }
+    }
+
+    private val servers = mutableListOf<HttpServer>()
+    @After fun stop() = servers.forEach { it.stop(0) }
+
+    /** A server whose token endpoint answers [token] in turn (status to body), the last one repeated; /user names [login]. */
+    private fun server(vararg token: Pair<Int, String>, login: String = "octo", field: String = "login", tokenCalls: AtomicInteger = AtomicInteger(), delayMs: Long = 0): String {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        fun answer(ex: com.sun.net.httpserver.HttpExchange, status: Int, body: String) {
+            val bytes = body.toByteArray(); ex.sendResponseHeaders(status, bytes.size.toLong()); ex.responseBody.use { it.write(bytes) }
+        }
+        for (path in SignInApp.entries.map { it.codePath }) s.createContext(path) { answer(it, 200, """{"device_code":"dev","user_code":"AB12-CD34","verification_uri":"https://example.test/device","interval":5,"expires_in":899}""") }
+        for (path in SignInApp.entries.map { it.tokenPath }) s.createContext(path) { ex ->
+            val n = tokenCalls.getAndIncrement()
+            Thread.sleep(delayMs)
+            val (status, body) = token[minOf(n, token.size - 1)]
+            answer(ex, status, body)
+        }
+        s.createContext("/user") { answer(it, 200, """{"$field":"$login"}""") }
+        s.start(); servers += s
+        return "http://127.0.0.1:${s.address.port}"
+    }
+
+    private fun flow(root: String, vault: MapVault, app: SignInApp = SignInApp.GITHUB, slept: MutableList<Long> = mutableListOf()) = DeviceFlow(app, Accounts(vault), HttpClient.newHttpClient(), root, root, sleep = { slept += it })
+
+    private fun code(expiresInS: Int = 899) = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, expiresInS)
+
+    @Test(timeout = 20_000)
+    fun `GitHub answers in 200s, pending, slow down to its interval, then the pair is stored under the server and the account`() {
+        val vault = MapVault()
+        val root = server(200 to """{"error":"authorization_pending"}""", 200 to """{"error":"slow_down","interval":15}""",
+            200 to """{"access_token":"gho_a","refresh_token":"ghr_a","expires_in":28800}""")
+        val slept = mutableListOf<Long>()
+        val end = flow(root, vault, SignInApp.GITHUB, slept).await(code()) { false }
+        assertEquals(SignInEnd.SignedIn("octo"), end)
+        assertEquals("octo", Accounts(vault).account("github.com"))
+        assertEquals(Tokens("gho_a", "ghr_a"), Accounts(vault).tokens("github.com", "octo"))
+        // 5 s, 5 s, then the 15 s GitHub named (more than the 5 s a nameless slow down adds), in quarter seconds
+        assertEquals((5 + 5 + 15) * 4, slept.size)
+    }
+
+    @Test(timeout = 20_000)
+    fun `GitLab answers in 400s and its slow down names no interval, so 5 s more`() {
+        val vault = MapVault()
+        val root = server(400 to """{"error":"authorization_pending"}""", 400 to """{"error":"slow_down"}""",
+            200 to """{"access_token":"glo","refresh_token":"glr","expires_in":7200}""", login = "lab", field = "username")
+        val slept = mutableListOf<Long>()
+        assertEquals(SignInEnd.SignedIn("lab"), flow(root, vault, SignInApp.GITLAB, slept).await(code()) { false })
+        assertEquals((5 + 5 + 10) * 4, slept.size)
+        assertEquals("lab", Accounts(vault).account("gitlab.com"))
+    }
+
+    @Test(timeout = 20_000)
+    fun `a code ends, run out, cancelled on the host's page, stopped here, or past its time`() {
+        assertEquals(SignInEnd.Expired, flow(server(200 to """{"error":"expired_token"}"""), MapVault(), SignInApp.GITHUB).await(code()) { false })
+        assertEquals(SignInEnd.Expired, flow(server(400 to """{"error":"invalid_grant"}"""), MapVault(), SignInApp.GITLAB).await(code()) { false })
+        assertEquals(SignInEnd.Denied, flow(server(400 to """{"error":"access_denied"}"""), MapVault(), SignInApp.GITLAB).await(code(expiresInS = 3)) { false })
+        assertEquals(SignInEnd.Stopped, flow(server(200 to """{"error":"authorization_pending"}"""), MapVault(), SignInApp.GITHUB).await(code()) { true })
+        assertEquals(SignInEnd.Expired, flow(server(200 to """{"error":"authorization_pending"}"""), MapVault(), SignInApp.GITHUB).await(code(expiresInS = 0)) { false })
+    }
+
+    @Test
+    fun `a renewal is renewed, refused in either host's words, or unanswered`() {
+        fun renew(vararg answer: Pair<Int, String>) = flow(server(*answer), MapVault(), SignInApp.GITHUB).refresh("old")
+        assertEquals(Renewal.Renewed(Tokens("new", "newr")), renew(200 to """{"access_token":"new","refresh_token":"newr"}"""))
+        assertEquals(Renewal.Refused, renew(200 to """{"error":"incorrect_client_credentials"}"""))
+        assertEquals(Renewal.Refused, renew(400 to """{"error":"invalid_grant"}"""))
+        assertEquals(Renewal.NoAnswer, renew(502 to "Bad gateway"))
+        assertEquals(Renewal.NoAnswer, DeviceFlow(SignInApp.GITHUB, Accounts(MapVault()), HttpClient.newHttpClient(), "http://127.0.0.1:1", "http://127.0.0.1:1") {}.refresh("old"))
+    }
+
+    private fun signedIn(vault: MapVault, access: String = "a1") = Accounts(vault).save("github.com", "octo", Tokens(access, "r1"))
+    private fun token(root: String, vault: MapVault) = SignedInToken("github.com", "octo", flow(root, vault, SignInApp.GITHUB), Accounts(vault)) { Thread(it).start() }
+
+    @Test
+    fun `a refused token is renewed once and the new pair stored at once`() {
+        val vault = MapVault().also { signedIn(it) }
+        val calls = AtomicInteger()
+        val root = server(200 to """{"access_token":"a2","refresh_token":"r2"}""", tokenCalls = calls)
+        assertEquals("a2", token(root, vault).renewed("a1", 5_000))
+        assertEquals(Tokens("a2", "r2"), Accounts(vault).tokens("github.com", "octo"))
+        // refused again with the old token, by a call sent before the renewal: the stored one, no second refresh
+        assertEquals("a2", token(root, vault).renewed("a1", 5_000))
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `two calls refused at once share one renewal`() {
+        val vault = MapVault().also { signedIn(it) }
+        val calls = AtomicInteger()
+        val root = server(200 to """{"access_token":"a2","refresh_token":"r2"}""", tokenCalls = calls, delayMs = 300)
+        val got = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        val done = CountDownLatch(2)
+        repeat(2) { Thread { got += token(root, vault).renewed("a1", 5_000); done.countDown() }.start() }
+        done.await(10, TimeUnit.SECONDS)
+        assertEquals(listOf("a2", "a2"), got)
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `a renewal outlives a caller that gives up, and is stored`() {
+        val vault = MapVault().also { signedIn(it) }
+        val root = server(200 to """{"access_token":"a2","refresh_token":"r2"}""", delayMs = 600)
+        assertNull(token(root, vault).renewed("a1", 200))
+        Thread.sleep(1_200)
+        assertEquals(Tokens("a2", "r2"), Accounts(vault).tokens("github.com", "octo"))
+    }
+
+    @Test
+    fun `a refused renewal drops the pair and keeps the account, so the card names it`() {
+        val vault = MapVault().also { signedIn(it) }
+        assertNull(token(server(200 to """{"error":"incorrect_client_credentials"}"""), vault).renewed("a1", 5_000))
+        assertNull(Accounts(vault).tokens("github.com", "octo"))
+        assertEquals(OwnAccount("octo", null), ownAccount("github.com", Accounts(vault)))
+    }
+
+    @Test
+    fun `no answer keeps the pair`() {
+        val vault = MapVault().also { signedIn(it) }
+        assertNull(token(server(502 to "down"), vault).renewed("a1", 5_000))
+        assertEquals(Tokens("a1", "r1"), Accounts(vault).tokens("github.com", "octo"))
+    }
+
+    @Test
+    fun `refused because another IDE spent it a moment ago, its pair is read, not dropped (A-B-A)`() {
+        val vault = MapVault().also { signedIn(it) }
+        // the other IDE renews (a1 -> a2) while this one's refresh with r1 is on its way, then the host refuses r1
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        s.createContext(SignInApp.GITHUB.tokenPath) { ex ->
+            Accounts(vault).save("github.com", "octo", Tokens("a2", "r2"))
+            val bytes = """{"error":"incorrect_client_credentials"}""".toByteArray(); ex.sendResponseHeaders(200, bytes.size.toLong()); ex.responseBody.use { it.write(bytes) }
+        }
+        s.start(); servers += s
+        assertEquals("a2", token("http://127.0.0.1:${s.address.port}", vault).renewed("a1", 5_000))
+        assertEquals(Tokens("a2", "r2"), Accounts(vault).tokens("github.com", "octo"))
+    }
+
+    @Test
+    fun `who reviews, by server and what the store holds`() {
+        val rows = listOf("github.com", "gitlab.com", "git.acme.dev").flatMap { server ->
+            listOf("never", "pair", "account only").map { held ->
+                val vault = MapVault()
+                if (held != "never") Accounts(vault).save(server, "me", Tokens("a", "r"))
+                if (held == "account only") Accounts(vault).drop(server, "me")
+                val own = ownAccount(server, Accounts(vault))
+                "$server $held -> " + when { own == null -> "gh/glab"; own.tokens == null -> "card: sign in as ${own.login}"; else -> "own token of ${own.login}" }
+            }
+        }
+        assertEquals(listOf(
+            "github.com never -> gh/glab", "github.com pair -> own token of me", "github.com account only -> card: sign in as me",
+            "gitlab.com never -> gh/glab", "gitlab.com pair -> own token of me", "gitlab.com account only -> card: sign in as me",
+            // a company server: Review Lens can't sign in there itself (a pasted token, next piece)
+            "git.acme.dev never -> gh/glab", "git.acme.dev pair -> gh/glab", "git.acme.dev account only -> gh/glab",
+        ), rows)
+    }
+
+    @Test
+    fun `the token a kind uses, and whether gh or glab is asked at all`() {
+        val cli = object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null }
+        val rows = listOf("never", "pair", "account only").map { held ->
+            val vault = MapVault()
+            if (held != "never") Accounts(vault).save("github.com", "me", Tokens("own", "r"))
+            if (held == "account only") Accounts(vault).drop("github.com", "me")
+            var asked = false
+            val tokens = tokensFor(ownAccount("github.com", Accounts(vault))) { asked = true; cli }
+            "$held -> ${tokens?.token(1_000) ?: "card"}, cli asked $asked"
+        }
+        assertEquals(listOf("never -> cli, cli asked true", "pair -> own, cli asked false", "account only -> card, cli asked false"), rows)
+    }
+
+    private val nowhere = GitClient(java.nio.file.Path.of("/nonexistent-review-lens-test"))
+
+    @Test
+    fun `an own account whose pair is gone gets the card naming it, and gh or glab are never asked`() {
+        var asked = 0
+        val cli = { asked++; object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
+        val ended = OwnAccount("me", null)
+        assertEquals(Pick(null, signIn = "github.com", account = "me"),
+            io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, { ended }, cli))
+        assertEquals(Pick(null, signIn = "gitlab.com", account = "me"),
+            io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", { ended }, cli))
+        assertEquals(0, asked)
+        // signed in, but no remote names a repository: the branches, and no card saying the sign-in ended
+        val vault = MapVault().also { signedIn(it) }
+        assertEquals(Pick(null), io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, { ownAccount("github.com", Accounts(vault)) }, cli))
+    }
+
+    @Test
+    fun `the card shows with no host or a refused token, never for another failure`() {
+        val host = io.github.vatsarishabh22.reviewlens.host.github.GitHubClient(
+            io.github.vatsarishabh22.reviewlens.host.github.GitHubApi("github.com", "t", http = HttpClient.newHttpClient()),
+            io.github.vatsarishabh22.reviewlens.host.github.GitHubRepo("acme", "shop"))
+        val failures = listOf("none" to null, "refused 401" to CliException("x", refused = true), "offline" to CliException("Can't reach", unsent = true), "5xx" to CliException("didn't finish", timedOut = true))
+        val rows = listOf("no host" to Pick(null, signIn = "github.com"), "host" to Pick(host, signIn = "github.com"), "own host" to Pick(host, signIn = "github.com", account = "me"), "company host" to Pick(host)).flatMap { (what, pick) ->
+            failures.map { (fail, e) -> "$what, $fail -> ${ReviewTargets(nowhere) { pick }.signInOffered(pick, e) ?: "no card"}" }
+        }
+        assertEquals(listOf(
+            "no host, none -> github.com", "no host, refused 401 -> github.com", "no host, offline -> github.com", "no host, 5xx -> github.com",
+            "host, none -> no card", "host, refused 401 -> github.com", "host, offline -> no card", "host, 5xx -> no card",
+            // Review Lens's own account still picked with its pair: a renewal that got no answer, so no card
+            "own host, none -> no card", "own host, refused 401 -> no card", "own host, offline -> no card", "own host, 5xx -> no card",
+            "company host, none -> no card", "company host, refused 401 -> no card", "company host, offline -> no card", "company host, 5xx -> no card",
+        ), rows)
+    }
+
+    @Test
+    fun `a 401 the source can't replace is a refused sign-in, a 403 is not`() {
+        fun call(status: Int): CliException {
+            val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            s.createContext("/") { ex -> ex.sendResponseHeaders(status, -1); ex.close() }
+            s.start(); servers += s
+            val dialect = object : io.github.vatsarishabh22.reviewlens.host.http.HostDialect {
+                override val name = "GitHub"
+                override fun headers(token: String) = listOf("Authorization" to "Bearer $token")
+                override fun refusal(body: String): String? = null
+            }
+            val renewing = object : TokenSource { override fun token(timeoutMs: Int) = "a"; override fun renewed(refused: String, timeoutMs: Int) = "b" }
+            val http = io.github.vatsarishabh22.reviewlens.host.http.HostHttp("127.0.0.1", "a", dialect, renewing, HttpClient.newHttpClient())
+            return org.junit.Assert.assertThrows(CliException::class.java) {
+                http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:${s.address.port}/")), 5_000)
+            }
+        }
+        assertEquals(true, call(401).refused)
+        assertEquals(false, call(403).refused)
+    }
+
+    @Test
+    fun `a renewal finishing after Sign out, or after another account signed in, is not kept (A-B-A)`() {
+        val vault = MapVault().also { signedIn(it) }
+        val accounts = Accounts(vault)
+        accounts.signOut("github.com", "octo")
+        assertEquals(false, accounts.renewed("github.com", "octo", Tokens("a2", "r2")))
+        assertNull(accounts.account("github.com"))
+        assertEquals(emptyMap<String, String>(), vault.map)
+        // octo, then rishabh signs in, then octo's renewal lands: rishabh stays, octo's token is gone
+        signedIn(vault)
+        accounts.save("github.com", "rishabh", Tokens("y", "ry"))
+        assertNull(accounts.tokens("github.com", "octo"))
+        assertEquals(false, accounts.renewed("github.com", "octo", Tokens("a2", "r2")))
+        assertEquals("rishabh", accounts.account("github.com"))
+        assertNull(accounts.tokens("github.com", "octo"))
+    }
+
+    @Test
+    fun `Sign out while a renewal is on its way stays signed out`() {
+        val vault = MapVault().also { signedIn(it) }
+        val root = server(200 to """{"access_token":"a2","refresh_token":"r2"}""", delayMs = 400)
+        val renewing = Thread { token(root, vault).renewed("a1", 5_000) }.apply { start() }
+        Thread.sleep(150)
+        Accounts(vault).signOut("github.com", "octo")
+        renewing.join(5_000)
+        assertNull(Accounts(vault).account("github.com"))
+        assertEquals(emptyMap<String, String>(), vault.map)
+    }
+
+    @Test
+    fun `a pair with no refresh token is dropped on a 401, so the card names the account`() {
+        val vault = MapVault().also { Accounts(it).save("github.com", "octo", Tokens("a1", null)) }
+        assertNull(token(server(200 to "{}"), vault).renewed("a1", 5_000))
+        assertEquals(OwnAccount("octo", null), ownAccount("github.com", Accounts(vault)))
+    }
+
+    @Test
+    fun `a host that can't be reached says so in plain words`() {
+        val e = org.junit.Assert.assertThrows(CliException::class.java) { DeviceFlow(SignInApp.GITHUB, Accounts(MapVault()), HttpClient.newHttpClient(), "http://127.0.0.1:1", "http://127.0.0.1:1") {}.code() }
+        assertEquals("Can't reach github.com", e.message)
+    }
+
+    /** A vault whose every call hangs, as a keychain prompt nobody answers holds `PasswordSafe`. */
+    private class StuckVault : Vault {
+        val release = CountDownLatch(1)
+        override fun get(key: String): String? { release.await(); return null }
+        override fun set(key: String, value: String?) { release.await() }
+    }
+
+    @Test(timeout = 10_000)
+    fun `a keychain that doesn't answer is said, never read as signed out, so gh or glab are never asked`() {
+        val stuck = StuckVault()
+        val accounts = Accounts(BoundedVault(stuck, timeoutMs = 300) { Thread(it).start() })
+        val e = org.junit.Assert.assertThrows(CliException::class.java) { ownAccount("github.com", accounts) }
+        assertEquals(true, e.timedOut)
+        var asked = 0
+        val cli = { asked++; object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
+        val gh = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, { ownAccount("github.com", accounts) }, cli)
+        val gl = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", { ownAccount("gitlab.com", accounts) }, cli)
+        assertEquals("no host, no card, keychain said, cli asked 0", "${if (gh.host == null && gl.host == null) "no host" else "host"}, ${if (gh.signIn == null && gl.signIn == null) "no card" else "card"}, ${if (gh.why == e.message && gl.why?.contains("keychain") == true) "keychain said" else "${gh.why} / ${gl.why}"}, cli asked $asked")
+        stuck.release.countDown()
+    }
+
+    @Test(timeout = 10_000)
+    fun `one keychain call per key at a time, the next caller waits on it`() {
+        val started = AtomicInteger()
+        val slow = object : Vault {
+            override fun get(key: String): String? { started.incrementAndGet(); Thread.sleep(400); return "v" }
+            override fun set(key: String, value: String?) {}
+        }
+        val vault = BoundedVault(slow, timeoutMs = 2_000) { Thread(it).start() }
+        val got = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        val threads = List(3) { Thread { got += vault.get("k") }.apply { start() } }
+        threads.forEach { it.join() }
+        assertEquals(listOf("v", "v", "v") to 1, got.toList() to started.get())
+    }
+
+    @Test
+    fun `a refused renewal never drops a pair saved meanwhile, and Sign out names its account`() {
+        val vault = MapVault().also { signedIn(it) }
+        val accounts = Accounts(vault)
+        val seen = Tokens("a1", "r1")
+        accounts.save("github.com", "octo", Tokens("a2", "r2")) // another window signed in again
+        assertEquals(false, accounts.dropIf("github.com", "octo", seen))
+        assertEquals(Tokens("a2", "r2"), accounts.tokens("github.com", "octo"))
+        assertEquals(true, accounts.dropIf("github.com", "octo", Tokens("a2", "r2")))
+        // a stale menu's Sign out of octo while work is the account: nothing forgotten
+        accounts.save("github.com", "work", Tokens("w", "rw"))
+        assertEquals(false, accounts.signOut("github.com", "octo"))
+        assertEquals("work", accounts.account("github.com"))
+        assertEquals(true, accounts.signOut("github.com", "work"))
+        assertNull(accounts.account("github.com"))
+    }
+
+    @Test(timeout = 20_000)
+    fun `Cancel while the last answer is on its way keeps nothing`() {
+        val vault = MapVault()
+        var polls = 0
+        val root = server(200 to """{"access_token":"gho_a","refresh_token":"ghr_a"}""")
+        // stopped turns true once the token answer has been asked for: the check before saving sees it
+        val end = flow(root, vault, SignInApp.GITHUB).await(code()) { polls++ > 20 }
+        assertEquals(SignInEnd.Stopped, end)
+        assertEquals(emptyMap<String, String>(), vault.map)
+    }
+
+    @Test
+    fun `odd answers from the host are read safely`() {
+        assertEquals(Renewal.NoAnswer, flow(server(200 to """{"error":null}"""), MapVault(), SignInApp.GITHUB).refresh("old"))
+        assertEquals(Renewal.NoAnswer, flow(server(200 to """{"error":{"x":1}}"""), MapVault(), SignInApp.GITHUB).refresh("old"))
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        s.createContext(SignInApp.GITHUB.codePath) { ex -> val b = """{"device_code":"d","user_code":"U","verification_uri":"https://x","interval":0,"expires_in":60}""".toByteArray(); ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) } }
+        s.start(); servers += s
+        assertEquals(1, flow("http://127.0.0.1:${s.address.port}", MapVault(), SignInApp.GITHUB).code().intervalS)
+    }
+
+    @Test
+    fun `a renewal that can't be scheduled leaves nothing waiting for later calls`() {
+        val vault = MapVault().also { signedIn(it) }
+        val refused = SignedInToken("github.com", "octo", flow(server(200 to "{}"), vault, SignInApp.GITHUB), Accounts(vault)) { throw java.util.concurrent.RejectedExecutionException() }
+        assertNull(refused.renewed("a1", 2_000))
+        // a later call schedules its own: the map was left empty
+        assertEquals("a2", token(server(200 to """{"access_token":"a2","refresh_token":"r2"}"""), vault).renewed("a1", 5_000))
+    }
+
+    @Test
+    fun `sign out forgets the account and its pair, so gh or glab stand in again`() {
+        val vault = MapVault().also { signedIn(it) }
+        Accounts(vault).signOut("github.com", "octo")
+        assertNull(ownAccount("github.com", Accounts(vault)))
+        assertEquals(emptyMap<String, String>(), vault.map)
+    }
+}

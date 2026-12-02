@@ -157,6 +157,42 @@ class ReviewHostTest {
     }
 
     @Test
+    fun `a refusal on Review Lens's own account loads once more, whole, from a new pick`() {
+        val dir = Files.createTempDirectory("review-lens-list")
+        check(ProcessBuilder("git", "init", "-q").directory(dir.toFile()).start().waitFor() == 0)
+        val refused = object : ReviewHost by github { override fun openPullRequests() = throw CliException("Bad credentials", refused = true) }
+        val works = object : ReviewHost by github { override fun openPullRequests() = emptyList<PullRequest>() }
+        fun listed(again: Pick): String {
+            var picks = 0
+            val l = ReviewTargets(GitClient(dir), pick = { if (picks++ == 0) Pick(refused, signIn = "github.com", account = "me") else again }).list()
+            return "picks $picks, branches ${l.branchesOnly}, card ${l.signIn}, account ${l.account}, host ${l.host != null}, why ${l.why}"
+        }
+        // gone: the card names the account, alone (no note, no "Reviewing as")
+        assertEquals("picks 2, branches true, card github.com, account me, host false, why null", listed(Pick(null, signIn = "github.com", account = "me")))
+        // kept and refused again (the renewal got no answer): the reason, no card
+        assertEquals("picks 2, branches true, card null, account me, host true, why Bad credentials", listed(Pick(refused, signIn = "github.com", account = "me")))
+        // renewed meanwhile: it lists
+        assertEquals("picks 2, branches false, card null, account me, host true, why null", listed(Pick(works, signIn = "github.com", account = "me")))
+        // gh's token refused: one load, the card alone
+        var picks = 0
+        val l = ReviewTargets(GitClient(dir), pick = { picks++; Pick(refused, signIn = "github.com") }).list()
+        assertEquals("1 github.com null null", "$picks ${l.signIn} ${l.account} ${l.why}")
+    }
+
+    @Test
+    fun `a review keeps its account while loaded, starting or restoring, so Sign out waits`() {
+        val rows = listOf(false, true).flatMap { loaded -> (listOf<ReviewService.Ending?>(null) + ReviewService.Ending.entries).map { e -> "${if (loaded) "loaded" else "none"} ${e ?: "idle"} -> ${ReviewService.reviewing(loaded, e)}" } }
+        assertEquals(listOf("none idle -> false", "none LOADING -> true", "none SWITCHING -> true", "none POSTING -> false", "none EXITING -> false",
+            "loaded idle -> true", "loaded LOADING -> true", "loaded SWITCHING -> true", "loaded POSTING -> true", "loaded EXITING -> true"), rows)
+    }
+
+    @Test
+    fun `Sign out is greyed, saying where, while an open project reviews`() {
+        assertEquals("Sign out of me" to true, io.github.vatsarishabh22.reviewlens.ui.PrListView.signOutItem("me", null))
+        assertEquals("Sign out of me (exit the review in shop first)" to false, io.github.vatsarishabh22.reviewlens.ui.PrListView.signOutItem("me", "shop"))
+    }
+
+    @Test
     fun `a review's head is fetched from the host's ref into its own private ref`() {
         val origin = Files.createTempDirectory("review-lens-origin")
         val work = Files.createTempDirectory("review-lens-work")
