@@ -62,7 +62,7 @@ class ForkFetchTest {
         override val repository = repository
         override val server = "github.com"
         override fun on(repository: String) = listing(repository)
-        override fun openPullRequests() = emptyList<PullRequest>()
+        override fun openPullRequests() = OpenReviews(emptyList())
         override fun headRef(number: Int) = "pull/$number/head"
         override fun changedFiles(from: String, to: String) = 0
         override val threads: ThreadSync? = null
@@ -176,7 +176,7 @@ class ForkFetchTest {
     @Test
     fun `a host's list names its reviews its own way, keys and words`() {
         val gitlab = object : ReviewHost by listing("me/shop") {
-            override fun openPullRequests() = listOf(PullRequest(5, "t", "feat", "abc", "main", Person("a", "A")))
+            override fun openPullRequests() = OpenReviews(listOf(PullRequest(5, "t", "feat", "abc", "main", Person("a", "A"))))
         }
         val listing = ReviewTargets(work, { Pick(gitlab, unit = ReviewUnit.MR) }).list()
         assertEquals(listOf("mr-5", "!5 t", "merge request"), listing.targets.single().target.let { listOf(it.key, it.label, listing.unit.noun) })
@@ -186,7 +186,7 @@ class ForkFetchTest {
 
     @Test
     fun `a review on origin's own PR is refused once origin names another repository, never sent there`() {
-        val one = object : ReviewHost by listing("me/shop") { override fun openPullRequests() = listOf(PullRequest(7, "t", "feat", "abc", "main", Person("a", "A"))) }
+        val one = object : ReviewHost by listing("me/shop") { override fun openPullRequests() = OpenReviews(listOf(PullRequest(7, "t", "feat", "abc", "main", Person("a", "A")))) }
         val listed = ReviewTargets(work, { Pick(one) }).list().targets.single().target
         assertEquals("origin's own PR keeps origin's path when listed", null to "me/shop", listed.repo to listed.origin)
         assertEquals("me/shop", ReviewHosts.onRepositoryOf(work, listing("acme/shop"), listed).repository)
@@ -217,7 +217,7 @@ class ForkFetchTest {
         fun pr(n: Int, commits: List<String>, base: String) = PullRequest(n, "t", "b$n", commits.last(), base, Person("a", "A"), commits = commits)
         Files.writeString(work.gitDir.resolve("review-lens"), "") // a file where the notes' folder goes: every write fails
         // the parent merged: the host moved #7 onto release
-        val answered = ReviewSession(work) { object : ReviewHost by host { override fun openPullRequests() = listOf(pr(6, listOf("a"), "main"), pr(7, listOf("a", "b"), "release")) } }
+        val answered = ReviewSession(work) { object : ReviewHost by host { override fun openPullRequests() = OpenReviews(listOf(pr(6, listOf("a"), "main"), pr(7, listOf("a", "b"), "release"))) } }
         val (now, parent) = answered.current(target)
         assertEquals("release" to StackParent(6), now.baseBranch to parent)
     }

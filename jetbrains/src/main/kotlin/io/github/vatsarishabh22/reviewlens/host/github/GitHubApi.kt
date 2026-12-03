@@ -19,7 +19,7 @@ class GitHubApi(
     val host: String, token: String,
     private val rest: String = apiRoots(host).first,
     private val graphqlUrl: String = apiRoots(host).second,
-    http: HttpClient = HostHttp.ideClient,
+    http: HttpClient? = null,
     tokens: TokenSource? = null,
 ) {
     private val transport = HostHttp(host, token, GitHubDialect, tokens, http)

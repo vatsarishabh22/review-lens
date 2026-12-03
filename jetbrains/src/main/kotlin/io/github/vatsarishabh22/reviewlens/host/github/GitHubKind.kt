@@ -43,11 +43,12 @@ object GitHubKind : HostKind {
         } ?: return none
         val gh = ghDefaultRepo(remotes) ?: return Pick(null) // no remote names a repository: the branches, no card
         val api = GitHubApi(server, token, tokens = tokens)
-        if (!list) return Pick(GitHubClient(api, gh), signIn = none.signIn, account = own?.login)
+        val tool = "gh".takeIf { own == null }
+        if (!list) return Pick(GitHubClient(api, gh), signIn = none.signIn, account = own?.login, cli = tool)
         val origin = git.originUrl()?.let(::remotePath)
         val looked = origin?.let(GitHubRepo::of)?.let { forkOf("$server/${it.path.lowercase()}/${token.hashCode()}") { GitHubClient(api, it).fork() } }
         val (repo, switch) = listedOf(gh, ghChose(remotes, gh, origin), looked, ListedPick(git).repo(), origin)
-        return Pick(GitHubClient(api, repo), switch = switch, signIn = none.signIn, account = own?.login)
+        return Pick(GitHubClient(api, repo), switch = switch, signIn = none.signIn, account = own?.login, cli = tool)
     }
 
     /**

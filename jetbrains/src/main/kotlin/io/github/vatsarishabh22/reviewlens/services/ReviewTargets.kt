@@ -25,6 +25,8 @@ data class Listing(
     val unit: ReviewUnit = ReviewUnit.PR,
     /** When the list failed: the server Review Lens can sign in to itself; [account], the one signed in (or to sign in as again). */
     val signIn: String? = null, val account: String? = null,
+    /** Who the host answered the list as (any sign-in), and [cli], the tool that sign-in is from (null for Review Lens's own). */
+    val viewer: String? = null, val cli: String? = null,
 )
 
 /** What the Review panel lists: open PRs, or remote branches when this repo has no reachable GitHub. Runs CLIs: call off EDT. */
@@ -50,7 +52,8 @@ class ReviewTargets(
         // picked again on every load, so signing in or out shows; no host signed in for origin, or no answer: branches stand in
         val host = picked.host
         val answer = host?.let { runCatching { it.openPullRequests() } }
-        val prs = answer?.getOrNull()
+        val read = answer?.getOrNull()
+        val prs = read?.items
         // the host's own reason (a refused token, an untrusted certificate) is one the user can act on
         if (prs == null) {
             val failure = answer?.exceptionOrNull() as? CliException
@@ -68,7 +71,8 @@ class ReviewTargets(
         }
         val byNumber = targets.associateBy { it.pr!!.number }
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }
-        return Load(Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host, unit = picked.unit, account = picked.account), refusedOwn = false)
+        return Load(Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host, unit = picked.unit, account = picked.account,
+            viewer = read.viewer, cli = picked.cli), refusedOwn = false)
     }
 
     /**

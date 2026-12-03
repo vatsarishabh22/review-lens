@@ -85,6 +85,15 @@ class GitLabHostTest {
     }
 
     @Test
+    fun `the MR list names who it was read as from its own read, so a failed reviewers read keeps it`() {
+        fun o(json: String) = com.google.gson.JsonParser.parseString(json).asJsonObject
+        val mrs = """"project":{"mergeRequests":{"nodes":[]}}"""
+        val rows = listOf("""{"currentUser":{"username":"me"},$mrs}""", """{"currentUser":null,$mrs}""", "{$mrs}").map { list -> "${gitlabList(o(list), null, null, null).viewer}" }
+        assertEquals(listOf("me", "null", "null"), rows)
+        assertEquals("the MR read asks for it, the reviewers' read no longer", listOf(true, false), listOf(MERGE_REQUESTS_QUERY, REVIEWERS_QUERY).map { it.contains("currentUser") })
+    }
+
+    @Test
     fun `GitLab is asked before GitHub, which claims every server`() =
         assertEquals(listOf("GitLabKind", "GitHubKind"), io.github.vatsarishabh22.reviewlens.host.ReviewHosts.kinds.map { it::class.simpleName })
 }

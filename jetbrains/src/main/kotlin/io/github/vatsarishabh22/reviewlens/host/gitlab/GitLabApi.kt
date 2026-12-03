@@ -19,7 +19,7 @@ import java.net.http.HttpRequest
 class GitLabApi(
     val host: String, token: String,
     private val root: String = "https://$host",
-    http: HttpClient = HostHttp.ideClient,
+    http: HttpClient? = null,
     tokens: TokenSource? = null,
 ) {
     private val transport = HostHttp(host, token, GitLabDialect, tokens, http)

@@ -17,14 +17,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 @Service(Service.Level.PROJECT)
 class HostViewed internal constructor(
-    private val hostOf: (GitClient) -> ReviewHost?,
+    /** The review's own host ([ReviewHosts.forReview]), the route every call of a review takes. */
+    private val hostFor: (GitClient, ReviewTarget) -> ReviewHost,
     private val pool: (() -> Unit) -> Unit,
     private val warn: (title: String, text: String) -> Unit,
     /** Milliseconds on a clock that never jumps, for how long a call has waited. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     constructor(project: Project) : this(
-        hostOf = ReviewHosts::of,
+        hostFor = ReviewHosts::forReview,
         // one at a time, in click order: a tick and an untick sent close together must reach the host as made
         pool = AppExecutorUtil.createBoundedApplicationPoolExecutor("Review Lens viewed sync", 1).let { serial -> { serial.execute(it) } },
         warn = { title, text -> notify(project, title, text, NotificationType.WARNING) },
@@ -68,10 +69,9 @@ class HostViewed internal constructor(
         val local = View(null, null, Status.LOCAL)
         val number = meta.target.prNumber ?: return meta to local
         if (!meta.target.unit.viewedOnHost) return meta.copy(unsent = null) to local
-        val host = hostOf(git)
         // no host yet, or one that keeps no Viewed: ticks queue for when the review's own host answers
         return runCatching {
-            val sync = ReviewHosts.onRepositoryOf(git, host ?: throw ReviewHosts.notSignedIn(git), meta.target).viewed ?: throw CliException("This host keeps no Viewed checkboxes")
+            val sync = hostFor(git, meta.target).viewed ?: throw CliException("This host keeps no Viewed checkboxes")
             sync.viewedStates(number).let { Synced(it.pullRequestId, sync) to it }
         }.fold(
             onSuccess = { (synced, states) -> syncViewed(meta, states.files, changes) to View(synced, states.files.keys, Status.HOST) },

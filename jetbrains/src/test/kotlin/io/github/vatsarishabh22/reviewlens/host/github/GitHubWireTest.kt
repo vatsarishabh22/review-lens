@@ -44,6 +44,8 @@ class GitHubWireTest {
         assertEquals("a team request names nobody", false, parsePullRequests(list("core"))[1].requested)
         assertEquals(listOf(false, true), listOf(a.fromFork, b.fromFork))
         assertEquals("viewer unknown: nothing waits", false, parsePullRequests(list(null))[1].requested)
+        assertEquals("the list names who it was read as", listOf("me", null), listOf(githubList(list("me"), emptyMap()).viewer, githubList(list(null), emptyMap()).viewer))
+        assertEquals("each PR keeps its commits, unknown when the lookup missed it", listOf(listOf("c1"), null), githubList(list("me"), mapOf(598 to listOf("c1"))).items.take(2).map { it.commits })
         assertEquals("its reason reaches the list", "GitHub did not return this repository", assertThrows(CliException::class.java) { parsePullRequests(json("""{"repository":null}""")) }.message)
     }
 

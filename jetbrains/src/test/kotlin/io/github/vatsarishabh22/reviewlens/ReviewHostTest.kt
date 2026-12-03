@@ -157,11 +157,23 @@ class ReviewHostTest {
     }
 
     @Test
+    fun `the list says who it was read as, and through which tool`() {
+        val dir = Files.createTempDirectory("review-lens-list")
+        check(ProcessBuilder("git", "init", "-q").directory(dir.toFile()).start().waitFor() == 0)
+        val reads = object : ReviewHost by github { override fun openPullRequests() = OpenReviews(emptyList(), viewer = "me") }
+        fun listed(pick: Pick) = ReviewTargets(GitClient(dir), pick = { pick }).list().let { "viewer ${it.viewer}, cli ${it.cli}, account ${it.account}" }
+        assertEquals("viewer me, cli gh, account null", listed(Pick(reads, cli = "gh")))
+        assertEquals("viewer me, cli null, account me", listed(Pick(reads, account = "me")))
+        assertEquals("a list that failed names nobody", "viewer null, cli null, account null",
+            listed(Pick(object : ReviewHost by github { override fun openPullRequests() = throw CliException("offline") }, cli = "gh")))
+    }
+
+    @Test
     fun `a refusal on Review Lens's own account loads once more, whole, from a new pick`() {
         val dir = Files.createTempDirectory("review-lens-list")
         check(ProcessBuilder("git", "init", "-q").directory(dir.toFile()).start().waitFor() == 0)
         val refused = object : ReviewHost by github { override fun openPullRequests() = throw CliException("Bad credentials", refused = true) }
-        val works = object : ReviewHost by github { override fun openPullRequests() = emptyList<PullRequest>() }
+        val works = object : ReviewHost by github { override fun openPullRequests() = OpenReviews(emptyList()) }
         fun listed(again: Pick): String {
             var picks = 0
             val l = ReviewTargets(GitClient(dir), pick = { if (picks++ == 0) Pick(refused, signIn = "github.com", account = "me") else again }).list()
@@ -187,9 +199,23 @@ class ReviewHostTest {
     }
 
     @Test
-    fun `Sign out is greyed, saying where, while an open project reviews`() {
-        assertEquals("Sign out of me" to true, io.github.vatsarishabh22.reviewlens.ui.PrListView.signOutItem("me", null))
-        assertEquals("Sign out of me (exit the review in shop first)" to false, io.github.vatsarishabh22.reviewlens.ui.PrListView.signOutItem("me", "shop"))
+    fun `the row names Review Lens's own account always, else whoever the list was read as, else nothing`() {
+        val rows = listOf(null, "me").flatMap { own -> listOf(null, "viewer").map { v -> "${own ?: "-"} ${v ?: "-"} -> ${io.github.vatsarishabh22.reviewlens.ui.PrListView.rowAccount(own, v, "gh".takeIf { own == null })}" } }
+        assertEquals(listOf("- - -> null", "- viewer -> (viewer, gh)", "me - -> (me, null)", "me viewer -> (me, null)"), rows)
+    }
+
+    @Test
+    fun `the account menu signs out only Review Lens's own sign-in, greyed while an open project reviews`() {
+        val rows = listOf(null, "gh", "glab").flatMap { cli -> listOf(null, "shop").map { r ->
+            io.github.vatsarishabh22.reviewlens.ui.PrListView.accountItem("me", cli, r).let { (text, on) -> "${cli ?: "own"} ${r ?: "idle"} -> $text ${if (on) "[on]" else "[off]"}" } } }
+        assertEquals(listOf(
+            "own idle -> Sign out of me [on]",
+            "own shop -> Sign out of me (exit the review in shop first) [off]",
+            "gh idle -> me is gh's sign-in: sign out with gh auth logout [off]",
+            "gh shop -> me is gh's sign-in: sign out with gh auth logout [off]",
+            "glab idle -> me is glab's sign-in: sign out with glab auth logout [off]",
+            "glab shop -> me is glab's sign-in: sign out with glab auth logout [off]",
+        ), rows)
     }
 
     @Test

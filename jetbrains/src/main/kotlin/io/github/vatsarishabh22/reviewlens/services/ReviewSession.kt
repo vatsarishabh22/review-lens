@@ -53,7 +53,7 @@ class ReviewSession(val git: GitClient, private val host: (ReviewTarget) -> Revi
     fun current(target: ReviewTarget): Pair<ReviewTarget, StackParent?> {
         val n = target.prNumber ?: return target to null
         val store = StackStore(git)
-        return runCatching { host(target).let { it.repository to it.openPullRequests() } }
+        return runCatching { host(target).let { it.repository to it.openPullRequests().items } }
             .map { (repository, prs) -> rebased(target, prs) to store.observe(prs, repository)[n] }
             .getOrElse { target to store.parentsIn(ReviewHosts.repositoryOf(git, target))[n]?.let { StackParent(it.number, onBranch = it.onBranch) } }
     }

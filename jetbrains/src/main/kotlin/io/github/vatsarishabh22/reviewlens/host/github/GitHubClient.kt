@@ -37,14 +37,11 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
      * them. Their commits come from a second call run alongside (1.4 to 1.8 s for 22 PRs, measured); when it fails the
      * list shows no stacks.
      */
-    override fun openPullRequests(): List<PullRequest> {
+    override fun openPullRequests(): OpenReviews {
         val commits = ApplicationManager.getApplication().executeOnPooledThread<Map<Int, List<String>>> {
             runCatching { parseCommitIds(read(COMMIT_IDS_QUERY, here)) }.getOrNull().orEmpty()
         }
-        val prs = parsePullRequests(read(PULL_REQUESTS_QUERY, here))
-        val ids = commits.get()
-        // a failed lookup, or a PR it didn't list, leaves the commits unknown: never "no commits", which reads as "no parent"
-        return prs.map { it.copy(commits = ids[it.number]) }
+        return githubList(read(PULL_REQUESTS_QUERY, here), commits.get())
     }
 
     /**

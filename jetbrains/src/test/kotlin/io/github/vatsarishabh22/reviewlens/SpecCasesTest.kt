@@ -112,10 +112,10 @@ class SpecCasesTest(private val rule: String) {
             "github/checks" to { g -> tree(summarizeChecks(g["contexts"].asJsonArray).text) },
             "gitlab/list-answer" to { g ->
                 fun data(key: String) = g[key]?.takeIf { it.isJsonObject }?.asJsonObject
-                runCatching { parseMergeRequests(data("list")!!, data("commits"), data("counts"), data("reviewers")) }.fold({ mrs ->
-                    PRETTY.toJsonTree(mrs.map { linkedMapOf("number" to it.number, "title" to it.title, "head" to it.head, "headSha" to it.headSha, "base" to it.base,
+                runCatching { gitlabList(data("list")!!, data("commits"), data("counts"), data("reviewers")) }.fold({ read ->
+                    PRETTY.toJsonTree(linkedMapOf("viewer" to read.viewer, "reviews" to read.items.map { linkedMapOf("number" to it.number, "title" to it.title, "head" to it.head, "headSha" to it.headSha, "base" to it.base,
                         "author" to it.author.login, "name" to it.author.name, "requested" to it.requested, "commits" to it.commits,
-                        "additions" to it.additions, "deletions" to it.deletions, "changedFiles" to it.changedFiles, "fromFork" to it.fromFork) })
+                        "additions" to it.additions, "deletions" to it.deletions, "changedFiles" to it.changedFiles, "fromFork" to it.fromFork) }))
                 }, { JsonObject().apply { addProperty("refused", it.message) } })
             },
             "gitlab/refusal" to { g -> tree(gitlabRefusal(g.str("body")!!)) },

@@ -72,7 +72,7 @@ class PrListView(
         border = JBUI.Borders.empty(6, 12, 0, 12); cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
     }
     private var switchRows: List<SwitchRow> = emptyList()
-    /** "Reviewing as <account> ▾": Review Lens's own sign-in, with Sign out (spec/gitlab.md, Signing in). */
+    /** "Reviewing as <account> ▾": whoever the list was read as; Sign out only for Review Lens's own (spec/gitlab.md, Signing in). */
     private val accountName = JBLabel().apply { font = JBFont.small().asBold() }
     // a borderless button, as the repository line, so the keyboard reaches Sign out too
     private val accountLine = object : JButton() {
@@ -83,7 +83,7 @@ class PrListView(
         isContentAreaFilled = false; isBorderPainted = false; isVisible = false
         border = JBUI.Borders.empty(6, 12, 0, 12); cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
     }
-    private var signedIn: Pair<String, String>? = null
+    private var signedIn: Reviewer? = null
     private var listed: String? = null
 
     init {
@@ -138,9 +138,9 @@ class PrListView(
         what?.let { repoWhat.text = "$it ▾"; repoName.text = listing.listed; repoLine.toolTipText = listing.listed
             repoLine.accessibleContext.accessibleName = "${repoWhat.text} ${listing.listed}" }
         signInCard.offer(listing.signIn, listing.account, listing.unit)
-        signedIn = listing.host?.let { host -> listing.account?.let { host.server to it } }
+        signedIn = listing.host?.let { host -> rowAccount(listing.account, listing.viewer, listing.cli)?.let { (login, tool) -> Reviewer(host.server, login, tool) } }
         accountLine.isVisible = signedIn != null
-        accountName.text = signedIn?.second.orEmpty()
+        accountName.text = signedIn?.login.orEmpty()
         accountLine.accessibleContext.accessibleName = "Reviewing as ${accountName.text}"
         // the card says why branches stand in; a reason it doesn't carry (an old gh) still shows
         fallbackNote.isVisible = listing.branchesOnly && (listing.signIn == null || listing.why != null)
@@ -173,8 +173,8 @@ class PrListView(
 
     /** "Signed in to <server>": Sign out, greyed while an open project reviews (its review keeps its account). */
     private fun accountPopup() {
-        val (server, login) = signedIn ?: return
-        val (item, enabled) = signOutItem(login, reviewing())
+        val (server, login, cli) = signedIn ?: return
+        val (item, enabled) = accountItem(login, cli, reviewing())
         JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<String>("Signed in to $server", listOf(item)) {
             override fun isSelectable(value: String) = enabled
             override fun onChosen(selectedValue: String, finalChoice: Boolean): PopupStep<*>? {
@@ -184,10 +184,26 @@ class PrListView(
         }).showUnderneathOf(accountLine)
     }
 
+    /** Who the list was read as on [server]; [cli], the tool whose sign-in it is (null: Review Lens's own). */
+    private data class Reviewer(val server: String, val login: String, val cli: String?)
+
     companion object {
-        /** The Sign out item and whether it can be picked: greyed, saying where, while [reviewing] names an open project in review. */
-        fun signOutItem(login: String, reviewing: String?): Pair<String, Boolean> =
-            reviewing?.let { "Sign out of $login (exit the review in $it first)" to false } ?: ("Sign out of $login" to true)
+        /**
+         * Who the row names, and the tool whose sign-in it is (null: Review Lens's own): Review Lens's own [account] always, so
+         * Sign out stays reachable when the list fails; else the [viewer] the list was read as, through [cli]; else no row.
+         */
+        fun rowAccount(account: String?, viewer: String?, cli: String?): Pair<String, String?>? =
+            account?.let { it to null } ?: viewer?.let { it to cli }
+
+        /**
+         * The account menu's item and whether it can be picked: another tool's sign-in says how to sign out of it there,
+         * never here; Review Lens's own is Sign out, greyed, saying where, while [reviewing] names an open project in review.
+         */
+        fun accountItem(login: String, cli: String?, reviewing: String?): Pair<String, Boolean> = when {
+            cli != null -> "$login is $cli's sign-in: sign out with $cli auth logout" to false
+            reviewing != null -> "Sign out of $login (exit the review in $reviewing first)" to false
+            else -> "Sign out of $login" to true
+        }
     }
 
     /** "Pull requests from": [switchRows], a tick on the listed one; a greyed row can't be picked, the popup staying open, as in the prototype. */

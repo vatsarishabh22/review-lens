@@ -56,7 +56,7 @@ object GitLabKind : HostKind {
             return if (none.signIn != null) none.copy(why = noTokenWhy(e).takeIf { (e as? CliException)?.timedOut == true }) else Pick(null, noTokenWhy(e))
         } ?: return if (none.signIn != null) none else Pick(null, "Sign in to GitLab with glab auth login")
         val project = git.originUrl()?.let(::remotePath) ?: return Pick(null)
-        return Pick(GitLabClient(GitLabApi(server, token, tokens = tokens), project), signIn = none.signIn, account = own?.login)
+        return Pick(GitLabClient(GitLabApi(server, token, tokens = tokens), project), signIn = none.signIn, account = own?.login, cli = "glab".takeIf { own == null })
     }
 
     /** Why glab gave no token: not installed, or stuck on a prompt; else its own words. */

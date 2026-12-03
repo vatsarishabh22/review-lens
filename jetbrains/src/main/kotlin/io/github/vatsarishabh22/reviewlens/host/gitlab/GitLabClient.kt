@@ -26,10 +26,10 @@ class GitLabClient(private val api: GitLabApi, private val project: String) : Re
      * Open MRs from four reads run alongside; a failed commits, counts or reviewers read leaves its part unknown, and only the
      * MRs' own read fails the list (16 reads at once answered 200 all 32 times, measured, so no read waits for another).
      */
-    override fun openPullRequests(): List<PullRequest> {
+    override fun openPullRequests(): OpenReviews {
         val pool = ApplicationManager.getApplication()
         val (commits, counts, reviewers) = listOf(COMMIT_IDS_QUERY, COUNTS_QUERY, REVIEWERS_QUERY).map { q -> pool.executeOnPooledThread<JsonObject?> { runCatching { read(q) }.getOrNull() } }
-        return parseMergeRequests(read(MERGE_REQUESTS_QUERY), commits.get(), counts.get(), reviewers.get())
+        return gitlabList(read(MERGE_REQUESTS_QUERY), commits.get(), counts.get(), reviewers.get())
     }
 
     /**
