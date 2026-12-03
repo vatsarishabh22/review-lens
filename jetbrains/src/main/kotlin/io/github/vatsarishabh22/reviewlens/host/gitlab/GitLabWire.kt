@@ -12,11 +12,11 @@ import io.github.vatsarishabh22.reviewlens.core.*
 private const val OPEN = "project(fullPath:\$p){mergeRequests(state:opened,first:100){nodes{iid"
 
 /** The open MRs. */
-internal const val MERGE_REQUESTS_QUERY = "query(\$p:ID!){$OPEN title description updatedAt sourceBranch targetBranch diffHeadSha " +
+internal const val MERGE_REQUESTS_QUERY = "query(\$p:ID!){currentUser{username} $OPEN title description updatedAt sourceBranch targetBranch diffHeadSha " +
     "sourceProjectId targetProjectId author{username name}}}}}"
 
-/** Who is asking, and each MR's reviewers with their state: which wait on the viewer. */
-internal const val REVIEWERS_QUERY = "query(\$p:ID!){currentUser{username} $OPEN reviewers{nodes{username mergeRequestInteraction{reviewState}}}}}}}"
+/** Each MR's reviewers with their state: which wait on the viewer (the MRs' own read names who is asking). */
+internal const val REVIEWERS_QUERY = "query(\$p:ID!){$OPEN reviewers{nodes{username mergeRequestInteraction{reviewState}}}}}}}"
 
 /** Each open MR's commits, newest first as GitLab gives them. ponytail: the last 100, as on GitHub; a parent further back is missed. */
 internal const val COMMIT_IDS_QUERY = "query(\$p:ID!){$OPEN commits(first:100){nodes{sha}}}}}}"
@@ -30,7 +30,7 @@ internal const val COUNTS_QUERY = "query(\$p:ID!){$OPEN diffStatsSummary{additio
  * computes its diff) takes its newest commit, and with neither it is left out: nothing to review or stack on yet.
  */
 fun parseMergeRequests(list: JsonObject, commits: JsonObject?, counts: JsonObject?, reviewers: JsonObject?): List<PullRequest> {
-    val viewer = reviewers?.obj("currentUser")?.str("username")
+    val viewer = gitlabViewer(list)
     val waiting = byIid(reviewers) { mr ->
         // still owed: added or asked again, or a draft of theirs exists (measured)
         mr.obj("reviewers")?.nodes().orEmpty().any { r -> r.str("username") == viewer && r.obj("mergeRequestInteraction")?.str("reviewState") in setOf("UNREVIEWED", "REVIEW_STARTED") }
@@ -81,6 +81,13 @@ private fun JsonElement?.text(): String? = when {
 
 /** A connection's `nodes`, each an object. */
 private fun JsonObject.nodes(): List<JsonObject> = get("nodes")?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asJsonObject }.orEmpty()
+/** The list reads as the list, and who they were answered as ([gitlabViewer]). */
+fun gitlabList(list: JsonObject, commits: JsonObject?, counts: JsonObject?, reviewers: JsonObject?): OpenReviews =
+    OpenReviews(parseMergeRequests(list, commits, counts, reviewers), gitlabViewer(list))
+
+/** Who the list was answered as: GitLab's `currentUser{username}`, on the MRs' own read, the one read that can fail the list. */
+private fun gitlabViewer(list: JsonObject): String? = list.obj("currentUser")?.str("username")
+
 private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
 private fun JsonObject.str(key: String) = get(key)?.takeUnless(JsonElement::isJsonNull)?.asString
 private fun JsonObject.int(key: String) = get(key)?.takeUnless(JsonElement::isJsonNull)?.asInt

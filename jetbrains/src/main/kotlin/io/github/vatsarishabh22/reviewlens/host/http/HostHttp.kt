@@ -48,8 +48,10 @@ class HostHttp(
     private val host: String, token: String,
     private val dialect: HostDialect,
     private val tokens: TokenSource? = null,
-    private val http: HttpClient = ideClient,
+    /** A test's client; null is the IDE's ([ideClient]), taken at the first call, as it needs the IDE running. */
+    client: HttpClient? = null,
 ) {
+    private val http by lazy { client ?: ideClient }
     @Volatile private var token = token
     private val renewing = Any()
 

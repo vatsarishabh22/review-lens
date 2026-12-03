@@ -10,7 +10,9 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
                 /** The server when Review Lens can sign in to it itself (spec/gitlab.md, Signing in): the card is offered with no host, or when the host refuses the token. */
                 val signIn: String? = null,
                 /** The account Review Lens signed in as on this server: the one reviewing, or, with no host, the one to sign in as again. */
-                val account: String? = null)
+                val account: String? = null,
+                /** The tool whose sign-in [host] uses (gh, glab); null for Review Lens's own, the only one it can sign out of. */
+                val cli: String? = null)
 
 /**
  * One kind of code host (GitHub; GitLab next): the picker asks each registered kind in turn whether it [claims] origin's

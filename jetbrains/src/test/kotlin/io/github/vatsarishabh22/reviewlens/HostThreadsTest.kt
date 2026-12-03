@@ -26,7 +26,7 @@ class HostThreadsTest {
     // a host that records each call and what the views were told meanwhile
     private val host = object : ReviewHost, ThreadSync, FinishSync {
         override val name = "TestHost"
-        override fun openPullRequests() = emptyList<PullRequest>()
+        override fun openPullRequests() = OpenReviews(emptyList())
         override fun headRef(number: Int) = ""
         override val repository = "acme/shop"
         override val server = "github.com"

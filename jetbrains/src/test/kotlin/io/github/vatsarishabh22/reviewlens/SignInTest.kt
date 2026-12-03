@@ -193,6 +193,20 @@ class SignInTest {
     private val nowhere = GitClient(java.nio.file.Path.of("/nonexistent-review-lens-test"))
 
     @Test
+    fun `a host from gh or glab names that tool, one from Review Lens's own sign-in names none`() {
+        val dir = java.nio.file.Files.createTempDirectory("review-lens-kind")
+        for (c in listOf(listOf("git", "init", "-q"), listOf("git", "remote", "add", "origin", "git@gitlab.com:me/shop.git"))) check(ProcessBuilder(c).directory(dir.toFile()).start().waitFor() == 0)
+        val git = GitClient(dir)
+        val cli = { object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
+        val vault = MapVault().also { signedIn(it) }
+        val remotes = listOf(Remote("origin", "git@github.com:me/shop.git"))
+        fun gh(own: () -> OwnAccount?) = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(git, "github.com", remotes, false, own, cli).let { "${it.host != null} ${it.cli} ${it.account}" }
+        fun gl(own: () -> OwnAccount?) = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.com", own, cli).let { "${it.host != null} ${it.cli} ${it.account}" }
+        assertEquals(listOf("true gh null", "true null octo", "true glab null"),
+            listOf(gh { null }, gh { ownAccount("github.com", Accounts(vault)) }, gl { null }))
+    }
+
+    @Test
     fun `an own account whose pair is gone gets the card naming it, and gh or glab are never asked`() {
         var asked = 0
         val cli = { asked++; object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
@@ -304,6 +318,7 @@ class SignInTest {
         var asked = 0
         val cli = { asked++; object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
         val gh = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, { ownAccount("github.com", accounts) }, cli)
+        assertEquals("a pick with no host names no tool", null, gh.cli)
         val gl = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", { ownAccount("gitlab.com", accounts) }, cli)
         assertEquals("no host, no card, keychain said, cli asked 0", "${if (gh.host == null && gl.host == null) "no host" else "host"}, ${if (gh.signIn == null && gl.signIn == null) "no card" else "card"}, ${if (gh.why == e.message && gl.why?.contains("keychain") == true) "keychain said" else "${gh.why} / ${gl.why}"}, cli asked $asked")
         stuck.release.countDown()

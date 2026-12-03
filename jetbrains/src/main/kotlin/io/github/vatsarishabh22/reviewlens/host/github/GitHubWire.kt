@@ -26,11 +26,21 @@ internal const val PULL_REQUESTS_QUERY = "query(\$owner:String!,\$name:String!){
     "author{login ...on User{name}} body additions deletions changedFiles updatedAt reviewRequests(first:100){nodes{requestedReviewer{...on User{login} ...on Bot{login}}}} isCrossRepository}}}}"
 
 /**
+ * [PULL_REQUESTS_QUERY]'s answer as the list, each PR with its [commits] (a failed lookup, or a PR it didn't list, leaves
+ * them unknown: never "no commits", which reads as "no parent"), and who it was answered as.
+ */
+fun githubList(data: JsonObject, commits: Map<Int, List<String>>): OpenReviews =
+    OpenReviews(parsePullRequests(data).map { it.copy(commits = commits[it.number]) }, githubViewer(data))
+
+/** Who [PULL_REQUESTS_QUERY] was answered as: GitHub's `viewer{login}`. */
+private fun githubViewer(data: JsonObject): String? = data.at("viewer")?.get("login")?.takeUnless { it.isJsonNull }?.asString
+
+/**
  * [PULL_REQUESTS_QUERY]'s answer as [PullRequest]s. A PR waits on the viewer when a review request names them.
  * ponytail: user requests only; a request to one of the viewer's teams lists under "Other open".
  */
 fun parsePullRequests(data: JsonObject): List<PullRequest> {
-    val viewer = data.at("viewer")?.get("login")?.asString
+    val viewer = githubViewer(data)
     val nodes = data.at("repository.pullRequests")?.getAsJsonArray("nodes") ?: throw CliException("GitHub did not return this repository")
     return Gson().fromJson(nodes, Array<GhPullRequest>::class.java).map {
         val author = it.author?.login ?: "ghost" // a deleted account

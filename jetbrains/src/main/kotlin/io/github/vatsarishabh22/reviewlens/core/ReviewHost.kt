@@ -20,7 +20,8 @@ interface ReviewHost {
     /** The full path of the repository every call names (`acme/shop`): the listed one for a list's host, a review's own through [on]. */
     val repository: String
 
-    fun openPullRequests(): List<PullRequest>
+    /** The open reviews, and who the host read them as. */
+    fun openPullRequests(): OpenReviews
 
     /** The refspec source that fetches review [number]'s head (`pull/7/head` on GitHub). */
     fun headRef(number: Int): String
@@ -137,3 +138,6 @@ data class Fork(val origin: String, val parent: String?)
  * listed repository (your pick, or gh's) isn't confirmed as the fork or its parent.
  */
 data class Switch(val fork: Fork? = null, val ghDefault: String? = null, val unconfirmed: Boolean = false)
+
+/** A list read: the open reviews, and the [viewer] the host answered as (its login), null when it named nobody. */
+data class OpenReviews(val items: List<PullRequest>, val viewer: String? = null)

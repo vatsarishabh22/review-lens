@@ -1,6 +1,7 @@
 package io.github.vatsarishabh22.reviewlens
 
 import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
 import io.github.vatsarishabh22.reviewlens.host.noHost
 import io.github.vatsarishabh22.reviewlens.services.*
 import org.junit.Assert.assertEquals
@@ -30,7 +31,7 @@ class HostViewedTest {
     private fun host(viewed: ViewedSync?): ReviewHost = object : ReviewHost {
         override fun on(repository: String): ReviewHost = also { asked += repository }
         override val name = "TestHost"
-        override fun openPullRequests() = emptyList<PullRequest>()
+        override fun openPullRequests() = OpenReviews(emptyList())
         override fun headRef(number: Int) = ""
         override val repository = "acme/shop"
         override val server = "github.com"
@@ -75,13 +76,13 @@ class HostViewedTest {
     @Test
     fun `a refused sync says GitHub's reason, an unreachable one says the ticks go later`() {
         val said = mutableListOf<String>()
-        fun failing(e: CliException) = HostViewed({ host(object : ViewedSync by viewedSync { override fun viewedStates(number: Int) = throw e }) }, { it() }, { t, x -> said += "$t | $x" })
+        fun failing(e: CliException) = HostViewed(review(host(object : ViewedSync by viewedSync { override fun viewedStates(number: Int) = throw e })), { it() }, { t, x -> said += "$t | $x" })
             .fold(git, pr, listOf(a, b))
         failing(CliException("Could not resolve to a repository with the name 'acme/shop'."))
         failing(CliException("Can't reach github.com", unsent = true))
         failing(CliException("GitHub didn't answer in 20 s", timedOut = true))
         failing(noHost("Update gh to 2.17 or later to reach GitHub"))
-        HostViewed({ host(object : ViewedSync by viewedSync { override fun viewedStates(number: Int) = throw IllegalArgumentException("GitHub did not return this pull request") }) },
+        HostViewed(review(host(object : ViewedSync by viewedSync { override fun viewedStates(number: Int) = throw IllegalArgumentException("GitHub did not return this pull request") })),
             { it() }, { t, x -> said += "$t | $x" }).fold(git, pr, listOf(a, b))
         assertEquals(listOf("your code host didn't take your viewed ticks | Could not resolve to a repository with the name 'acme/shop'. They are kept on this laptop.",
             "Can't reach your code host right now | Can't reach github.com. Your viewed ticks are kept on this laptop and sent when your code host is back.",
@@ -93,11 +94,13 @@ class HostViewedTest {
     /** A load that is the newest: what the host said is kept at once. */
     private fun HostViewed.fold(git: GitClient, meta: ReviewMeta, changes: List<FileChange>) = answer(git, meta, changes).let { (folded, view) -> adopt(view); folded }
 
-    private fun synced(host: ReviewHost?) = HostViewed({ host }, { it() }, { title, _ -> warned += title })
+    private fun synced(host: ReviewHost?) = HostViewed(review(host), { it() }, { title, _ -> warned += title })
     /** Calls held back until the test lets them go, as a slow host keeps them. */
     private val held = mutableListOf<() -> Unit>()
     private var now = 0L
-    private fun slow(host: ReviewHost?) = HostViewed({ host }, { held += it }, { title, _ -> warned += title }, { now })
+    private fun slow(host: ReviewHost?) = HostViewed(review(host), { held += it }, { title, _ -> warned += title }, { now })
+    /** The review's route as ReviewHosts.forReview takes it, over [host] as the pick (null: not signed in). */
+    private fun review(host: ReviewHost?): (GitClient, ReviewTarget) -> ReviewHost = { git, target -> ReviewHosts.onRepositoryOf(git, host ?: throw ReviewHosts.notSignedIn(git), target) }
     private val a = FileChange("a.kt", null, 'M', "a2", 1, 0)
     private val b = FileChange("b.kt", null, 'M', "b2", 1, 0)
     private val c = FileChange("c.kt", null, 'M', "c2", 1, 0)
