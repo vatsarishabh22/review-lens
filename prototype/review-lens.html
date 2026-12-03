@@ -392,6 +392,11 @@ div.cm-row .jump { text-align: left; }
 .acct-pop .item .who { font-size: 11px; color: var(--muted); }
 .acct-pop .item:disabled { opacity: .55; cursor: default; background: none; }
 .acct-pop .why { padding: 4px 10px 6px; }
+.rules table.events td { font-size: 12px; }
+.acct-btn.lost { color: var(--warn, #b26a00); background: color-mix(in srgb, #f0a020 14%, transparent); }
+.acct-btn.just { background: color-mix(in srgb, var(--accent) 18%, transparent); transition: background 1s; }
+.rb:disabled { opacity: .5; cursor: default; }
+.paused-signin .detail.signin { padding: 0 10px; }
 .acct-pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 .signin { padding-top: 10px; }
 .limit { display: flex; gap: 8px; align-items: center; margin: 0 10px 8px; padding: 6px 10px; border-radius: 6px; background: var(--review); border: 1px solid var(--review-line); }
@@ -428,7 +433,7 @@ div.cm-row .jump { text-align: left; }
 .statusbar { display: flex; align-items: center; gap: 14px; padding: 0 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .statusbar .grow { flex: 1; }
 .statusbar .rv { color: var(--review-fg); background: var(--review); padding: 0 8px; border-radius: 4px; }
-.toast { position: absolute; right: 16px; bottom: 40px; z-index: 30; width: 360px; background: var(--win); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 12px 14px; display: grid; grid-template-columns: 18px 1fr; gap: 4px 10px; animation: rise .25s ease; }
+.toast { position: fixed; right: 24px; bottom: 24px; z-index: 30; width: 360px; background: var(--win); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 12px 14px; display: grid; grid-template-columns: 18px 1fr; gap: 4px 10px; animation: rise .25s ease; }
 .toast b { font-weight: 600; }
 .toast .ic { color: var(--ok); grid-row: span 2; margin-top: 1px; }
 .toast.err .ic { color: #fff; background: var(--del-fg); border-radius: 50%; width: 16px; height: 16px; display: grid; place-items: center; font-weight: 700; font-size: 11px; }
@@ -461,7 +466,8 @@ div.cm-row .jump { text-align: left; }
       <option value="coHttps">https://git.acme.dev (company, answers)</option><option value="coSilent">https://git.acme.dev (company, silent)</option>
       <option value="none">no remote</option><option value="notgit">not a Git repository</option></select></label>
     <label class="chip-btn" title="Tokens Review Lens can already use">Signed in <select id="opt-signed">
-      <option value="cli" selected>gh / glab, both accounts</option><option value="other">gh, example-login only</option><option value="rl">Review Lens, git's account</option><option value="none">nothing</option></select></label>
+      <option value="cli" selected>gh / glab, both accounts</option><option value="other">gh, example-login only</option><option value="rl">Review Lens, git's account</option><option value="both">Review Lens + gh (gh holds both accounts)</option><option value="none">nothing</option></select></label>
+    <button class="chip-btn" id="opt-gone" title="The account this repository is reviewed as is signed out in another window, or its sign-in ended, without a click here">Account signed out elsewhere</button>
     <label class="chip-btn" title="Is origin a fork? Its PRs then live on the parent">Fork <select id="opt-fork">
       <option value="no" selected>origin isn't a fork</option><option value="yes">fork, parent public</option><option value="gone">fork, parent can't be read</option><option value="third">fork, gh set-default names its grandparent</option><option value="failed">fork, lookup gets no answer</option></select></label>
     <label class="chip-btn" title="What example-login may do on origin (vatsarishabh22 can always push)">example-login here <select id="opt-v4">
@@ -682,7 +688,8 @@ function resolve(s, dry) {
   Object.assign(s, { noRemote: !o, notGit: s.origin === "notgit", self: !!o?.self, gl: o?.kind === "GitLab" && !o?.self, expect: o?.who || null, by: o?.by || null,
     tokenKind: saved || (o?.self && o.kind === "GitLab" ? "gitlab" : null), probe: o?.self ? (saved || (o.probe ? "asking" : "gitlab")) : null, lost: null });
   const cli = s.gl ? [{ login: "vatsarishabh22", via: "From your glab sign-in" }] : [{ login: "vatsarishabh22", via: "From your gh sign-in" }, { login: "example-login", via: "From your gh sign-in" }];
-  s.tokens = !o ? [] : s.signed === "cli" && !o.self ? cli : s.signed === "other" && !o.self && !s.gl ? [{ login: "example-login", via: "From your gh sign-in" }]
+  s.tokens = !o ? [] : s.signed === "both" && !o.self && s.gl ? [{ login: "vatsarishabh22", via: "Signed in with Review Lens" }, { login: "vatsarishabh22", via: "From your glab sign-in" }]
+    : s.signed === "both" && !o.self && !s.gl ? [{ login: "vatsarishabh22", via: "Signed in with Review Lens" }, { login: "example-login", via: "From your gh sign-in" }, { login: "vatsarishabh22", via: "From your gh sign-in" }] : s.signed === "cli" && !o.self ? cli : s.signed === "other" && !o.self && !s.gl ? [{ login: "example-login", via: "From your gh sign-in" }]
     : s.signed === "rl" ? [{ login: o.who || (o.self ? "rishabh" : "vatsarishabh22"), via: "Signed in with Review Lens" }] : [];
   s.ended = !dry && s.signed === "rl" && !o?.self && document.getElementById("opt-ended").checked ? s.tokens[0]?.login : null;
   if (s.ended) s.tokens = [];
@@ -695,9 +702,11 @@ function resolve(s, dry) {
 function decide(s, dry) {
   if (!ORIGINS[s.origin]) { s.auth = "out"; return s; }
   Object.assign(s, { gitBlind: false, choices: null, lost: null });
-  const seeing = s.tokens.filter(t => sees(s, t.login)), pushing = seeing.filter(t => pushes(s, t.login));
+  const seeing = accountsOf(s.tokens).filter(t => sees(s, t.login)), pushing = seeing.filter(t => pushes(s, t.login));
   const kept = REMEMBERED[s.origin] && s.tokens.find(t => t.login === REMEMBERED[s.origin]);
   const mine = s.expect && seeing.find(t => t.login === s.expect);
+  // remembered for this repository, signed out without a click here: held with a card, never passed over
+  if (REMEMBERED[s.origin] && !kept) { Object.assign(s, { auth: "gone", goneAs: REMEMBERED[s.origin], account: (mine || seeing[0])?.login || null }); return s; }
   if (kept && seeing.includes(kept)) Object.assign(s, { auth: "in", account: kept.login, why: "picked" });
   else if (mine) Object.assign(s, { auth: "in", account: mine.login, why: "git" });
   else if (!s.expect && seeing.length === 1) Object.assign(s, { auth: "in", account: seeing[0].login, why: "only" });
@@ -713,6 +722,8 @@ function decide(s, dry) {
   return s;
 }
 const blank = fresh;
+// the accounts behind the sign-ins, one per login: two sign-ins for one login (Review Lens and gh) are one account to pick
+const accountsOf = tokens => tokens.filter((t, i) => tokens.findIndex(u => u.login === t.login) === i);
 // your pick per repository (here: per sample origin), kept across Reset as Review Lens keeps it in the repository's state
 const REMEMBERED = {};
 // a company server's kind, saved with its token (the token card's choice)
@@ -748,7 +759,8 @@ function status() {
   // the count is GitHub's (files it un-marked), asked after the list shows: until it answers the pill says only that
   // commits came; a push that changed none of your viewed files (a rebase) isn't news
   if (S.pushed && started() && !(S.counted && Object.keys(S.viewed).length && !changedSince().length)) return { text: S.counted ? `🔄 ${plural(changedSince().length, "file", "files")} changed since your review` : "🔄 New commits since your review", again: true };
-  if (FINAL[S.verdict]) return { text: allViewed() ? `✓ Reviewed · ${S.verdict}` : `✓ ${FINAL[S.verdict]} · ${x}`, done: true };
+  const as = S.verdictAs && S.verdictAs !== acctLogin() ? ` as ${S.verdictAs}` : "";
+  if (FINAL[S.verdict]) return { text: allViewed() ? `✓ Reviewed · ${S.verdict}${as}` : `✓ ${FINAL[S.verdict]}${as} · ${x}`, done: true };
   if (started() && allViewed()) return { text: `✓ Reviewed · ${S.verdict || `${n} of ${n}`}`, done: true };
   if (S.verdict) return { text: `Commented · ${x}`, answered: true };
   if (started()) return { text: `Resume · ${x}` };
@@ -951,11 +963,32 @@ function prDetail() {
     ${action}
     <div><div class="section-label" style="padding:0 0 6px">What to review</div>${scope}</div></div>`;
 }
+// a sign-in started from a review shows where the review is
+function authCard() { return S.mode === "review" && ["code", "mismatch"].includes(S.auth) ? `<div class="paused-signin">${signIn()}</div>` : ""; }
+// where a login's sign-ins come from, and whether Review Lens itself holds one (only that one it can sign out of)
+const SOURCE = { "Signed in with Review Lens": "Review Lens", "Token you pasted": "a pasted token", "From your gh sign-in": "gh", "From your glab sign-in": "glab" };
+const sourcesOf = login => S.tokens.filter(t => t.login === login).map(t => SOURCE[t.via] || t.via);
+const ownHeld = login => S.tokens.some(t => t.login === login && ["Signed in with Review Lens", "Token you pasted"].includes(t.via));
+const lost = () => !!S.lostAs && acctLogin() === S.lostAs;
+// the review's account lost its last sign-in: [by] you (Sign out here) or elsewhere (another window, an ended sign-in)
+function loseAccount(login, by) { S.lostAs = login; S.lostBy = by; }
+// leaving the review settles it for the list: a loss you didn't click keeps the account (its card shows), your own Sign out forgets it
+function settleLost() {
+  if (!S.lostAs) return;
+  if (S.lostBy === "elsewhere") REMEMBERED[S.origin] = S.lostAs; else if (REMEMBERED[S.origin] === S.lostAs) delete REMEMBERED[S.origin];
+  S.lostAs = null; S.lostBy = null; S.waiting = null;
+}
+// one card for "this account has no sign-in", wherever it shows
+function lostCard(login, other, why, extra = "") {
+  return `<div class="card"><b>${esc(login)} isn't signed in</b>
+      <span class="fineprint">You review ${esc(repoOf(S))} as ${esc(login)}. ${why}</span>
+      <div class="btns"><button class="primary" data-act="signin">Sign in again as ${esc(login)}</button>${other ? `<button class="secondary" data-act="acct-use" data-login="${other}">Use ${esc(other)} here</button>` : ""}${extra}</div></div>`;
+}
 function reviewFiles() {
   const files = scopedFiles(), done = viewedCount();
   const head = `<div class="rv-head"><div class="rv-title"><span class="num">#148</span> ${esc(PRS[0].title)}</div>
     <div class="progress"><i style="width:${files.length ? done / files.length * 100 : 0}%"></i></div>
-    <div class="rv-sub"><span>${done} of ${files.length} files viewed</span>${syncLine()}</div>
+    <div class="rv-sub"><span>${done} of ${files.length} files viewed</span>${syncLine()}</div>${authCard()}
     <div class="rv-actions">${endButtons("panel")}</div>
     <div class="seg" role="tablist"><button class="${S.filesView === "pr" ? "on" : ""}" data-act="files-view" data-v="pr">Changed files</button><button class="${S.filesView === "all" ? "on" : ""}" data-act="files-view" data-v="all">Whole project</button><button class="${S.filesView === "comments" ? "on" : ""}" data-act="files-view" data-v="comments">Comments<span class="n">${allComments().length}</span></button></div></div>`;
   if (S.filesView === "all") return head + `<div style="padding:4px 0">${projectTree(true)}</div>`;
@@ -1005,7 +1038,8 @@ function commentsList() {
 }
 // ---------- accounts ----------
 const withLook = t => ({ ...t, ...(LOOK[t.login] || { initials: t.login.slice(0, 2).toUpperCase(), color: "#888" }) });
-const acct = () => withLook(S.tokens.find(t => t.login === S.account) || { login: S.account || "?", via: "" });
+const acctLogin = () => S.mode === "review" && S.revAs ? S.revAs : S.account;
+const acct = () => withLook(S.tokens.find(t => t.login === acctLogin()) || { login: acctLogin() || "?", via: "" });
 const hostName = () => S.self ? SELF : S.gl ? "gitlab.com" : "github.com";
 // a company server's kind: what it answered when asked signed out (spec/gitlab.md, "Picking the host"), or what you set on the token card
 const hostKind = () => S.self ? ({ gitlab: "GitLab", github: "GitHub Enterprise" }[S.tokenKind] || null) : S.gl ? "GitLab" : "GitHub";
@@ -1020,19 +1054,20 @@ const glWords = html => GL_WORDS.reduce((h, [re, to]) => h.replace(re, to), html
 // always on top of the Review panel once signed in: who posts, and why that account
 function acctRow() {
   const a = acct();
-  return `<div class="acct" style="position:relative"><button class="acct-btn" data-act="pop" data-pop="acct" title="${esc(whyOf(S))}">
-    <span class="avatar" style="background:${a.color}">${a.initials}</span>Reviewing as <b>${esc(a.login)}</b> ▾</button>${S.pop === "acct" ? acctPop() : ""}</div>`;
+  const off = S.mode === "review" && lost(), just = S.justAs && Date.now() - S.justAs < 3000 ? " just" : "";
+  const label = S.switching ? `<span class="spin"></span> Switching to <b>${esc(S.switching)}</b>…` : off ? `<b>${esc(a.login)}</b> isn't signed in · choose` : `Reviewing as <b>${esc(a.login)}</b>`;
+  return `<div class="acct" style="position:relative"><button class="acct-btn${off ? " lost" : ""}${just}" data-act="pop" data-pop="acct" title="${esc(whyOf(S))}">
+    <span class="avatar" style="background:${a.color}">${a.initials}</span>${label} ▾</button>${S.pop === "acct" ? acctPop() : ""}</div>`;
 }
 function acctPop() {
-  const inReview = S.mode === "review", list = S.tokens.map(withLook);
-  return `<div class="pop acct-pop"><div class="pop-label">${hostKind()} · ${hostName()}</div>
-    ${list.map(a => { const blind = !sees(S, a.login);
-      return `<button class="item" data-act="acct-use" data-login="${a.login}" ${(inReview || blind) && a.login !== S.account ? "disabled" : ""}>
-      <span class="tick">${a.login === S.account ? "✓" : ""}</span><span><b>${esc(a.login)}</b><div class="who">${blind ? `Can't see ${repoOf(S)}` : esc(a.via)}</div></span></button>`; }).join("")}
-    <div class="why fineprint">${inReview ? "Switch accounts after you exit the review: your drafts and Viewed ticks belong to this one" : esc(whyOf(S))}.</div><hr>
-    ${S.self ? "" : `<button class="item" data-act="add-account" ${inReview ? "disabled" : ""}>Add a ${hostKind()} account…</button>`}
-    <button class="item" data-act="token" ${inReview ? "disabled" : ""}>Use a token…</button>
-    <button class="item" data-act="signout" ${inReview ? "disabled" : ""}>Sign out of ${esc(acct().login)}</button></div>`;
+  const inReview = S.mode === "review", now = acctLogin(), logins = [...new Set(S.tokens.map(t => t.login))];
+  const gone = lost() ? `<button class="item" data-act="signin"><span class="tick">✓</span><span><b>${esc(now)}</b><div class="who">Not signed in · sign in again</div></span></button>` : "";
+  const rows = logins.filter(l => !(lost() && l === now)).map(login => { const blind = !sees(S, login), a = withLook({ login });
+    return `<button class="item" data-act="acct-use" data-login="${login}"><span class="tick">${login === now ? "✓" : ""}</span><span><b>${esc(a.login)}</b><div class="who">${blind ? `Can't see ${repoOf(S)}` : `From ${sourcesOf(login).join(" and ")}`}</div></span></button>`; }).join("");
+  const out = ownHeld(now) ? `<button class="item" data-act="signout"><span class="tick"></span><span>Sign out of Review Lens as ${esc(now)}<div class="who">In every repository${sourcesOf(now).length > 1 ? `; gh's ${esc(now)} stays` : ""}</div></span></button>`
+    : now && !lost() ? (tool => `<div class="why fineprint">${esc(now)} is ${tool}'s sign-in: sign out with ${tool} auth logout.</div>`)(sourcesOf(now)[0]) : "";
+  return `<div class="pop acct-pop"><div class="pop-label">${hostKind()} · ${hostName()}</div>${gone}${rows}
+    <div class="why fineprint">${inReview ? "Switching keeps this review: files viewed at today's version go with the new account, and drafts post as it" : esc(whyOf(S))}.</div>${out ? `<hr>${out}` : ""}</div>`;
 }
 // the switch between a fork's parent and the fork itself, remembered per checkout; gh's choice of a third repository
 // beside them, which forgets the pick; while the lookup gets no answer, only what is listed (greyed) and gh's choice.
@@ -1047,12 +1082,12 @@ function repoPop() {
 // what the panel shows instead of the PR list until an account is picked
 function signIn() {
   const cancel = `<button class="secondary" data-act="signin-cancel">Cancel</button>`;
+  if (S.auth === "gone") return `<div class="detail signin">${lostCard(S.goneAs, S.account, "It was signed out in another window, or its sign-in ended.")}
+    <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
   if (S.auth === "code" && S.codeEnd === "failed") return `<div class="detail signin"><div class="card"><b>Couldn't sign in to GitHub</b>
       <span class="fineprint">GitHub didn't say who signed in (502), so nothing was kept. Approving again takes a new code.</span>
       <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
-  if (S.ended && S.auth !== "code") return `<div class="detail signin"><div class="card"><b>Your sign-in as ${S.ended} ended</b>
-      <span class="fineprint">GitHub no longer takes Review Lens's token for ${S.ended}: it was revoked on github.com, or unused for 6 months. Sign in again as ${S.ended}, or sign out to use ${gl() ? "glab" : "gh"}'s account.</span>
-      <div class="btns"><button class="primary" data-act="signin">Sign in again as ${S.ended}</button><button class="secondary" data-act="ended-signout">Sign out of ${S.ended}</button></div></div>
+  if (S.ended && S.auth !== "code") return `<div class="detail signin">${lostCard(S.ended, null, `GitHub no longer takes Review Lens's token for it: revoked on github.com, or unused for 6 months.`, `<button class="secondary" data-act="ended-signout">Sign out of ${esc(S.ended)}</button>`)}
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
   if (S.auth === "code" && S.codeEnd === "expired") return `<div class="detail signin"><div class="card"><b>The code ran out</b>
       <span class="fineprint">Nobody approved it on github.com in 15 minutes. A new code starts the sign-in again.</span>
@@ -1075,10 +1110,11 @@ function signIn() {
       <span class="fineprint">Needs the ${scope} scope. Kept in your IDE's password store, never in the project. <button class="link" data-act="noop">Create one on ${hostName()}</button></span>
       <div class="btns"><button class="primary" data-act="token-save">Save</button>${cancel}</div></div></div>`;
   }
-  if (S.auth === "mismatch") return `<div class="detail signin"><div class="card"><b>You signed in as ${S.got}, but git connects here as ${S.expect}</b>
-      <span class="fineprint">That sign-in belongs to ${S.got} (the browser was signed in to it, or the token is its). Reviews from Review Lens would come from ${S.got} while git connects as ${S.expect} (${S.by}). Sign in again as ${S.expect}, or review as ${S.got} on purpose.</span>
+  if (S.auth === "mismatch") { const want = S.asked || S.expect, gitSays = want === S.expect;
+    return `<div class="detail signin"><div class="card"><b>You signed in as ${S.got}, not ${want}</b>
+      <span class="fineprint">The browser was signed in to ${S.got}, or the token is its. ${gitSays ? `git connects here as ${want} (${S.by}).` : `You review ${repoOf(S)} as ${want}.`} Sign in again as ${want}, or use ${S.got} on purpose.</span>
       ${!sees(S, S.got) ? `<span class="fineprint">${S.got} can't see ${repoOf(S)} either.</span>` : ""}
-      <div class="btns"><button class="primary" data-act="signin">Sign in again</button>${!sees(S, S.got) ? "" : `<button class="secondary" data-act="anyway">Review as ${S.got} anyway</button>`}</div></div></div>`;
+      <div class="btns"><button class="primary" data-act="signin">Sign in again as ${want}</button>${!sees(S, S.got) ? "" : `<button class="secondary" data-act="anyway">Use ${S.got} here</button>`}</div></div></div>`; }
   if (S.auth === "blind" && S.gitBlind) {
     const ok = S.tokens.find(t => t.login !== S.expect && sees(S, t.login));
     return `<div class="detail signin"><div class="card"><b>${S.expect} can't see ${repoOf(S)}</b>
@@ -1173,7 +1209,8 @@ function submitPop(where) {
   const radio = (i, label, hint) => `<label><input type="radio" name="v" ${v === i ? "checked" : ""}> <span>${label}<small>${hint}</small></span></label>`;
   const waiting = S.checking && !mark; // Submit needs GitHub's latest threads; Mark as reviewed posts nothing, so it never waits
   const go = S.busy === "posting" ? `<button class="primary busy" disabled><span class="spin"></span> ${mark ? "Finishing…" : "Posting…"}</button>`
-    : `<button class="primary" id="finish-go" data-act="submit" ${waiting ? 'disabled title="Waiting for GitHub\'s latest comments"' : ""}>${mark ? "Finish review" : "Submit to GitHub"}</button>`;
+    : !mark && lost() ? `<button class="primary" data-act="signin">Sign in as ${esc(S.lostAs)} to submit</button>`
+    : `<button class="primary" id="finish-go" data-act="submit" ${waiting ? 'disabled title="Waiting for GitHub\'s latest comments"' : ""}>${mark ? "Finish review" : `Submit as ${esc(acctLogin())}`}</button>`;
   return `<div class="pop submit-pop" style="${where}">
     <h3>Finish your review</h3>
     <span class="fineprint">${mark && keepText ? "" : `<span id="posting">${olderScope() && pendingComments() ? (pendingReplies() ? `${plural(pendingReplies(), "reply", "replies")} will be posted with it, as one review.` : "Only your summary and verdict post now.") : pend ? `${drafts()} will be posted with it, as one review.` : "No inline comments yet."}</span> `}${viewedCount()} of ${scopedFiles().length} files viewed.</span>
@@ -1414,7 +1451,7 @@ const grow = t => { t.style.height = "auto"; t.style.height = Math.min(t.scrollH
 
 // ---------- behaviour ----------
 let toastTimer, flashTimer;
-function say(title, sub, acts, kind) { S.toast = [title, sub, acts, kind]; clearTimeout(toastTimer); toastTimer = setTimeout(() => { S.toast = null; render(); }, acts ? 9000 : 4200); }
+function say(title, sub, acts, kind) { S.toast = [title, sub, acts, kind]; clearTimeout(toastTimer); toastTimer = setTimeout(() => { S.toast = null; render(); }, acts || kind ? 9000 : 4200); }
 function openPath(p) { S.open = p; if (!S.tabs.includes(p)) S.tabs = [...S.tabs.slice(-3), p]; S.caret = null; S.hunk = null; S.draft = null; if (file(p) && file(p).status === "D") S.diff = true; }
 function nextUnviewed(dir = 1) {
   const files = scopedFiles(); if (!files.length) return;
@@ -1430,6 +1467,11 @@ function nextUnviewed(dir = 1) {
 // saying it until none is left: a quick answer never shows it, a young call behind an answered one never blinks it off.
 const SENDING = { calls: [], shown: false, chain: Promise.resolve() };
 const sendingPath = p => SENDING.calls.some(c => c.paths.includes(p));
+// a switch's carried ticks, shown going out as the new account (the sync line) before it says synced
+function carry(login, n) {
+  S.justAs = Date.now(); S.carrying = n ? { login, n } : null;
+  setTimeout(() => { S.carrying = null; keepScroll = true; render(); }, 2500); setTimeout(render, 3100);
+}
 function sendTicks(paths) {
   if (!paths.length) return;
   const call = { paths, made: Date.now() };
@@ -1445,6 +1487,8 @@ function sendTicks(paths) {
 function syncLine() {
   // GitLab keeps its Viewed checkboxes in the browser, with no API: ticks stay on this laptop (spec/gitlab.md)
   if (gl()) return '<span title="GitLab has no API for its Viewed checkboxes">Viewed kept on this laptop</span>';
+  if (lost()) { const w = Object.keys(S.waiting || {}).length; return `<span>${w ? `${plural(w, "tick waits", "ticks wait")} for ${esc(S.lostAs)}` : `Ticks wait for ${esc(S.lostAs)}`}</span>`; }
+  if (S.carrying) return `<span class="sending"><span class="spin"></span> Sending ${plural(S.carrying.n, "viewed file", "viewed files")} as ${esc(S.carrying.login)}…</span>`;
   const n = new Set(SENDING.calls.flatMap(c => c.paths)).size;
   return SENDING.shown && n ? `<span class="sending"><span class="spin"></span> Sending ${n} to GitHub…</span>` : "<span>Synced with GitHub</span>";
 }
@@ -1453,7 +1497,7 @@ function syncLine() {
 function toggleViewed(p, fromFile) {
   const was = S.viewed[p] && !S.since[p];
   if (was) delete S.viewed[p]; else { S.viewed[p] = true; delete S.since[p]; }
-  if (!gl()) sendTicks([p]);
+  if (lost()) S.waiting = { ...(S.waiting || {}), [p]: true }; else if (!gl()) sendTicks([p]);
   const unsent = (S.draft || S.replyTo) && S.draftText.trim();
   if (!was && fromFile && p === S.open && !unsent) {
     S.tabs = S.tabs.filter(x => x !== p); S.open = S.tabs.at(-1) ?? null; S.draft = null; S.replyTo = null;
@@ -1466,7 +1510,7 @@ function startReview() {
   const total = S.dirty ? 4 : 3;
   const tick = () => {
     if (S.step < total) { S.step++; render(); setTimeout(tick, 550); return; }
-    S.mode = "review"; S.step = 0; S.tool = "review"; S.tabs = []; S.diff = false;
+    S.mode = "review"; S.step = 0; S.revAs = S.account; S.tool = "review"; S.tabs = []; S.diff = false;
     S.impactBusy = true; setTimeout(() => { S.impactBusy = false; keepScroll = true; render(); }, 1200); // the open file's functions are searched first
     // Returning reviewer: 6 files viewed earlier; the 2 new commits touched config.py and observability.py.
     if (S.resume && !started()) {
@@ -1490,6 +1534,7 @@ function finishReview(what) {
 }
 function exitReview() {
   const pend = pendingCount();
+  if (S.lostAs || S.revAs) { settleLost(); S.revAs = null; S.asked = null; if (["code", "mismatch"].includes(S.auth)) S.auth = "in"; decide(S); }
   S.mode = "normal"; S.tool = "project"; S.panel = "list"; S.tabs = [OWN_FILE.path]; S.open = OWN_FILE.path; S.pop = null; S.diff = false; S.caret = null; S.resume = started();
   say("Back on feat/my-work", (allViewed() ? `All ${scopedFiles().length} files reviewed. ` : "") + (S.dirty ? "Your 3 parked changes are restored." : "Nothing to restore.") + (pend ? ` Your ${drafts()} kept for next time.` : ""));
 }
@@ -1554,14 +1599,14 @@ document.getElementById("ide").addEventListener("click", e => {
     case "unfold": e.stopPropagation(); S.unfold[t.dataset.id] = !S.unfold[t.dataset.id]; keepScroll = true; break;
     case "diff": S.diff = t.dataset.v === "1"; S.hunk = null; break;
     case "viewer": S.unified = !S.unified; break;
-    case "add-account": S.pop = null; S.adding = true; S.authFrom = S.auth; S.auth = "code"; S.approving = false; S.codeEnd = null; break;
     case "use-other": S.got = t.dataset.login; // falls through: reviewing as another account on purpose
-    case "anyway": if (S.pending?.login === S.got && !S.tokens.some(t => t.login === S.got)) S.tokens.push(S.pending); S.pending = null; REMEMBERED[S.origin] = S.got; decide(S); if (S.account !== S.got) break; say(`Reviewing as ${S.got}`, "Remembered for this repository. Change it any time from \"Reviewing as\"."); break;
+    case "anyway": if (S.pending?.login === S.got && !S.tokens.some(t => t.login === S.got)) S.tokens.push(S.pending); S.pending = null; S.asked = null; S.goneAs = null; S.ended = null; REMEMBERED[S.origin] = S.got; decide(S);
+      if (S.mode === "review") { const n = viewedCount(); S.revAs = S.got; S.lostAs = null; S.lostBy = null; S.waiting = null; S.auth = "in"; carry(S.got, n); break; } if (S.account !== S.got) break; say(`Reviewing as ${S.got}`, "Remembered for this repository. Change it any time from \"Reviewing as\"."); break;
     case "signin": S.pop = null; S.pending = null; S.authFrom = S.auth === "code" ? S.authFrom : S.auth; S.auth = "code"; S.approving = false; S.codeEnd = null; break;
     case "token": S.pop = null; S.authFrom = S.auth; S.auth = "token"; S.tokenErr = null; break;
     case "token-kind": S.tokenKind = t.dataset.v; break;
     case "ended-signout": say(`Signed out of ${S.ended}`, "Its token is removed from your IDE's password store."); S.ended = null; decide(S); break;
-    case "signin-cancel": S.pending = null; S.codeEnd = null; S.auth = ["in", "pick", "blind"].includes(S.authFrom) ? S.authFrom : "out"; S.approving = false; S.adding = false; break;
+    case "signin-cancel": S.pending = null; S.codeEnd = null; S.asked = null; S.auth = ["in", "pick", "blind", "gone"].includes(S.authFrom) ? S.authFrom : "out"; S.approving = false; break;
     case "copy-code": say("Code copied", "Paste it on github.com/login/device."); break;
     case "open-browser": S.approving = true; render();
       // the browser approves; Review Lens polls GitHub and picks up the token
@@ -1569,16 +1614,13 @@ document.getElementById("ide").addEventListener("click", e => {
       setTimeout(() => { if (S.auth !== "code") return; S.approving = false;
         const end = document.getElementById("opt-device").value;
         if (end !== "ok") { S.codeEnd = end; render(); return; }
-        S.ended = null;
-        const got = document.getElementById("opt-wrongbrowser").checked ? "example-login" : S.expect || "vatsarishabh22";
+        const asked = S.lostAs || S.goneAs || S.ended || S.expect, got = document.getElementById("opt-wrongbrowser").checked ? (asked === "example-login" ? "vatsarishabh22" : "example-login") : asked || "vatsarishabh22";
         const token = { login: got, via: "Signed in with Review Lens" };
-        if (S.adding) { // a second account: added to the menu, the one you review as stays
-          if (!S.tokens.some(t => t.login === got)) S.tokens.push(token);
-          S.adding = false; S.auth = S.authFrom === "code" ? "in" : S.authFrom;
-          say(`Added ${got}`, `You still review as ${S.account}. Switch from "Reviewing as".`); render(); renderTable(); return;
-        }
-        if (S.expect && got !== S.expect) { S.pending = token; S.auth = "mismatch"; S.got = got; render(); return; }
+        if (asked && got !== asked) { S.pending = token; S.auth = "mismatch"; S.got = got; S.asked = asked; render(); return; }
+        S.ended = null; S.asked = null;
         if (!S.tokens.some(t => t.login === got)) S.tokens.push(token);
+        if (S.lostAs === got) { const waited = Object.keys(S.waiting || {}).length; S.lostAs = null; S.lostBy = null; S.waiting = null; S.auth = "in"; carry(got, waited); say(...said("again", got, waited)); render(); renderTable(); return; }
+        if (S.goneAs === got) S.goneAs = null;
         decide(S); if (S.auth === "in" && S.account === got && !S.expect) S.why = "new";
         if (S.auth === "in") say(`Signed in to GitHub as ${got}`, "Kept in your IDE's password store.");
         render(); renderTable(); }, 2200);
@@ -1590,16 +1632,29 @@ document.getElementById("ide").addEventListener("click", e => {
       if (v.length < 8) { S.tokenErr = `${hostName()} refused that token (401). Check it hasn't expired and has the right scope.`; break; }
       const login = document.getElementById("opt-wrongbrowser").checked && !S.self ? "example-login" : S.expect || (S.self ? "rishabh" : "vatsarishabh22");
       if (S.self) SERVER_KIND[SELF] = S.tokenKind;
-      if (S.expect && login !== S.expect) { S.pending = { login, via: "Token you pasted" }; S.auth = "mismatch"; S.got = login; break; }
+      if (S.expect && login !== S.expect) { S.pending = { login, via: "Token you pasted" }; S.auth = "mismatch"; S.got = login; S.asked = S.expect; break; }
       if (!S.tokens.some(t => t.login === login)) S.tokens.push({ login, via: "Token you pasted" });
       decide(S); if (S.auth === "in" && S.account === login && !S.expect) S.why = "new";
       if (S.auth === "in") say(`Signed in to ${hostName()} as ${acct().login}`, "Kept in your IDE's password store."); break;
     }
     case "acct-pick": S.account = t.dataset.login; break;
     case "pick-go": REMEMBERED[S.origin] = S.account; decide(S); say(`Reviewing ${repoOf(S)} as ${S.account}`, "Remembered for this repository."); break;
-    case "acct-use": S.pop = null; if (t.disabled) break; if (!sees(S, t.dataset.login)) { say(`${t.dataset.login} can't see ${repoOf(S)}`, "Pick an account that can, or sign in with one."); break; }
-      if (t.dataset.login !== S.account) { REMEMBERED[S.origin] = t.dataset.login; decide(S); say(`Reviewing as ${S.account}`, "Remembered for this repository. The list now shows what's waiting on this account."); } break;
-    case "signout": S.pop = null; say(`Signed out of ${acct().login}`, "Its token is removed from your IDE's password store."); S.tokens = S.tokens.filter(t => t.login !== S.account); decide(S); S.panel = "list"; break;
+    case "acct-use": { const login = t.dataset.login; S.pop = null; if (login === acctLogin() && S.auth === "in" && !lost()) break;
+      S.switching = login; render();
+      // the new account reads the repository first: a 404 leaves you where you were, with the host's words
+      setTimeout(() => { S.switching = null;
+        if (!sees(S, login)) { say(...said("blind", login)); render(); return; }
+        if (S.mode === "review") { const n = viewedCount(); S.revAs = login; S.waiting = null; S.lostAs = null; S.lostBy = null; if (["code", "mismatch"].includes(S.auth)) S.auth = "in"; REMEMBERED[S.origin] = login; decide(S); carry(login, n); }
+        else { REMEMBERED[S.origin] = login; S.goneAs = null; decide(S); S.justAs = Date.now(); setTimeout(render, 3100); }
+        render(); renderTable(); }, 800);
+      return; }
+    // Review Lens signs out only its own sign-in, in every repository; gh's sign-in for the same login takes over
+    case "signout": { S.pop = null; const out = acctLogin();
+      S.tokens = S.tokens.filter(t => !(t.login === out && ["Signed in with Review Lens", "Token you pasted"].includes(t.via)));
+      if (S.tokens.some(t => t.login === out)) { say(...said("handover", out)); break; }
+      if (S.mode === "review") { loseAccount(out, "you"); say(...said("signout-review", out)); break; }
+      if (REMEMBERED[S.origin] === out) delete REMEMBERED[S.origin];
+      decide(S); S.panel = "list"; say(...said("signout", out)); break; }
     case "noop": break;
     case "repo-use": S.pop = null; if (t.disabled) break;
       if (t.dataset.v === "third") delete LISTED[S.origin]; else LISTED[S.origin] = t.dataset.v;
@@ -1700,7 +1755,7 @@ function submitReview() {
         Object.values(S.comments).forEach(o => Object.values(o).flat().forEach(c => c.pending = false));
         Object.entries(S.replies).forEach(([id, list]) => S.threads.find(x => x.id === +id).replies.push(...list.map(text => ({ who: "me", text }))));
         S.replies = {};
-        S.verdict = ["commented", "approved", "changes requested"][picked] || "commented"; S.submitted = true;
+        S.verdict = ["commented", "approved", "changes requested"][picked] || "commented"; S.verdictAs = acctLogin(); S.submitted = true;
       }
       finishReview(mark ? "Marked as reviewed. Nothing was posted to GitHub."
         : `${S.verdict === "approved" ? "Approved" : S.verdict === "commented" ? "Commented" : "Requested changes"} on GitHub${pend ? ` with ${posting}` : ""}.`);
@@ -1726,20 +1781,42 @@ document.getElementById("opt-reset").addEventListener("click", () => { for (cons
 document.querySelectorAll('input[name="stack"]').forEach(r => r.addEventListener("change", () => { S.stack = stackMode(); stackFresh = true; if (S.scope !== "since") { S.scope = "all"; S.picked = new Set(); } render(); }));
 // the GitLab chips turn the GitLab repository on, as they only happen there
 // One cell per case, worked out by resolve() itself, so the table can't disagree with the screens
-const SIGNED = [["cli", "gh / glab, both accounts"], ["other", "gh, example-login only"], ["rl", "Review Lens, git's account"], ["none", "nothing"]];
+const SIGNED = [["cli", "gh / glab, both accounts"], ["other", "gh, example-login only"], ["rl", "Review Lens, git's account"], ["both", "Review Lens + gh, both"], ["none", "nothing"]];
 function cellOf(origin, signed) {
   const s = resolve(Object.assign(blank(), { origin, signed }), true), kind = s.self ? ({ gitlab: "GitLab", github: "GitHub Enterprise" }[s.tokenKind] || null) : s.gl ? "GitLab" : "GitHub";
   if (s.notGit) return ["none", "Not a Git repository", "Nothing to review"];
   if (s.noRemote) return ["none", "Link a repository…", "No remote"];
   if (s.auth === "in") return ["in", `Reviewing as ${s.account}`, whyOf(s) + (s.lost ? ` · ${s.lost} lost access` : "")];
+  if (s.auth === "gone") return ["out", `Sign in again as ${s.goneAs}${s.account ? ` · or review as ${s.account}` : ""}`, "remembered for this repository, signed out elsewhere"];
   if (s.auth === "pick") return ["pick", `Asks: ${s.choices.map(t => t.login).join(" or ")}`, "git can't say, and more than one can push"];
   if (s.auth === "blind" && s.gitBlind) { const ok = s.tokens.find(t => t.login !== s.expect && sees(s, t.login));
     return ["blind", `${s.expect} can't see the repo${ok ? ` · or review as ${ok.login}` : ""}`, "git's account is signed in, but its token can't see it"]; }
-  if (s.auth === "blind") return ["blind", "None can see the repo", `${s.tokens.map(t => t.login).join(", ")} signed in without access`];
+  if (s.auth === "blind") return ["blind", "None can see the repo", `${accountsOf(s.tokens).map(t => t.login).join(", ")} signed in without access`];
   const other = s.tokens.find(t => t.login !== s.expect && sees(s, t.login));
   const o = ORIGINS[origin], host = s.self ? SELF : s.gl ? "gitlab.com" : "github.com";
   const asking = s.self && !s.tokenKind ? (o.probe === "unknown" ? "the server doesn't say what it runs: you pick" : "asks the server what it runs") : kind ? `${kind}, ${o.ssh ? "from the SSH greeting" : s.self ? "as the server said" : "by its name"}` : "";
   return ["out", `Sign in${s.expect ? ` as ${s.expect}` : ""}${other ? ` · or review as ${other.login}` : ""}`, [s.expect ? `no token for git's account` : `no account for ${host}`, asking].filter(Boolean).join(" · ")];
+}
+const ACCOUNT_EVENTS = [
+  ["You pick another account in \u201cReviewing as\u201d", "Lists as it; remembered for this repository", "Goes on as it: files viewed at today's version are sent as it, drafts post as it, 🔄 starts over", "1"],
+  ["…and that account can't see the repository", "Stays as you were, with GitHub's 404", "Stays as you were, with GitHub's 404", "1, nothing changes"],
+  ["Review Lens's sign-in ends, gh holds the same account", "Nothing changes; a note says gh's sign-in is used", "Nothing changes; a note says gh's sign-in is used", "0"],
+  ["It's signed out elsewhere, and nothing else holds it", "Card: sign in again, or use another account here", "Keeps going: read, tick, draft; ticks wait; the account row and Submit ask", "1, when you send"],
+  ["You sign out of Review Lens here", "gh's same account takes over, else this repository forgets it", "gh's same account takes over, else ticks wait as above", "0 or 1"],
+  ["gh auth switch, or an IDE restart", "Nothing changes: gh is asked for that account by name (gh 2.40+)", "Nothing changes", "0"],
+  ["Back again (A, B, A)", "Lists as A", "A's own GitHub ticks, plus what B carried", "1 each"],
+];
+// the toast for each change, from the rows above
+function said(kind, login, n) {
+  const repo = repoOf(S);
+  return [...({
+    blind: [`${login} can't see ${repo}`, `GitHub answered 404 for ${login}. Still reviewing as ${acctLogin()}.`],
+    again: [`Signed in to GitHub as ${login}`, n ? `The review goes on: ${plural(n, "tick that waited is", "ticks that waited are")} sent.` : "The review goes on."],
+    "signout-review": [`Signed out of Review Lens as ${login}`, "The review keeps going: ticks wait until you sign in again or pick another account in the account row."],
+    signout: [`Signed out of Review Lens as ${login}`, "In every repository. This one picks its account again."],
+    handover: [`Review Lens's sign-in for ${login} is gone`, `gh is signed in as ${login} too, so nothing else changes.`],
+    gone: [`${login} isn't signed in any more`, S.mode === "review" ? "Keep reading and ticking: ticks wait. The account row asks when you want to send." : "Sign in again, or use another account here."],
+  })[kind], null, kind === "blind" ? "err" : "keep"];
 }
 function renderTable() {
   const opts = [...document.getElementById("opt-origin").options];
@@ -1748,7 +1825,11 @@ function renderTable() {
     <p class="legend"><span class="in">Reviews right away</span><span class="out">You sign in first</span><span class="pick">Asks you which account, once</span><span class="blind">Signed in, but no account can see the repo</span><span class="none">Nothing to review here</span></p>
     <table><tr><th class="o">Origin</th>${SIGNED.map(([, l]) => `<th>${l}</th>`).join("")}</tr>
     ${opts.map(o => `<tr><th class="o">${esc(o.text)}</th>${SIGNED.map(([g]) => { const [k, t, why] = cellOf(o.value, g);
-      return `<td class="${k} ${S.origin === o.value && S.signed === g ? "cur" : ""}" data-o="${o.value}" data-g="${g}"><b>${esc(t)}</b><span>${esc(why)}</span></td>`; }).join("")}</tr>`).join("")}</table>`;
+      return `<td class="${k} ${S.origin === o.value && S.signed === g ? "cur" : ""}" data-o="${o.value}" data-g="${g}"><b>${esc(t)}</b><span>${esc(why)}</span></td>`; }).join("")}</tr>`).join("")}</table>
+    <h2 id="changes">When the account changes</h2>
+    <p class="lead">A click is yours: it switches, in the list or in a review. Nothing else changes the account: when one loses its sign-in, the same account from another sign-in goes on, else reading goes on and only sending waits for you.</p>
+    <table class="events"><tr><th class="o">What happens</th><th>The list</th><th>An open review</th><th>Clicks</th></tr>
+    ${ACCOUNT_EVENTS.map(([e, l, rv, c]) => `<tr><th class="o">${esc(e)}</th><td>${esc(l)}</td><td>${esc(rv)}</td><td>${esc(c)}</td></tr>`).join("")}</table>`;
 }
 document.getElementById("rules").addEventListener("click", e => {
   const td = e.target.closest("td[data-o]"); if (!td) return;
@@ -1762,6 +1843,17 @@ document.getElementById("opt-origin").addEventListener("change", pickOrigin);
 document.getElementById("opt-signed").addEventListener("change", pickOrigin);
 document.getElementById("opt-v4").addEventListener("change", pickOrigin);
 document.getElementById("opt-ended").addEventListener("change", pickOrigin);
+document.getElementById("opt-gone").addEventListener("click", () => {
+  const out = acctLogin();
+  // the chip always answers: with nobody signed in there is nothing to lose
+  if (!out || S.auth !== "in") { say("No account in use here", "Set Signed in to an account (Review Lens + gh, two accounts), then try again."); render(); return; }
+  S.tool = "review";
+  const mine = S.tokens.filter(t => t.login === out), drop = mine.find(t => SOURCE[t.via] === "Review Lens") || mine[0];
+  S.tokens = S.tokens.filter(t => t !== drop);
+  if (S.tokens.some(t => t.login === out)) say(...said("handover", out));
+  else { if (S.mode === "review") loseAccount(out, "elsewhere"); else { REMEMBERED[S.origin] = out; decide(S); } say(...said("gone", out)); }
+  render(); renderTable();
+});
 document.getElementById("opt-fork").addEventListener("change", pickOrigin);
 document.getElementById("opt-limited").addEventListener("click", () => { glOn(); S.limited = true; if (S.mode !== "review") S.tool = "review"; render(); setTimeout(() => { S.limited = false; render(); }, 3500); });
 const toFinish = () => { if (S.mode === "review") { S.pop = "submit"; S.popAt = S.tabs.length ? "bar" : "panel"; if (S.popAt === "panel") S.tool = "review"; } else say("Start the review of !148 first", "Then open Finish review."); };

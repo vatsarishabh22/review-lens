@@ -63,7 +63,8 @@ What git already knows comes first; the host is asked only when git can't say.
    - Tokens, none of which can see it: "None of your accounts can see <repo>".
    - A picked account that lost access is said once ("<account> can't see <repo> any more"), then the order goes on.
    - A sign-in or a pasted token that comes back as another account says so; its token is kept only if you choose to
-     review as that account. Adding an account from the menu keeps the one you review as; switching is yours.
+     review as that account. Switching is yours. Adding an account from the menu (it keeps the one you review as) is a
+     later piece; the prototype's menu has no such item yet.
    - A company server's kind is saved with its token (the token card's choice), so a signed-in server is never asked.
 
 A fork lists its parent's merge requests as in the README's [Forks](README.md#forks); GitLab names the parent
@@ -116,10 +117,32 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    with gh alone: a review restored after a restart, or a project closed meanwhile, picks again and may find another
    account; an idle window keeps its pick until it lists again. The account rule closes both: a repository remembers
    its account, and a review follows it.
+   The row names Review Lens's own account whenever it is signed in, with Sign out, even when the list fails (so Sign out
+   stays reachable offline); otherwise whoever the list was read as, from the list's own read (GitHub's `viewer{login}`,
+   GitLab's `currentUser{username}`; no extra call), whose menu says to sign out with `gh auth logout` or `glab auth
+   logout` (Review Lens never signs out another tool's account). With neither, no row.
 6. **The password store** may ask the OS keychain, which can wait on a prompt nobody answers: every read and write
    stops after 10 s and says "check for a keychain prompt", with no card, and is never taken as "not signed in" (that
    would fall back to gh's or glab's account). The host still lists Review Lens under your
    authorised apps; revoke it there to end the token at once.
+7. **When the account changes** (the account rule; prototype: "When the account changes"). A click is yours and
+   switches; nothing else changes the account in silence. Built so far: the row names the account (step 5); the rest
+   is the next two pieces.
+   - **A repository remembers its account and a review follows it** (next piece). Picking another account in "Reviewing
+     as" switches the list, and an open review goes on as it once that account reads the repository (an account that
+     can't see it gets the host's 404 and nothing moves): files viewed at today's version are sent as it, drafts post as
+     it, and 🔄 starts over, as that account never viewed them. gh is asked for that account's token by name (`gh auth
+     token --user <login>`, gh 2.40 or later; exact case, measured), so `gh auth switch` changes nothing.
+   - **A lost sign-in never stops reading** (next piece). When the account in use loses its sign-in and another tool
+     holds the same login (gh's by name; glab's, the login its own list read names), that one goes on, said once. When nothing holds it, reading, ticking and drafting go on;
+     ticks wait; the account row and Finish's submit ask "Sign in as <account>", or offer another account, only when
+     something must be sent. One card says "<account> isn't signed in" everywhere, replacing "Your sign-in as <account>
+     ended" and the wait on Sign out while a project reviews; Review Lens signs out only its own sign-in, in every
+     repository.
+   - **The right account on first open** (the piece after): git's own account from the SSH greeting (`ssh -T`:
+     "Hi <login>!", 2.8 to 3.0 s, measured), asked only when nothing is remembered and more than one account can be
+     used; a greeting that names a repository rather than an account (a deploy key's, not measured) is not taken. GitLab's
+     greeting is not read (no GitLab SSH here to measure).
 
 ## Calling GitLab
 
@@ -174,7 +197,7 @@ Every step not listed here is exactly as in the [README](README.md).
 
 | Step | What happens | git / glab |
 |---|---|---|
-| List | Open MRs, the ones waiting on you first, [stacks](README.md#stacks) grouped. Four reads run alongside: the MRs, their commits, their counts, and who is asking with each MR's reviewers (one query with the first three took 4.8 to 6.4 s for 100 MRs; split, 2.9 to 3.6 s each; 0.5 to 0.7 s each for 3 MRs). Only the MRs' own read can fail the list: when the commits read fails the list shows no stacks, when the counts read fails it shows no counts, when the reviewers read fails (a field an older server lacks) nothing waits on you. An MR whose `diffHeadSha` is still null takes its newest commit as its head; with no commit, or when the commits read failed, it isn't listed on that load (nothing to review or stack on yet). Waiting on you: you are among the MR's `reviewers` and your `reviewState` is `UNREVIEWED` (added, or asked again) or `REVIEW_STARTED` (a draft of yours exists); once you publish it is `REVIEWED`, `REQUESTED_CHANGES`, `APPROVED` or `UNAPPROVED`, as GitHub drops a request once you review. From a fork: `sourceProjectId != targetProjectId` (48 of 100 open MRs on `gitlab-org/cli`); its head ref sits in this project (3 of 3) and its threads are placed the same way | GraphQL `project(fullPath){mergeRequests(state:opened, first:100)}` with `iid title description updatedAt sourceBranch targetBranch diffHeadSha sourceProjectId targetProjectId author{username name}` · `currentUser{username}` with `reviewers{nodes{username mergeRequestInteraction{reviewState}}}` · `commits(first:100){nodes{sha}}` (**newest first**: reversed to GitHub's oldest first) · `diffStatsSummary{additions deletions fileCount}` |
+| List | Open MRs, the ones waiting on you first, [stacks](README.md#stacks) grouped. Four reads run alongside: the MRs with who is asking (`currentUser`), their commits, their counts, and each MR's reviewers (one query with the first three took 4.8 to 6.4 s for 100 MRs; split, 2.9 to 3.6 s each; 0.5 to 0.7 s each for 3 MRs). Only the MRs' own read can fail the list: when the commits read fails the list shows no stacks, when the counts read fails it shows no counts, when the reviewers read fails (a field an older server lacks) nothing waits on you. An MR whose `diffHeadSha` is still null takes its newest commit as its head; with no commit, or when the commits read failed, it isn't listed on that load (nothing to review or stack on yet). Waiting on you: you are among the MR's `reviewers` and your `reviewState` is `UNREVIEWED` (added, or asked again) or `REVIEW_STARTED` (a draft of yours exists); once you publish it is `REVIEWED`, `REQUESTED_CHANGES`, `APPROVED` or `UNAPPROVED`, as GitHub drops a request once you review. From a fork: `sourceProjectId != targetProjectId` (48 of 100 open MRs on `gitlab-org/cli`); its head ref sits in this project (3 of 3) and its threads are placed the same way | GraphQL `project(fullPath){mergeRequests(state:opened, first:100)}` with `iid title description updatedAt sourceBranch targetBranch diffHeadSha sourceProjectId targetProjectId author{username name}` · `currentUser{username}` with `reviewers{nodes{username mergeRequestInteraction{reviewState}}}` · `commits(first:100){nodes{sha}}` (**newest first**: reversed to GitHub's oldest first) · `diffStatsSummary{additions deletions fileCount}` |
 | Detail | Description, stats, the head on GitLab, the pipeline | `mergeRequest(iid){diffHeadSha headPipeline{status jobs(statuses:[FAILED, CANCELED], retried:false){count}}}` |
 | Checks | The head pipeline's status, read with GitHub's rule (a cancelled check fails, one waiting on a person runs, a skipped one passes): `FAILED`, `CANCELED` → *n* failing, *n* the failed or cancelled jobs not retried, at least 1 (1 or 2 failed on 9 failed public MRs) · `CREATED`, `WAITING_FOR_RESOURCE`, `PREPARING`, `WAITING_FOR_CALLBACK`, `PENDING`, `RUNNING`, `SCHEDULED`, `CANCELING`, `MANUAL` → running · `SUCCESS`, `SKIPPED` → passed · no pipeline → nothing shown | Same query, `jobs(statuses:[FAILED, CANCELED], retried:false)` (`PipelineStatusEnum`, 13 values) |
 | Fetch | The MR's head into a private ref, plus its target branch. GitLab deletes the head ref 14 days after an MR closes (GitLab's docs), so a fetch failing on a closed MR says so | `git fetch --no-tags origin +refs/merge-requests/<iid>/head:refs/review-lens/mr-<iid> +refs/heads/<target>:refs/remotes/origin/<target>`, then as in the README |
