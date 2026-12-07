@@ -289,6 +289,27 @@
         }
       }
     },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "server",
+        "login"
+      ],
+      "description": "account.json: the account this repository is listed and reviewed as, kept with no click (spec/gitlab.md, Signing in, step 7)",
+      "properties": {
+        "server": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The host's server (github.com, gitlab.com)"
+        },
+        "login": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The login as the host's own read spells it; compared ignoring case, passed as is to gh auth token --user"
+        }
+      }
+    },
     "stackNotes": {
       "type": "object",
       "propertyNames": {
@@ -330,6 +351,9 @@
     },
     {
       "$ref": "#/$defs/stacks"
+    },
+    {
+      "$ref": "#/$defs/account"
     }
   ]
 }

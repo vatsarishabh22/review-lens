@@ -23,8 +23,8 @@ test("active review loads whole", () => {
 });
 
 test("every PR and branch state file loads whole", () => {
-  // stacks.json and listed.json are the list's, not a review's state; this editor doesn't list yet
-  const names = readdirSync(fixtures).filter((n) => n !== "active.json" && n !== "stacks.json" && n !== "listed.json");
+  // stacks.json, listed.json and account.json are the list's, not a review's state; this editor doesn't list yet
+  const names = readdirSync(fixtures).filter((n) => n !== "active.json" && n !== "stacks.json" && n !== "listed.json" && n !== "account.json");
   ok(names.length > 0, `no fixtures found in ${fixtures}`);
   for (const name of names) {
     const { gitDir, json } = install(name);

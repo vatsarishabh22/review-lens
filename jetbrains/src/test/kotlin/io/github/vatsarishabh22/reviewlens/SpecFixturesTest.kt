@@ -48,8 +48,14 @@ class SpecFixturesTest {
     }
 
     @Test
+    fun `the repository's remembered account loads through its reader`() {
+        install("account.json")
+        assertEquals(listOf("octo-reviewer", null), listOf(AccountFile(git).login("github.com"), AccountFile(git).login("gitlab.com")))
+    }
+
+    @Test
     fun `every PR and branch state file loads whole`() {
-        val files = Files.list(fixtures).use { s -> s.map { it.fileName.toString() }.filter { it != "active.json" && it != "stacks.json" && it != "listed.json" }.toList() }
+        val files = Files.list(fixtures).use { s -> s.map { it.fileName.toString() }.filter { it != "active.json" && it != "stacks.json" && it != "listed.json" && it != "account.json" }.toList() }
         assertTrue("no fixtures found in $fixtures", files.isNotEmpty())
         for (name in files) assertSameJson(install(name), ReviewMeta.load(git, name.removeSuffix(".json"))!!)
     }
