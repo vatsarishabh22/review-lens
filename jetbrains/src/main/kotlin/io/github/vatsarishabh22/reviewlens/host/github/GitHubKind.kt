@@ -1,10 +1,17 @@
 package io.github.vatsarishabh22.reviewlens.host.github
 
+import com.google.gson.JsonObject
+import com.intellij.util.EnvironmentUtil
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.signin.OwnAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.SignInApp
+import io.github.vatsarishabh22.reviewlens.host.signin.TokenAccount
+import io.github.vatsarishabh22.reviewlens.host.signin.noToken
 import io.github.vatsarishabh22.reviewlens.host.signin.ownAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.tokensFor
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -21,35 +28,69 @@ object GitHubKind : HostKind {
     /** On every server: gh says whether it knows one, as before GitLab (spec/gitlab.md, Picking the host). */
     override fun claims(server: String) = true
 
-    /** The account gh is signed in as on [server], on gh's repository; for a [list], on the repository it lists, with origin's fork. */
-    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean): Pick =
-        connect(git, server, remotes, list, { ownAccount(server) }) { GhToken(git, server) }
+    /** The [remembered] account on [server] (else gh's), on gh's repository; for a [list], on the repository it lists, with origin's fork. */
+    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?): Pick =
+        connect(git, server, remotes, list, remembered, { ownAccount(server) }) { GhToken(git, server, remembered) }
 
     /**
-     * [connect] with Review Lens's own account on [server] ([ownRead]) (spec/gitlab.md, Signing in) and [cli], gh's token, asked only
-     * when there is none: an own account whose pair is gone gets the card naming it, never gh's account.
+     * [connect] with Review Lens's own account on [server] ([ownRead]) (spec/gitlab.md, Signing in), used when it is the
+     * [remembered] one or none is, and [cli], gh's token, asked only otherwise: an own account in use whose pair is gone
+     * gets the card naming it, never gh's account.
      */
-    internal fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, ownRead: () -> OwnAccount?, cli: () -> TokenSource): Pick {
+    internal fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, ownRead: () -> OwnAccount?, cli: () -> TokenSource): Pick {
         // a keychain that didn't answer is said, never read as "not signed in": that would fall to gh's account
-        val own = try { ownRead() } catch (e: CliException) { return Pick(null, e.message) }
-        val none = Pick(null, signIn = SignInApp.of(server)?.server, account = own?.login)
+        val own = try { ownRead() } catch (e: CliException) { return Pick(null, e.message) }?.takeIf { remembered == null || it.login.equals(remembered, ignoreCase = true) }
+        val none = Pick(null, signIn = SignInApp.of(server)?.server, account = own?.login, remembered = remembered)
         val tokens = tokensFor(own, cli) ?: return none
         val token = try {
             tokens.token(10_000)
         } catch (e: Exception) { // no account for the host, or gh not installed ("Cannot run program"), too old or stuck
             if (own != null) return Pick(null, e.message) // our own store didn't answer: said, no card, never gh's
-            noTokenWhy(e)?.let { return none.copy(why = it) }
-            null
-        } ?: return none
+            if (e is UncheckedAccount) return Pick(null, e.message, remembered = remembered) // gh's token may be the account: said, no card
+            return noToken(e, none, noTokenWhy(e) ?: noAccount(remembered))
+        } ?: return if (none.signIn != null) none else none.copy(why = noAccount(remembered)) // the card, naming the account
         val gh = ghDefaultRepo(remotes) ?: return Pick(null) // no remote names a repository: the branches, no card
         val api = GitHubApi(server, token, tokens = tokens)
         val tool = "gh".takeIf { own == null }
-        if (!list) return Pick(GitHubClient(api, gh), signIn = none.signIn, account = own?.login, cli = tool)
+        if (!list) return none.copy(host = GitHubClient(api, gh), cli = tool)
         val origin = git.originUrl()?.let(::remotePath)
-        val looked = origin?.let(GitHubRepo::of)?.let { forkOf("$server/${it.path.lowercase()}/${token.hashCode()}") { GitHubClient(api, it).fork() } }
+        val looked = origin?.let(GitHubRepo::of)?.let { forkOf("$server/${it.path.lowercase()}/${TokenAccount.keyOf(token)}") { GitHubClient(api, it).fork() } }
         val (repo, switch) = listedOf(gh, ghChose(remotes, gh, origin), looked, ListedPick(git).repo(), origin)
-        return Pick(GitHubClient(api, repo), switch = switch, signIn = none.signIn, account = own?.login, cli = tool)
+        return none.copy(host = GitHubClient(api, repo), switch = switch, cli = tool)
     }
+
+    /** gh's accounts on [server], from its `hosts.yml`: `gh auth status` would check every token online (spec/gitlab.md, step 7). */
+    override fun held(server: String): List<HeldAccount> =
+        ghUsers(runCatching { Files.readString(ghConfigDir().resolve("hosts.yml")) }.getOrDefault(""), server).map { HeldAccount(it, listOf("gh")) }
+
+    /**
+     * gh's config folder as gh finds it (`gh help environment`): `GH_CONFIG_DIR`, else `XDG_CONFIG_HOME/gh`, else
+     * `%AppData%/GitHub CLI` on Windows, else `~/.config/gh`, read from the environment gh itself is run with (the login
+     * shell's: an IDE opened from the Dock lacks the profile's variables in its own).
+     */
+    internal fun ghConfigDir(env: (String) -> String? = EnvironmentUtil::getValue, windows: Boolean = System.getProperty("os.name").startsWith("Windows")): Path {
+        env("GH_CONFIG_DIR")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it) }
+        env("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it, "gh") }
+        if (windows) env("AppData")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it, "GitHub CLI") }
+        return Paths.get(System.getProperty("user.home"), ".config", "gh")
+    }
+
+    /**
+     * The logins under [server]'s `users:` in gh's `hosts.yml` [yaml] (gh 2.103, measured), in the file's order; none when
+     * the file has no such block. Only the keys are read: a token stored beside them is never touched.
+     */
+    internal fun ghUsers(yaml: String, server: String): List<String> {
+        fun indent(line: String) = line.length - line.trimStart().length
+        val lines = yaml.lines().filter { it.isNotBlank() && !it.trimStart().startsWith("#") }
+        val top = lines.indexOfFirst { indent(it) == 0 && it.substringBefore(':').trim().trim('"', '\'').equals(server, ignoreCase = true) }
+        if (top < 0) return emptyList()
+        val block = lines.drop(top + 1).takeWhile { indent(it) > 0 }
+        val users = block.indexOfFirst { it.trim() == "users:" }.takeIf { it >= 0 } ?: return emptyList()
+        val inside = block.drop(users + 1).takeWhile { indent(it) > indent(block[users]) }
+        val level = inside.minOfOrNull(::indent) ?: return emptyList()
+        return inside.filter { indent(it) == level }.map { it.trim().substringBefore(':').trim().trim('"', '\'') }.filter { it.isNotEmpty() }
+    }
+
 
     /**
      * origin's fork answer ([lookup], under its own short time limit), asked whatever gh chose, so the header can switch
@@ -89,25 +130,60 @@ object GitHubKind : HostKind {
         return fork.parent?.let(GitHubRepo::of) ?: gh
     }
 
+    /** What to do where gh holds no account and Review Lens can't sign in itself. */
+    private fun noAccount(remembered: String?) = remembered?.let { "$it isn't signed in to gh: sign in with gh auth login" } ?: "Sign in with gh auth login"
+
     /**
      * Why `gh auth token` gave no token, when the user can act on it; null for no account, so sign in. A gh before 2.17
      * has no `auth token --hostname` ("unknown flag: --hostname", or "unknown command" for `token`, measured on 2.103).
      */
+
     internal fun noTokenWhy(e: Exception): String? = when {
         e.message.orEmpty().startsWith("unknown ") -> "Update gh to 2.17 or later to reach GitHub"
+        e.message.orEmpty().startsWith("Cannot run program") -> "Install gh and sign in (gh auth login)"
         (e as? CliException)?.timedOut == true -> "${e.message}; check for a keychain prompt" // a prompt nobody answers
         else -> null
     }
 }
 
-/** gh's token for [host]; each read stopped after the milliseconds given (10 s at most), as a keychain prompt nobody answers would hold it. */
-class GhToken(private val git: GitClient, private val host: String) : TokenSource {
+/**
+ * gh's token for [host]: [login]'s, asked by name (`--user`, exact case, spec/gitlab.md, Signing in, step 7), else gh's
+ * active account's. When gh can't give [login]'s by name (gh before 2.40, a `GH_TOKEN`, an account it doesn't hold, the
+ * token just refused), its plain token is handed out only once [who] says it is [login]'s; another account's, or a token
+ * GitHub answers 401, is none. Every read shares the milliseconds given (10 s at most), as a keychain prompt nobody
+ * answers would hold it; a read with none left isn't made. [run] runs gh with these arguments.
+ */
+class GhToken(git: GitClient, private val host: String, private val login: String? = null,
+              private val run: (List<String>, Int) -> String = { args, ms -> runCli(git.root, "gh", *args.toTypedArray(), timeoutMs = ms) },
+              private val who: (String, Int) -> String? = { token, ms -> loginOf(GitHubApi(host, token), ms) }) : TokenSource {
+    private val account = TokenAccount("gh", "GitHub", host, who)
     // never logged: runCli logs only a failure's stderr
-    override fun token(timeoutMs: Int): String? =
-        runCli(git.root, "gh", "auth", "token", "--hostname", host, timeoutMs = minOf(timeoutMs, 10_000)).ifEmpty { null }
+    override fun token(timeoutMs: Int): String? = read(timeoutMs, refused = null)
 
     /** gh's token now: a new sign-in meanwhile replaces the refused one (the transport drops it when it's the same). */
-    override fun renewed(refused: String, timeoutMs: Int): String? = token(timeoutMs)
+    override fun renewed(refused: String, timeoutMs: Int): String? = read(timeoutMs, refused)
+
+    private fun read(timeoutMs: Int, refused: String?): String? {
+        val ms = minOf(timeoutMs, 10_000)
+        val until = now() + ms
+        fun ask(vararg by: String, limit: Int = (until - now()).toInt()): String? {
+            if (limit <= 0) throw CliException("gh didn't answer in ${waited(ms)}", timedOut = true)
+            return run(listOf("auth", "token", "--hostname", host) + by, limit).ifEmpty { null }
+        }
+        if (login == null) return ask(limit = ms)
+        val named = try { ask("--user", login, limit = ms) } catch (e: CliException) { if (e.timedOut) throw e else null }
+        if (named != null && named != refused) return named
+        val token = ask()?.takeIf { it != refused } ?: return null // the token GitHub just refused: none, not asked again
+        return token.takeIf { account.of(token, (until - now()).toInt()).equals(login, ignoreCase = true) }
+    }
+
+    companion object {
+        private fun now() = System.nanoTime() / 1_000_000
+
+        /** The account GitHub's `user` read names; null when its answer names none. */
+        internal fun loginOf(api: GitHubApi, timeoutMs: Int): String? =
+            (api.get("user", timeoutMs) as? JsonObject)?.get("login")?.takeIf { it.isJsonPrimitive }?.asString
+    }
 }
 
 /**

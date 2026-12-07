@@ -10,6 +10,7 @@ import com.intellij.ui.content.ContentFactory
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.*
 import io.github.vatsarishabh22.reviewlens.services.*
+import java.awt.BorderLayout
 import java.awt.CardLayout
 import javax.swing.JPanel
 
@@ -25,11 +26,16 @@ class ReviewToolWindowFactory : ToolWindowFactory, DumbAware {
     }
 }
 
-/** The Review tool window: the PR list and one PR's detail before a review, its changed files during one. */
-class ReviewPanel(private val project: Project, private val toolWindow: ToolWindow) : JPanel(CardLayout()), Disposable {
+/**
+ * The Review tool window: "Reviewing as" above the PR list and one PR's detail before a review, and above its changed
+ * files during one.
+ */
+class ReviewPanel(private val project: Project, private val toolWindow: ToolWindow) : JPanel(BorderLayout()), Disposable {
 
     private val service = ReviewService.of(project)
-    private val list = PrListView(::openDetail, ::loadList, ::listFrom, SignInCard({ project.isDisposed }, ::signedIn, ::signOut), ::signOut, ::reviewing)
+    private val cards = JPanel(CardLayout())
+    private val accountRow = AccountRow(::signOut, ::use, ::reviewing) { service.isActive }
+    private val list = PrListView(::openDetail, ::loadList, ::listFrom, SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use))
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
     private var git: GitClient? = null
@@ -47,7 +53,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private var counted = Waiters()
 
     init {
-        add(list, LIST); add(detail, DETAIL); add(files, FILES)
+        cards.add(list, LIST); cards.add(detail, DETAIL); cards.add(files, FILES)
+        add(accountRow, BorderLayout.NORTH); add(cards)
         service.onChanged(this, ::refresh)
         refresh()
     }
@@ -55,6 +62,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun refresh() {
         val active = service.isActive
         if (active) {
+            if (wasActive != true) showReviewer() // a review has no list read: who it goes as, from its pick
             files.refresh()
             show(FILES)
         } else if (wasActive != false) { // first paint, or the review just ended: back to a fresh list
@@ -67,6 +75,39 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Lists PRs (or branches) and which of them this reviewer has started before. */
     fun loadList() = whenListed {}
 
+    /** "Reviewing as" during a review: the account its calls go as ([ReviewHosts.inUse]). */
+    private fun showReviewer() {
+        val git = gitHere() ?: return
+        val read = ++reviewerReads
+        // the newest read only: an older one (made before a switch) landing late would name the old account; a failed read hides
+        // the row, never a balloon, as it only names who reviews
+        background(project, "Reading who reviews", { runCatching { ReviewHosts.inUse(git) }.getOrNull() }, current = { service.isActive && read == reviewerReads }, then = accountRow::show)
+    }
+
+    /** How many reads of who reviews were started (EDT only): [showReviewer] keeps the newest's answer. */
+    private var reviewerReads = 0
+
+    /** The switch to [login] (spec/gitlab.md, Signing in, step 7), then the list or the review's row as it. */
+    private fun use(login: String) {
+        val git = gitHere() ?: return
+        // the row says "Switching to…" only once the switch holds the busy state: a refused one leaves it as the step under way left it
+        val started = switchAccount(project, git, login, accountRow.login) { listing ->
+            // only the switch ends "Switching to…", naming whom its own read was made as: answers landing meanwhile waited (AccountRow.show)
+            accountRow.switched(listing?.inUse)
+            when {
+                listing == null -> Unit
+                service.isActive -> showReviewer()
+                // the switch's own read is shown, after a load already on its way (read as the old account; it shows briefly)
+                waiting.busy -> waiting.add { whenListed(listing) {} }
+                else -> whenListed(listing) {}
+            }
+        }
+        if (started) accountRow.switching(login)
+    }
+
+    /** The checkout: the last listing's, else the review's (a review restored at startup has no listing); never found here, as that runs git. */
+    private fun gitHere(): GitClient? = git ?: service.git
+
     /** Review Lens signed in (spec/gitlab.md, Signing in): listed again as that account. */
     private fun signedIn(title: String) {
         notify(project, title, "Kept in your IDE's password store.")
@@ -74,8 +115,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     }
 
     /**
-     * The open project whose review keeps Sign out greyed, if any: a review in progress keeps its account or stops, never
-     * moves to another (its calls hold the account's token, and after Sign out gh's account would be picked).
+     * The open project whose review keeps Sign out greyed, if any: a review moves to another account only through "Reviewing
+     * as" (its calls hold the account's token, and after Sign out gh's account would be picked).
      */
     private fun reviewing(): String? = com.intellij.openapi.project.ProjectManager.getInstance().openProjects
         .firstOrNull { !it.isDisposed && ReviewService.of(it).reviewing }?.name
@@ -83,7 +124,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Forgets [login] on [server] off EDT (the password store may ask the keychain), then lists again. */
     private fun signOut(server: String, login: String) {
         // checked at the click, for the menu and the ended card alike: a review keeps its account
-        reviewing()?.let { return notify(project, "Sign out of $login waits", "Exit the review in $it first: a review keeps the account it started with.") }
+        reviewing()?.let { return notify(project, "Sign out of $login waits", "Exit the review in $it first, or switch it to another account in \"Reviewing as\".") }
         background(project, "Signing out of $server", { ReviewHosts.signOut(server, login) }, current = { true }) { done ->
             if (done) notify(project, "Signed out of $login", "Its token is removed from your IDE's password store.")
             else notify(project, "$login was no longer signed in", "The account changed meanwhile; the list shows who is signed in now.")
@@ -109,15 +150,19 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
      */
     private fun listAgain() { if (waiting.busy) waiting.add { whenListed {} } else whenListed {} }
 
-    /** Runs [then] (on EDT) once a listing started now, or the one already in flight, came in (true) or failed. */
-    fun whenListed(then: (Boolean) -> Unit) {
+    /**
+     * Runs [then] (on EDT) once a listing started now, or the one already in flight, came in (true) or failed; [listed], a
+     * list already read (the switch's), is shown instead of reading one.
+     */
+    fun whenListed(listed: Listing? = null, then: (Boolean) -> Unit) {
         if (!waiting.add { listed -> if (listed) counted.add(then) else then(false) }) return
-        list.loading(unit())
+        // a review's row is the review's (showReviewer): a list landing during it never touches it
+        list.loading(unit()); if (!service.isActive) accountRow.show(null)
         // always current: the newest list is always the one to show, and every waiter must hear
         background(project, "Listing ${unit().noun}s", {
             val git = git ?: GitClient.forProject(project.basePath!!)
             val source = ReviewTargets(git)
-            val listing = source.list()
+            val listing = listed ?: source.list()
             Triple(git, listing, listing.targets.mapNotNull { t -> source.progress(t)?.let { t.target.key to it } }.toMap())
         }, current = { true }, failed = { list.failed(unit()); waiting.settle(false) }) { (git, listing, progress) ->
             this.git = git
@@ -130,6 +175,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             val counts = Waiters().also { counted = it }
             try {
                 list.show(listing, progress)
+                if (!service.isActive) accountRow.show(listing.inUse)
                 show(card) // the header's words follow the host just picked
                 fillStackCounts(git, listing)
                 waiting.settle(true)
@@ -194,7 +240,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Shows a screen and names it in the tool window header, as the prototype does (the stripe title is the header's text). */
     private fun show(card: String) {
         this.card = card
-        (layout as CardLayout).show(this, card)
+        (cards.layout as CardLayout).show(cards, card)
         toolWindow.stripeTitle = when (card) { LIST -> "${unit().heading}s"; DETAIL -> unit().heading; else -> "Review" }
     }
 

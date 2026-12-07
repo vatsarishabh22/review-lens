@@ -5,6 +5,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import io.github.vatsarishabh22.reviewlens.core.TokenSource
+import io.github.vatsarishabh22.reviewlens.core.waited
 import io.github.vatsarishabh22.reviewlens.host.http.HostDialect
 import io.github.vatsarishabh22.reviewlens.host.http.HostHttp
 import java.net.URI
@@ -67,7 +68,7 @@ class GitHubApi(
         var cursor: String? = null
         do {
             val left = ((deadline - System.nanoTime()) / 1_000_000).toInt()
-            if (left <= 0) throw transport.stopped("GitHub didn't answer in ${timeoutMs / 1000} s")
+            if (left <= 0) throw transport.stopped("GitHub didn't answer in ${waited(timeoutMs)}")
             val data = graphql(graphqlBody(query, variables + ("endCursor" to cursor)), timeoutMs, left)
             pages += data
             val info = data.at(connection)?.getAsJsonObject("pageInfo")

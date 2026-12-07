@@ -61,7 +61,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | **Impact map** `impact/` ([spec/impact.md](../spec/impact.md)) | `ImpactLanguage`, `PythonImpact`, `JavaImpact`, `KotlinImpact` | One extension per language: what a function is, its header, its name |
 | | `FunctionScanner`, `ChangedFunctions`, `ImpactSearch`, `CodeFiles` | Changed functions in the scope, the places that use them, which files are code |
 | **UI** `ui/` | `ReviewFlow` | Glue: background tasks, begin and exit, open file, diff (balloons are `Balloons`, in Services) |
-| | `ReviewPanel`, `PrListView`, `PrDetailView`, `ChangedFilesView` | The Review tool window |
+| | `ReviewPanel`, `AccountRow`, `PrListView`, `PrDetailView`, `ChangedFilesView` | The Review tool window |
 | | `ReviewBanner`, `FinishReviewPopup`, `CommentInlays`, `ImpactChip`, `ImpactInlays`, `ReviewGutter`, `PrDescription`, `StackCard`, `ReviewDiffEditor` | The review bar, Finish popup, inline comments, impact chips and peeks, gutter marks, PR description |
 | | `TreeBadges`, `InlineBlame`, `ReviewStatusWidget`, `ReadOnlyGuard`, `ReviewActions`, `ReviewPrAction`, `ReviewStartup` | Other platform surfaces |
 | | `ReviewUi` | `ReviewColors`, the **single colour source** (lazy `JBColor`s, so theme switches need no code), and shared widgets |

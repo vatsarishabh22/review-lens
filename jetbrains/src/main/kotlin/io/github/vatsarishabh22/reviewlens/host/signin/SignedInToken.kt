@@ -1,6 +1,8 @@
 package io.github.vatsarishabh22.reviewlens.host.signin
 
 import com.intellij.util.concurrency.AppExecutorUtil
+import io.github.vatsarishabh22.reviewlens.core.CliException
+import io.github.vatsarishabh22.reviewlens.core.Pick
 import io.github.vatsarishabh22.reviewlens.core.TokenSource
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -68,6 +70,17 @@ data class OwnAccount(val login: String, val tokens: SignedInToken?)
  * card asks it to sign in again, so [cli] is never asked: it may answer as another account), else [cli]'s.
  */
 fun tokensFor(own: OwnAccount?, cli: () -> TokenSource): TokenSource? = if (own != null) own.tokens else cli()
+
+/**
+ * The pick when gh's or glab's token couldn't be had ([e]; spec/gitlab.md, Signing in, step 7): a tool stuck on a prompt
+ * couldn't be asked, so [why] is said and, with an account remembered, no card names it signed out; one not installed, too
+ * old or holding no account has no token, so the card ([none]) where Review Lens signs in itself, else [why].
+ */
+fun noToken(e: Exception, none: Pick, why: String?): Pick = when {
+    (e as? CliException)?.timedOut == true -> if (none.remembered != null) Pick(null, why, remembered = none.remembered) else none.copy(why = why)
+    none.signIn != null -> none
+    else -> none.copy(why = why)
+}
 
 /** [server]'s own account, read from the store (it may ask the OS keychain: off EDT). */
 fun ownAccount(server: String, accounts: Accounts = Accounts.ide): OwnAccount? {

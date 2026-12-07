@@ -11,7 +11,7 @@ const val TITLE = "Review Lens"
 const val FINISH_REVIEW = "ReviewLens.FinishReview"
 
 /**
- * Refuses [step] while a start, a re-scope, Finish, Exit or the load on opening is under way, and says so: a greyed control never gets here,
+ * Refuses [step] while a start, a re-scope, Finish, Exit, the load on opening or an account switch is under way, and says so: a greyed control never gets here,
  * but a balloon's link or a shortcut can, and a click must never vanish without a word. True when refused.
  */
 fun refusedBusy(project: Project, step: String): Boolean {

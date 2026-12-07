@@ -20,6 +20,9 @@ fun cliReason(stderr: String, program: String): String =
     stderr.lineSequence().map(String::trim).firstOrNull { it.isNotEmpty() }?.removePrefix("fatal: ")?.removePrefix("error: ")
         ?: "$program failed"
 
+/** A wait in words: whole seconds, or milliseconds under one ("1 s", "300 ms"), never "0 s". */
+fun waited(ms: Int) = if (ms >= 1000) "${ms / 1000} s" else "$ms ms"
+
 /**
  * Runs [command] in [dir] and returns stdout (trimmed unless [trim] is false); a non-zero exit throws with stderr. With
  * [timeoutMs], a command still running then is stopped and throws.
@@ -31,7 +34,7 @@ fun runCli(dir: Path, vararg command: String, trim: Boolean = true, timeoutMs: I
     val limit = timeoutMs?.coerceAtLeast(1)
     val output = if (limit == null) ExecUtil.execAndGetOutput(line) else ExecUtil.execAndGetOutput(line, limit)
     // the reason rides in stderr too: callers that reword a failure keep a tool's own words from there
-    if (output.isTimeout) "${command.first()} didn't answer in ${if (limit!! >= 1000) "${limit / 1000} s" else "$limit ms"}".let {
+    if (output.isTimeout) "${command.first()} didn't answer in ${waited(limit!!)}".let {
         logger<CliException>().info("${command.joinToString(" ")} stopped after $limit ms")
         throw CliException(it, stderr = it, timedOut = true)
     }

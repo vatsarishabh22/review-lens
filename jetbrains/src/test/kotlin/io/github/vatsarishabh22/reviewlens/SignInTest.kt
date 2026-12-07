@@ -200,10 +200,61 @@ class SignInTest {
         val cli = { object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
         val vault = MapVault().also { signedIn(it) }
         val remotes = listOf(Remote("origin", "git@github.com:me/shop.git"))
-        fun gh(own: () -> OwnAccount?) = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(git, "github.com", remotes, false, own, cli).let { "${it.host != null} ${it.cli} ${it.account}" }
-        fun gl(own: () -> OwnAccount?) = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.com", own, cli).let { "${it.host != null} ${it.cli} ${it.account}" }
+        fun gh(own: () -> OwnAccount?) = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(git, "github.com", remotes, false, null, own, cli).let { "${it.host != null} ${it.cli} ${it.account}" }
+        fun gl(own: () -> OwnAccount?) = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.com", null, own, cli).let { "${it.host != null} ${it.cli} ${it.account}" }
         assertEquals(listOf("true gh null", "true null octo", "true glab null"),
             listOf(gh { null }, gh { ownAccount("github.com", Accounts(vault)) }, gl { null }))
+    }
+
+    /** spec/gitlab.md step 7: own, remembered and what gh holds, every combination, through the real connect. */
+    @Test
+    fun `the remembered account picks the source, the row and the card`() {
+        val remotes = listOf(Remote("origin", "git@github.com:me/shop.git"))
+        val git = GitClient(java.nio.file.Files.createTempDirectory("review-lens-rule"))
+        val other = MapVault().also { Accounts(it).save("github.com", "other", Tokens("o1", "r1")) }
+        val owns = listOf("none" to { null }, "octo" to { ownAccount("github.com", Accounts(MapVault().also { signedIn(it) })) },
+            "octo, pair gone" to { OwnAccount("octo", null) }, "other" to { ownAccount("github.com", Accounts(other)) })
+        val rows = owns.flatMap { (own, read) -> listOf(null, "Octo").flatMap { remembered -> listOf("octo", "work", null).map { holds ->
+            // gh's token: by name the remembered account's only (GhToken, tested on its own), else its active account's
+            val cli = { object : TokenSource {
+                override fun token(timeoutMs: Int) = holds?.takeIf { remembered == null || it.equals(remembered, ignoreCase = true) }?.let { "gh-$it" }
+                override fun renewed(refused: String, timeoutMs: Int) = null } }
+            val p = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(git, "github.com", remotes, false, remembered, read, cli)
+            val source = if (p.host == null) "none" else p.cli ?: "own"
+            val card = p.signIn?.takeIf { p.host == null }?.let { "card ${p.account?.let { "ended $it" } ?: p.remembered?.let { "$it isn't signed in" } ?: "sign in"}" } ?: "no card"
+            "own $own, remembered $remembered, gh $holds -> $source, row ${p.account ?: p.cli}, $card"
+        } } }
+        assertEquals(listOf(
+            "own none, remembered null, gh octo -> gh, row gh, no card",
+            "own none, remembered null, gh work -> gh, row gh, no card",
+            "own none, remembered null, gh null -> none, row null, card sign in",
+            "own none, remembered Octo, gh octo -> gh, row gh, no card",
+            "own none, remembered Octo, gh work -> none, row null, card Octo isn't signed in",
+            "own none, remembered Octo, gh null -> none, row null, card Octo isn't signed in",
+            "own octo, remembered null, gh octo -> own, row octo, no card",
+            "own octo, remembered null, gh work -> own, row octo, no card",
+            "own octo, remembered null, gh null -> own, row octo, no card",
+            "own octo, remembered Octo, gh octo -> own, row octo, no card",
+            "own octo, remembered Octo, gh work -> own, row octo, no card",
+            "own octo, remembered Octo, gh null -> own, row octo, no card",
+            "own octo, pair gone, remembered null, gh octo -> none, row octo, card ended octo",
+            "own octo, pair gone, remembered null, gh work -> none, row octo, card ended octo",
+            "own octo, pair gone, remembered null, gh null -> none, row octo, card ended octo",
+            "own octo, pair gone, remembered Octo, gh octo -> none, row octo, card ended octo",
+            "own octo, pair gone, remembered Octo, gh work -> none, row octo, card ended octo",
+            "own octo, pair gone, remembered Octo, gh null -> none, row octo, card ended octo",
+            "own other, remembered null, gh octo -> own, row other, no card",
+            "own other, remembered null, gh work -> own, row other, no card",
+            "own other, remembered null, gh null -> own, row other, no card",
+            "own other, remembered Octo, gh octo -> gh, row gh, no card",
+            "own other, remembered Octo, gh work -> none, row null, card Octo isn't signed in",
+            "own other, remembered Octo, gh null -> none, row null, card Octo isn't signed in",
+        ).joinToString("\n"), rows.joinToString("\n"))
+        val glOther = MapVault().also { Accounts(it).save("gitlab.com", "other", Tokens("o1", "r1")) }
+        val glab = { object : TokenSource { override fun token(timeoutMs: Int) = "glab"; override fun renewed(refused: String, timeoutMs: Int) = null } }
+        assertEquals("GitLab: own other, Octo remembered -> glab's, whose it is the list read says", "glab",
+            io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(GitClient(java.nio.file.Files.createTempDirectory("review-lens-rule").also { d ->
+                for (c in listOf(listOf("git", "init", "-q"), listOf("git", "remote", "add", "origin", "git@gitlab.com:me/shop.git"))) check(ProcessBuilder(c).directory(d.toFile()).start().waitFor() == 0) }), "gitlab.com", "Octo", { ownAccount("gitlab.com", Accounts(glOther)) }, glab).cli)
     }
 
     @Test
@@ -212,13 +263,13 @@ class SignInTest {
         val cli = { asked++; object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
         val ended = OwnAccount("me", null)
         assertEquals(Pick(null, signIn = "github.com", account = "me"),
-            io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, { ended }, cli))
+            io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ended }, cli))
         assertEquals(Pick(null, signIn = "gitlab.com", account = "me"),
-            io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", { ended }, cli))
+            io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ended }, cli))
         assertEquals(0, asked)
         // signed in, but no remote names a repository: the branches, and no card saying the sign-in ended
         val vault = MapVault().also { signedIn(it) }
-        assertEquals(Pick(null), io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, { ownAccount("github.com", Accounts(vault)) }, cli))
+        assertEquals(Pick(null), io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ownAccount("github.com", Accounts(vault)) }, cli))
     }
 
     @Test
@@ -228,7 +279,7 @@ class SignInTest {
             io.github.vatsarishabh22.reviewlens.host.github.GitHubRepo("acme", "shop"))
         val failures = listOf("none" to null, "refused 401" to CliException("x", refused = true), "offline" to CliException("Can't reach", unsent = true), "5xx" to CliException("didn't finish", timedOut = true))
         val rows = listOf("no host" to Pick(null, signIn = "github.com"), "host" to Pick(host, signIn = "github.com"), "own host" to Pick(host, signIn = "github.com", account = "me"), "company host" to Pick(host)).flatMap { (what, pick) ->
-            failures.map { (fail, e) -> "$what, $fail -> ${ReviewTargets(nowhere) { pick }.signInOffered(pick, e) ?: "no card"}" }
+            failures.map { (fail, e) -> "$what, $fail -> ${ReviewTargets(nowhere, { pick }).signInOffered(pick, e) ?: "no card"}" }
         }
         assertEquals(listOf(
             "no host, none -> github.com", "no host, refused 401 -> github.com", "no host, offline -> github.com", "no host, 5xx -> github.com",
@@ -317,9 +368,9 @@ class SignInTest {
         assertEquals(true, e.timedOut)
         var asked = 0
         val cli = { asked++; object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
-        val gh = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, { ownAccount("github.com", accounts) }, cli)
+        val gh = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ownAccount("github.com", accounts) }, cli)
         assertEquals("a pick with no host names no tool", null, gh.cli)
-        val gl = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", { ownAccount("gitlab.com", accounts) }, cli)
+        val gl = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ownAccount("gitlab.com", accounts) }, cli)
         assertEquals("no host, no card, keychain said, cli asked 0", "${if (gh.host == null && gl.host == null) "no host" else "host"}, ${if (gh.signIn == null && gl.signIn == null) "no card" else "card"}, ${if (gh.why == e.message && gl.why?.contains("keychain") == true) "keychain said" else "${gh.why} / ${gl.why}"}, cli asked $asked")
         stuck.release.countDown()
     }

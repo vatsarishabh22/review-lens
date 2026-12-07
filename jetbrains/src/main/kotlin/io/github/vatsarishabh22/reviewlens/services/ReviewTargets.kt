@@ -27,13 +27,39 @@ data class Listing(
     val signIn: String? = null, val account: String? = null,
     /** Who the host answered the list as (any sign-in), and [cli], the tool that sign-in is from (null for Review Lens's own). */
     val viewer: String? = null, val cli: String? = null,
-)
+    /** The checkout's remembered account, for the card naming it and [repository] when it has no sign-in. */
+    val remembered: String? = null, val repository: String? = null,
+    /** Every account the server can be reviewed as, for "Reviewing as" and the card's "Use <other> here" ([ReviewHosts.held]). */
+    val held: List<HeldAccount> = emptyList(),
+    /** Who "Reviewing as" names, decided where the read's outcome is known ([Pick.inUse]); null hides the row. */
+    val inUse: InUse? = null,
+) {
+    /**
+     * Why this list, read as [login] for the switch (spec/gitlab.md, Signing in, step 7), can't make [login] the
+     * checkout's account, in the host's own words where it gave some; null when it listed the repository as [login].
+     */
+    fun refusal(login: String): String? = when {
+        host == null -> why ?: "$login isn't signed in to ${signIn ?: hostName}"
+        // read as another account (glab holds one): named, also where the card stands in for the words
+        branchesOnly -> why ?: viewer?.takeUnless { it.equals(login, ignoreCase = true) }?.let { "$hostName read ${listed ?: "this repository"} as $it, not $login" }
+            ?: "$hostName didn't list ${repository ?: listed ?: "this repository"} as $login"
+        !viewer.equals(login, ignoreCase = true) -> "$hostName read $listed as ${viewer ?: "no account"}, not $login"
+        else -> null
+    }
+
+    /** Each listed review's head on the host now, by its key: the switch's carry reads them ([ReviewMeta.carryAll]). */
+    val heads: Map<String, String> get() = targets.mapNotNull { t -> t.pr?.let { t.target.key to it.headSha } }.toMap()
+}
 
 /** What the Review panel lists: open PRs, or remote branches when this repo has no reachable GitHub. Runs CLIs: call off EDT. */
 class ReviewTargets(
     private val git: GitClient,
     /** The list's pick, whole ([ReviewHosts.forList]). */
     private val pick: () -> Pick = { ReviewHosts.forList(git) },
+    /** Remembers the server and account a list was first read as ([ReviewHosts.remember]). */
+    private val remember: (String, String) -> Unit = { server, login -> ReviewHosts.remember(git, server, login) },
+    /** The accounts a server can be reviewed as ([ReviewHosts.held]). */
+    private val held: (String, String?, String?) -> List<HeldAccount> = ReviewHosts::held,
 ) {
 
     /**
@@ -58,11 +84,32 @@ class ReviewTargets(
         if (prs == null) {
             val failure = answer?.exceptionOrNull() as? CliException
             val card = signInOffered(picked, failure)
+            // no answer says nothing of the account: the row names the one the pick took, through its tool
+            val all = (host?.server ?: card)?.let { held(it, null, null) }.orEmpty()
             // the card says why branches stand in; a reason it doesn't carry (a pick's own, an old gh) still shows
             return Load(Listing(branches(), branchesOnly = true, host?.name ?: ReviewHosts.nameOf(null), why = picked.why ?: failure?.message.takeIf { card == null },
-                switch = picked.switch, listed = host?.repository, host = host, unit = picked.unit, signIn = card, account = picked.account),
+                switch = picked.switch, listed = host?.repository, host = host, unit = picked.unit, signIn = card, account = picked.account, remembered = picked.remembered,
+                repository = host?.repository ?: git.originUrl()?.let(::remotePath), held = all,
+                // a refused token (401) is signed out, as the card says; no answer says nothing of the account
+                inUse = picked.inUse(all, signedIn = failure?.refused != true)),
                 refusedOwn = failure?.refused == true && picked.account != null)
         }
+        // a list read as another account than the remembered one (glab holds one) lists nothing as it; one naming nobody is said
+        val remembered = picked.remembered
+        if (remembered != null && !remembered.equals(read.viewer, ignoreCase = true)) {
+            val all = held(host.server, read.viewer, picked.cli)
+            val card = picked.signIn.takeIf { read.viewer != null }
+            val why = when {
+                read.viewer == null -> "Couldn't tell which account ${host.name} listed this repository as"
+                card == null -> notTheAccount(picked.cli ?: host.name, read.viewer, remembered, picked.cli)
+                else -> null
+            }
+            return Load(Listing(branches(), branchesOnly = true, host.name, why = why, switch = picked.switch, listed = host.repository, host = host, unit = picked.unit,
+                signIn = card, account = picked.account, viewer = read.viewer, cli = picked.cli, remembered = remembered, repository = host.repository, held = all,
+                // the remembered account isn't signed in where the read named another; a read naming nobody says nothing of it
+                inUse = picked.inUse(all, signedIn = read.viewer == null)), refusedOwn = false)
+        }
+        if (remembered == null) read.viewer?.let { remember(host.server, it) }
         // what this list sees is written down, so a parent pushed to before the next list is said to have moved, not guessed
         val parents = StackStore(git).observe(prs, host.repository)
         val repo = listedRepo(git.originUrl(), host.repository)
@@ -71,8 +118,9 @@ class ReviewTargets(
         }
         val byNumber = targets.associateBy { it.pr!!.number }
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }
+        val all = held(host.server, read.viewer, picked.cli)
         return Load(Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host, unit = picked.unit, account = picked.account,
-            viewer = read.viewer, cli = picked.cli), refusedOwn = false)
+            viewer = read.viewer, cli = picked.cli, remembered = remembered, held = all, inUse = picked.inUse(all, viewer = read.viewer)), refusedOwn = false)
     }
 
     /**

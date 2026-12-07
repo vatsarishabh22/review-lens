@@ -32,10 +32,13 @@ class ReviewService(private val project: Project) : Disposable {
 
     override fun dispose() = Unit
 
-    /** What a start, a re-scope, Finish, Exit or the load on opening is busy with, as [ReviewService.busy] holds it; [busy] is its words. */
-    enum class Ending(val busy: String) { LOADING("Loading…"), SWITCHING("Switching…"), POSTING("Posting…"), EXITING("Exiting…") }
+    /**
+     * What a start, a re-scope, Finish, Exit, the load on opening or an account switch is busy with, as [ReviewService.busy]
+     * holds it; [busy] is its words. An account switch ([ACCOUNT]) is no review: other windows' Sign out isn't held by it.
+     */
+    enum class Ending(val busy: String) { LOADING("Loading…"), SWITCHING("Switching…"), POSTING("Posting…"), EXITING("Exiting…"), ACCOUNT("Switching account…") }
 
-    /** Start, re-scope, Finish, Exit and the load on opening each claim it, so none runs under another and one click does it once. */
+    /** Start, re-scope, Finish, Exit, the load on opening and an account switch each claim it, so none runs under another and one click does it once. */
     val busy = Busy(::fireChanged)
 
     val ending get() = busy.ending
@@ -124,6 +127,27 @@ class ReviewService(private val project: Project) : Disposable {
             "Finish the review to post a verdict, or mark it reviewed without posting.", NotificationType.INFORMATION,
             ActionManager.getInstance().getAction(FINISH_REVIEW))
         if (sent.isNotEmpty()) send(sent)
+    }
+
+    /**
+     * Before the account is switched (spec/gitlab.md, Signing in, step 7): the old account's answer dropped, so nothing
+     * more goes out as it, then the ticks queued to be sent as the new one. The open review carries file by file what the
+     * old account marks viewed on the host at its version now, read through the dropped answer ([HostViewed.viewedOnHost]:
+     * a push since leaves a changed file out, a tick unconfirmed at the drop stays queued); when that couldn't be read, it
+     * takes the saved reviews' rule: every saved review whose scope ends at its head in [heads] ([ReviewMeta.carryAll]).
+     * Only for the switch holding [by]. The tick lock is held for the drop only: the read and the carry run the network
+     * and git, and a tick on the EDT must never wait on them ([ReviewMeta.change] keeps the files' writes in order).
+     */
+    fun carry(by: Busy.Claim, git: GitClient, heads: Map<String, String>) {
+        val viewed = HostViewed.of(project)
+        val (dropped, open) = synchronized(this) {
+            if (!busy.holds(by)) return
+            viewed.drop() to meta?.let { it to changes }
+        }
+        val old = open?.let { (saved, _) -> dropped?.let { viewed.viewedOnHost(it, saved) } }
+        val carried = open?.takeIf { old != null }
+        carried?.let { (saved, scope) -> ReviewMeta.change(git, saved.target.key) { (it ?: saved).carried(scope, only = old) } }
+        ReviewMeta.carryAll(git, heads - setOfNotNull(carried?.first?.target?.key), git.originUrl()?.let(::remotePath))
     }
 
     /** [ticks] to the host through the one tick line ([HostViewed.send]); its answer confirms them, in the review they are for. */

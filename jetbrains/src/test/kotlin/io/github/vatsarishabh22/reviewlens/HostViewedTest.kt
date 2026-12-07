@@ -273,6 +273,88 @@ class HostViewedTest {
     }
 
     @Test
+    fun `a call out as the account switched from confirms nothing for the new one, though the pull request is the same`() {
+        val viewed = slow(host(viewedSync))
+        viewed.fold(git, pr, listOf(a, b))
+        val outcomes = mutableListOf<Map<String, Boolean>?>()
+        viewed.send(git, mapOf("a.kt" to true)) { outcomes += it } // out as the old account
+        viewed.drop() // the switch: nothing more goes as the old account
+        viewed.send(git, mapOf("b.kt" to true)) { outcomes += it }
+        assertEquals("a tick made after the drop waits for the new account's load", 1, held.size)
+        viewed.fold(git, pr.copy(unsent = mapOf("a.kt" to true)), listOf(a, b)) // the new account's load, same PR_1
+        now = 600
+        assertEquals("the old call isn't the new load's to show", 0, viewed.waiting())
+        held.removeAt(0)()
+        assertEquals("the carried a.kt stays queued for the new account", emptyList<Map<String, Boolean>?>(), outcomes)
+    }
+
+    @Test
+    fun `a call already on its way when the account switches confirms nothing for the new one`() {
+        lateinit var viewed: HostViewed
+        val outcomes = mutableListOf<Map<String, Boolean>?>()
+        // the switch lands while the old account's call is out: its drop and the new account's load, before the answer
+        val switching = object : ViewedSync by viewedSync {
+            override fun setViewed(reviewId: String, ticks: Map<String, Boolean>) { viewed.drop(); viewed.fold(git, pr, listOf(a, b)); sent += "$reviewId $ticks" }
+        }
+        viewed = slow(host(switching))
+        viewed.fold(git, pr, listOf(a, b))
+        viewed.send(git, mapOf("a.kt" to true)) { outcomes += it }
+        held.removeAt(0)()
+        assertEquals("sent as the old account, but its answer confirms nothing queued for the new one", listOf(listOf("PR_1 {a.kt=true}"), emptyList<Map<String, Boolean>?>()), listOf(sent, outcomes))
+    }
+
+    @Test
+    fun `a call still waiting its turn when the account switched never goes out as the old account`() {
+        val viewed = slow(host(viewedSync))
+        viewed.fold(git, pr, listOf(a, b))
+        val outcomes = mutableListOf<Map<String, Boolean>?>()
+        viewed.send(git, mapOf("a.kt" to true)) { outcomes += it }
+        viewed.drop()
+        held.removeAt(0)()
+        assertEquals("nothing sent, nothing confirmed: the tick stays queued for the new account", listOf(emptyList<String>(), emptyList<Map<String, Boolean>?>()), listOf(sent, outcomes))
+        now = 600
+        assertEquals(0, viewed.waiting())
+    }
+
+    @Test
+    fun `a call still waiting its turn after two switches never goes out as the first account`() {
+        val viewed = slow(host(viewedSync))
+        viewed.fold(git, pr, listOf(a, b))
+        viewed.send(git, mapOf("a.kt" to true)) { } // waits behind a slow host, as account A
+        viewed.drop() // A -> B
+        viewed.fold(git, pr, listOf(a, b)) // B's load
+        viewed.drop() // B -> C, before A's call had its turn
+        held.removeAt(0)()
+        assertEquals("nothing goes out as A", emptyList<String>(), sent)
+    }
+
+    @Test
+    fun `a call waiting from before a reload never goes out as the old account once it switches, and goes when it doesn't`() {
+        fun run(switch: Boolean): Pair<List<String>, List<Map<String, Boolean>?>> {
+            sent.clear()
+            val viewed = slow(host(viewedSync))
+            viewed.fold(git, pr, listOf(a, b))
+            val outcomes = mutableListOf<Map<String, Boolean>?>()
+            viewed.send(git, mapOf("a.kt" to true)) { outcomes += it } // waits behind a slow host, under the first load
+            viewed.fold(git, pr, listOf(a, b)) // a reload (a re-scope) as the same account
+            if (switch) viewed.drop()
+            held.removeAt(0)()
+            return sent.toList() to outcomes
+        }
+        assertEquals("switched: nothing goes out, nothing confirmed; the tick stays queued for the new account", emptyList<String>() to emptyList<Map<String, Boolean>?>(), run(switch = true))
+        assertEquals("the same account: it still goes", true, run(switch = false).first.isNotEmpty())
+    }
+
+    @Test
+    fun `the switch reads the old account's Viewed through the answer it dropped`() {
+        val viewed = synced(host(viewedSync))
+        viewed.fold(git, pr, listOf(a, b))
+        val dropped = viewed.drop()
+        assertEquals("read as the old account after the drop, so a call it confirmed is in the answer", setOf("a.kt"), dropped?.let { viewed.viewedOnHost(it, pr) })
+        assertEquals("nothing dropped when nothing was loaded", null, viewed.drop())
+    }
+
+    @Test
     fun `an older call the host took never confirms a tick flipped again since, so a later refusal keeps it queued`() {
         val viewed = slow(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b))
