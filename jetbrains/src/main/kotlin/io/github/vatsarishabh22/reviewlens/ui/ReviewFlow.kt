@@ -28,6 +28,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.util.concurrency.AppExecutorUtil
 import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
 import io.github.vatsarishabh22.reviewlens.services.*
 import javax.swing.Timer
 
@@ -109,6 +110,62 @@ fun viewedFromFile(project: Project, change: FileChange, file: VirtualFile?) {
     if (service.badge(change) != Badge.REVIEWED) return
     service.nextUnreviewed(change.path)?.let { openChange(project, it) }
     if (file != null && file.url !in service.openBefore && !CommentInlays.of(project).holdsText(change.path)) FileEditorManager.getInstance(project).closeFile(file)
+}
+
+/**
+ * "Reviewing as" → [login] (spec/gitlab.md, Signing in, step 7): the list is read as [login] (one pick), and nothing
+ * moves unless it lists the repository as [login], and an open review's own repository too when it is another (a fork's
+ * parent: [seesReview]), said in the host's words, still as before; then the ticks
+ * are queued for it, the account written with that pick and an open review loaded again as it, under one claim. [done]
+ * hears on EDT the list read as [login] once it switched (the panel shows it, no second read), else null.
+ */
+fun switchAccount(project: Project, git: GitClient, login: String, from: String?, done: (Listing?) -> Unit): Boolean {
+    val service = ReviewService.of(project)
+    // saved reviews are written and an open one loaded again as the new account: Start, Finish and Exit wait, and the
+    // switch waits for them, from the list too
+    // refused (another step under way): its balloon says so, and nothing here touches the row that step left
+    val claim = claimed(project, ReviewService.Ending.ACCOUNT, "\"Reviewing as\"") ?: return false
+    val reviewing = service.isActive
+    var reloaded: Throwable? = null
+    background(project, "Switching to $login", {
+        var pick: Pick? = null
+        var listing: Listing? = null
+        val refused = switchSteps(
+            // picked on each load: a 401 on Review Lens's own token loads once more on a fresh pick, which tells gone from renewed
+            { ReviewTargets(git, { ReviewHosts.pickAs(git, login).also { pick = it } }, remember = { _, _ -> }).list().also { listing = it }.refusal(login)
+                ?: service.meta?.takeIf { reviewing }?.let { meta -> pick?.host?.let { seesReview(git, it, meta.target, listing?.listed, login) } } },
+            { service.carry(claim, git, listing!!.heads) },
+            { ReviewHosts.switchTo(git, pick!!) },
+            // switched once written: a load that fails after it is said on its own, the review going on as the new account
+            { if (reviewing) runCatching { service.reload(claim) }.onFailure { reloaded = it } })
+        refused to listing
+    }, current = { true }, failed = { service.busy.release(claim); done(null) }) { (refused, listing) ->
+        service.busy.release(claim)
+        refused?.let { notify(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
+        reloaded?.let { notify(project, "Reviewing as $login", "The review couldn't be loaded again: ${it.message.orEmpty().trimEnd('.')}. Exit and resume it to load it as $login.", NotificationType.WARNING) }
+        done(listing.takeIf { refused == null })
+    }
+    return true
+}
+
+/**
+ * The switch's steps in their one order: nothing after a [refusal]; the ticks queued ([carry]) before the account is
+ * written ([write]), so a stop between the two loses none; then the [reload], whether they worked or not. The
+ * refusal, or null once switched.
+ */
+internal fun switchSteps(refusal: () -> String?, carry: () -> Unit, write: () -> Unit, reload: () -> Unit): String? =
+    // loaded again even when the carry or the write fails: the carry drops the old account's answer, only a load brings one back
+    refusal() ?: run { try { carry(); write() } finally { reload() }; null }
+
+/**
+ * Why [host], picked as [login], can't see [target]'s repository, read before anything moves (the carry drops the old
+ * account's answer); null when it can. The list already read [listed]; another (a fork's parent) costs one read.
+ */
+internal fun seesReview(git: GitClient, host: ReviewHost, target: ReviewTarget, listed: String?, login: String): String? {
+    val on = try { ReviewHosts.onRepositoryOf(git, host, target) } catch (e: CliException) { return e.message }
+    if (on.repository.equals(listed, ignoreCase = true)) return null
+    val read = try { on.openPullRequests() } catch (e: Exception) { return "${host.name} didn't show ${on.repository} to $login: ${e.message.orEmpty().trimEnd('.')}" }
+    return if (read.viewer.equals(login, ignoreCase = true)) null else "${host.name} read ${on.repository} as ${read.viewer ?: "no account"}, not $login"
 }
 
 /** Goes back to the reviewer's branch and restores their parked work; the review can be resumed later. */

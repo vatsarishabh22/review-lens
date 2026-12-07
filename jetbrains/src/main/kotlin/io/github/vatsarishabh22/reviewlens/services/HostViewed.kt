@@ -48,12 +48,18 @@ class HostViewed internal constructor(
     data class View(val synced: Synced?, val hostFiles: Set<String>?, val status: Status, val failure: Failure? = null)
 
     /** The host's [id] for a review and the [sync] that read it, on the review's own repository. */
-    data class Synced(val id: String, val sync: ViewedSync)
+    data class Synced(val id: String, val sync: ViewedSync) {
+        /** Set by an account switch ([drop]): a call made under this answer and still waiting its turn never goes out, however many switches follow. */
+        @Volatile var dropped = false
+    }
 
     /** Why [host] couldn't be reached: said once per session, by the load that is kept ([adopt]). */
     data class Failure(val host: String, val error: Throwable)
-    /** A call made and not answered yet: the review it is for, the paths it carries, when it was made. */
-    private data class Call(val reviewId: String, val paths: Set<String>, val made: Long)
+    /**
+     * A call made and not answered yet: the load's answer it went out under ([synced], one per load, so a call sent as
+     * an account since switched from never confirms the new one's queue), the paths it carries, when it was made.
+     */
+    private class Call(val synced: Synced, val paths: Set<String>, val made: Long)
     /** This review's unanswered calls, oldest first; [shown] once one waited [SHOW_SENDING_MS], until none is left. */
     private val inFlight = ArrayDeque<Call>()
     private var shown = false
@@ -117,15 +123,18 @@ class HostViewed internal constructor(
      * call still out was flipped again since, and only that later call can confirm what is queued for it.
      */
     fun send(git: GitClient, ticks: Map<String, Boolean>, done: (Map<String, Boolean>?) -> Unit) {
-        val (id, sync) = synced ?: return
-        val call = Call(id, ticks.keys, clock())
+        val under = synced ?: return
+        val (id, sync) = under
+        val call = Call(under, ticks.keys, clock())
         synchronized(inFlight) { inFlight.addLast(call) }
         pool {
+            // dropped while it waited its turn (the account switched): nothing goes as the old account; the ticks stay queued
+            if (under.dropped) { synchronized(inFlight) { inFlight.remove(call) }; return@pool }
             val sent = runCatching { sync.setViewed(id, ticks) }
             val later = synchronized(inFlight) { inFlight.remove(call); current().flatMap { it.paths }.toSet() }
-            // a call for a review since left only answers that review's next load: its ticks stay in its unsent queue,
-            // and its failure is that review's, never the status of the one under way
-            if (id == synced?.id) {
+            // a call under a load since replaced (a review since left, a reload, an account switched from) only answers
+            // the next load: its ticks stay queued, and its failure is never the status of the load under way
+            if (under === synced) {
                 sent.onFailure { status = Status.FAILED; warnOnce(Failure(ReviewHosts.nameOf(git), it)) }
                 done(if (sent.isSuccess) ticks - later else null)
             }
@@ -149,7 +158,33 @@ class HostViewed internal constructor(
     /** A file the host lists for the review, so it has a Viewed box there; any while the list is unknown. */
     private fun listed(path: String) = hostFiles?.contains(path) != false
 
-    private fun current() = inFlight.filter { it.reviewId == synced?.id }
+    private fun current() = inFlight.filter { it.synced === synced }
+
+    /**
+     * The files the account switched from marks viewed on the host for [meta]'s review now, at the review's version there
+     * (a file changed since it was viewed is no longer VIEWED): the switch's carry for the open review, read through the
+     * answer [drop] returned, so a call confirmed before the drop is in it and one confirmed after stays queued. Null when
+     * the host didn't answer. Network: off EDT, outside any lock.
+     */
+    fun viewedOnHost(dropped: Synced, meta: ReviewMeta): Set<String>? {
+        val sync = dropped.sync
+        val number = meta.target.prNumber ?: return null
+        return runCatching { sync.viewedStates(number).files.filterValues { it == ViewedState.VIEWED }.keys }.getOrNull()
+    }
+
+    /**
+     * Forgets the host's answer as the account is about to change (the switch, spec/gitlab.md, step 7): nothing goes out
+     * as the old account from now on, and a call still out as it confirms nothing; the next load answers as the new one.
+     * The answer dropped, for [viewedOnHost]; null when none was loaded.
+     */
+    fun drop(): Synced? = synced.also {
+        it?.dropped = true
+        // a call waiting from an earlier load (a reload since) holds the same old account's token: none goes out either
+        synchronized(inFlight) { inFlight.forEach { call -> call.synced.dropped = true } }
+        synced = null
+        hostFiles = null
+        status = Status.LOCAL
+    }
 
     /**
      * Says once per session that the ticks stay on the laptop, so a failed sync is never silent: sent later when the

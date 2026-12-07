@@ -7,6 +7,8 @@ import com.intellij.util.EnvironmentUtil
 import com.intellij.util.net.ssl.CertificateManager
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import io.github.vatsarishabh22.reviewlens.core.TokenSource
+import io.github.vatsarishabh22.reviewlens.core.UncheckedAccount
+import io.github.vatsarishabh22.reviewlens.core.waited
 import java.net.Authenticator
 import java.net.ConnectException
 import java.net.InetSocketAddress
@@ -73,7 +75,7 @@ class HostHttp(
         } catch (e: TimeoutException) {
             call.cancel(true)
             logger<HostHttp>().info("${dialect.name} call stopped after $waitMs ms")
-            throw stopped("${dialect.name} didn't answer in ${timeoutMs / 1000} s")
+            throw stopped("${dialect.name} didn't answer in ${waited(timeoutMs)}")
         } catch (e: InterruptedException) {
             call.cancel(true)
             Thread.currentThread().interrupt()
@@ -94,11 +96,11 @@ class HostHttp(
         // a 401 did nothing on the host, a write too: sent once more with the token a call refused alongside already put
         // here, else the source's replacement, asked one call at a time (a refresh token is spent once), the read and the
         // re-send both within this call's time; a source that throws or hands back the refused token has no replacement,
-        // so the call stays a refusal, never a may-have-landed
+        // so the call stays a refusal, never a may-have-landed; one that couldn't tell whose its token is says so, unmarked
         fun left() = ((deadline - System.nanoTime()) / 1_000_000).toInt()
         val reading = left()
         if (response.statusCode() == 401 && !again && reading > 0) synchronized(renewing) {
-            token.takeIf { it != sent } ?: runCatching { tokens?.renewed(sent, reading) }.getOrNull()?.takeIf { it != sent }?.also { token = it }
+            token.takeIf { it != sent } ?: renewal(sent, reading)?.takeIf { it != sent }?.also { token = it }
         }?.let {
             left().let { resend -> if (resend > 0) return attempt(request, timeoutMs, resend, again = true) } // else never sent again: nothing happened
         }
@@ -107,6 +109,13 @@ class HostHttp(
         if (response.statusCode() !in 200..299) throw CliException(dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body, refused = response.statusCode() == 401)
         return runCatching { JsonParser.parseString(body) }.getOrNull()?.takeUnless { it.isJsonNull } ?: throw unread()
     }
+
+    /**
+     * [tokens]' replacement for [refused]; any throw is none, but an [UncheckedAccount] is the call's failure: said, no card,
+     * unless no time was left to ask, which is no replacement: the call stays the refusal it was.
+     */
+    private fun renewal(refused: String, ms: Int): String? = try { tokens?.renewed(refused, ms) }
+        catch (e: UncheckedAccount) { if (e.timedOut) null else throw CliException(e.message.orEmpty()) } catch (e: Exception) { null }
 
     /** A failure after the call may have reached the host. */
     fun stopped(reason: String) = CliException(reason, stderr = reason, timedOut = true)

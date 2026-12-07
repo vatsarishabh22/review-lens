@@ -178,16 +178,16 @@ class ForkFetchTest {
         val gitlab = object : ReviewHost by listing("me/shop") {
             override fun openPullRequests() = OpenReviews(listOf(PullRequest(5, "t", "feat", "abc", "main", Person("a", "A"))))
         }
-        val listing = ReviewTargets(work, { Pick(gitlab, unit = ReviewUnit.MR) }).list()
+        val listing = ReviewTargets(work, { Pick(gitlab, unit = ReviewUnit.MR) }, held = { _, _, _ -> emptyList() }).list()
         assertEquals(listOf("mr-5", "!5 t", "merge request"), listing.targets.single().target.let { listOf(it.key, it.label, listing.unit.noun) })
         // signed out, the branches stand in, still in the words of origin's kind of host
-        assertEquals("merge request", ReviewTargets(work, { Pick(null, unit = ReviewUnit.MR) }).list().unit.noun)
+        assertEquals("merge request", ReviewTargets(work, { Pick(null, unit = ReviewUnit.MR) }, held = { _, _, _ -> emptyList() }).list().unit.noun)
     }
 
     @Test
     fun `a review on origin's own PR is refused once origin names another repository, never sent there`() {
         val one = object : ReviewHost by listing("me/shop") { override fun openPullRequests() = OpenReviews(listOf(PullRequest(7, "t", "feat", "abc", "main", Person("a", "A")))) }
-        val listed = ReviewTargets(work, { Pick(one) }).list().targets.single().target
+        val listed = ReviewTargets(work, { Pick(one) }, held = { _, _, _ -> emptyList() }).list().targets.single().target
         assertEquals("origin's own PR keeps origin's path when listed", null to "me/shop", listed.repo to listed.origin)
         assertEquals("me/shop", ReviewHosts.onRepositoryOf(work, listing("acme/shop"), listed).repository)
         git(work.root, "remote", "set-url", "origin", "git@fakehost:acme/shop") // `gh repo fork --remote`, the other way round
@@ -356,7 +356,7 @@ class ForkFetchTest {
         assertEquals(null, ListedPick(work).repo())
         ListedPick(work).pick("me/shop")
         assertEquals("me/shop", ListedPick(work).repo())
-        val listing = ReviewTargets(work, { Pick(host, switch = Switch(Fork("me/shop", "acme/shop"))) }).list()
+        val listing = ReviewTargets(work, { Pick(host, switch = Switch(Fork("me/shop", "acme/shop"))) }, held = { _, _, _ -> emptyList() }).list()
         assertEquals(Fork("me/shop", "acme/shop") to "acme/shop", listing.switch.fork to listing.listed)
         ListedPick(work).pick(null)
         assertEquals("gh's default forgets the pick", null, ListedPick(work).repo())

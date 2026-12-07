@@ -343,7 +343,32 @@ class GitHubApiTest {
         val e = fails { api.graphql("{}", 5_000) }
         assertEquals("Bad credentials", e.message)
         assertFalse("nothing reached GitHub's side of the call", e.timedOut)
+        assertTrue("still marked refused: the card", e.refused)
         assertEquals(1, auth.size)
+    }
+
+    /** gh's token found but GitHub couldn't say whose it is: the call fails with that, unmarked, so no card (spec/gitlab.md step 7). */
+    @Test
+    fun `a 401 whose renewal can't tell whose token it is fails with that, never read as signed out`() {
+        serve(401 to """{"message":"Bad credentials"}""")
+        val root = "http://127.0.0.1:${server.address.port}"
+        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(),
+            tokens = gh { _ -> throw io.github.vatsarishabh22.reviewlens.core.UncheckedAccount("Couldn't tell which account gh's token is: offline") })
+        val e = fails { api.graphql("{}", 5_000) }
+        assertEquals("Couldn't tell which account gh's token is: offline", e.message)
+        assertEquals("not refused, not may-have-landed: a write reads it as nothing posted", listOf(false, false), listOf(e.refused, e.timedOut))
+        assertEquals(1, auth.size)
+    }
+
+    /** A 401 late in the call's time: no time was left to ask whose gh's token is, so it is no replacement and the call stays refused. */
+    @Test
+    fun `a 401 whose renewal had no time left to check stays a refusal, so the card shows`() {
+        serve(401 to """{"message":"Bad credentials"}""")
+        val root = "http://127.0.0.1:${server.address.port}"
+        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(),
+            tokens = gh { _ -> throw io.github.vatsarishabh22.reviewlens.core.UncheckedAccount("Couldn't tell which account gh's token is: GitHub wasn't asked in time", timedOut = true) })
+        val e = fails { api.graphql("{}", 5_000) }
+        assertTrue("refused: the card", e.refused)
     }
 
     /** A token revoked mid-review: gh's token is read again once on a 401, and the call sent once more with it. */

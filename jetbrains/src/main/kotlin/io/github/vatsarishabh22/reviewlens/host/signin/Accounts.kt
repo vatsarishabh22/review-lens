@@ -7,6 +7,7 @@ import com.intellij.credentialStore.Credentials
 import com.intellij.credentialStore.generateServiceName
 import com.intellij.ide.passwordSafe.PasswordSafe
 import io.github.vatsarishabh22.reviewlens.core.CliException
+import io.github.vatsarishabh22.reviewlens.core.waited
 
 /** Where secrets are kept: the IDE's password store, or a map in a test. Reads may ask the OS keychain: off EDT. */
 interface Vault {
@@ -40,7 +41,7 @@ class BoundedVault(
         return try {
             (running ?: mine).get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (e: java.util.concurrent.TimeoutException) {
-            throw CliException("Your keychain didn't answer in ${timeoutMs / 1000} s; check for a keychain prompt", timedOut = true)
+            throw CliException("Your keychain didn't answer in ${waited(timeoutMs.toInt())}; check for a keychain prompt", timedOut = true)
         } catch (e: java.util.concurrent.ExecutionException) {
             throw e.cause ?: e
         }

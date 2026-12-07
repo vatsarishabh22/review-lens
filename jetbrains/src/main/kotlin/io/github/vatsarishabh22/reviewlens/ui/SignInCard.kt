@@ -31,21 +31,35 @@ class SignInCard(
     private val onSignedIn: (String) -> Unit,
     /** Sign out of an account whose sign-in ended, so gh's or glab's account is used again. */
     private val onSignOut: (String, String) -> Unit,
+    /** "Use <other> here": the switch to another account (spec/gitlab.md, Signing in, step 7). */
+    private val onUse: (String) -> Unit,
 ) : JPanel(BorderLayout()) {
     private var server: String? = null
     private var account: String? = null
+    private var remembered: String? = null
+    private var repository: String? = null
+    private var other: String? = null
     private var unit = ReviewUnit.PR
+    /** Whether the card shows the offer, not a code or how a sign-in ended: only the offer names the repository. */
+    private var atOffer = false
     /** The wait in flight, stopped by swapping it out. */
     private val waiting = AtomicReference<Any?>(null)
 
     init { isOpaque = false; border = JBUI.Borders.empty(8, 10, 4, 10); isVisible = false }
 
-    /** Shows the offer for [server] (null hides the card); [account], the one whose sign-in ended. */
-    fun offer(server: String?, account: String?, unit: ReviewUnit) {
-        // a reload with the same offer keeps what the card shows (the code, "The code ran out", "Couldn't sign in")
-        if (server != null && server == this.server && account == this.account && isVisible) return
+    /**
+     * Shows the offer for [server] (null hides the card); [account], Review Lens's own whose sign-in ended; [remembered],
+     * the repository's account, and [other], one held beside it to switch to.
+     */
+    fun offer(server: String?, account: String?, unit: ReviewUnit, remembered: String? = null, repository: String? = null, other: String? = null) {
+        // a reload with the same offer keeps what the card shows (the code, "The code ran out", "Couldn't sign in"); a new
+        // repository name only redraws the offer itself, never a wait in flight
+        if (server != null && server == this.server && account == this.account && remembered == this.remembered && other == this.other && isVisible) {
+            if (repository != this.repository) { this.repository = repository; if (atOffer) showOffer() }
+            return
+        }
         stop()
-        this.server = server; this.account = account; this.unit = unit
+        this.server = server; this.account = account; this.unit = unit; this.remembered = remembered; this.repository = repository; this.other = other
         isVisible = server != null
         if (server != null) showOffer()
     }
@@ -54,19 +68,28 @@ class SignInCard(
     private val hostName get() = flow?.hostName ?: "the host"
 
     private fun showOffer() {
+        atOffer = true
         val below = "Without signing in, the panel lists this repository's branches to review."
         val ended = account
         if (ended != null) return show(card(bold("Your sign-in as $ended ended"),
-            fine("$hostName no longer takes Review Lens's token for $ended: it was revoked on $server, or unused for 6 months. Sign in again as $ended, or sign out to use ${if (hostName == "GitLab") "glab" else "gh"}'s account."),
+            // Sign out forgets the token, not the repository's account: what reviews next is the switch's, in "Reviewing as"
+            fine("$hostName no longer takes Review Lens's token for $ended: it was revoked on $server, or unused for 6 months. Sign in again as $ended, or sign out and pick another account in \"Reviewing as\"."),
             // one above the other: two buttons naming the account don't fit side by side (seen in the sandbox)
             vgap(8), row(primary("Sign in again as $ended") { begin() }), vgap(6),
             row(JButton("Sign out of $ended").apply { isOpaque = false; addActionListener { onSignOut(server!!, ended) } })), below)
+        // the repository's account with no sign-in (prototype: lostCard); a sign-in as another leaves it, only a switch moves on
+        remembered?.let { gone -> return show(card(bold("$gone isn't signed in"),
+            fine("You review ${repository ?: "this repository"} as $gone. It was signed out in another window, or its sign-in ended."),
+            vgap(8), row(primary("Sign in again as $gone") { begin() }),
+            // one above the other, as the ended card's: two buttons naming accounts don't fit side by side
+            *other?.let { o -> arrayOf(vgap(6), row(JButton("Use $o here").apply { isOpaque = false; addActionListener { onUse(o) } })) }.orEmpty()), below) }
         val why = "This repository's origin is on $server. Signed in, Review Lens lists the ${unit.short}s waiting on you and posts your review as you${if (unit.viewedOnHost) ", and syncs Viewed" else ""}."
         show(card(bold("Sign in to $hostName to see ${unit.noun}s"), fine(why), vgap(8), row(primary("Sign in with $hostName") { begin() })), below)
     }
 
     private fun begin() {
         val flow = flow ?: return
+        atOffer = false
         val mine = Any().also { stop(); waiting.set(it) }
         show(card(line("Asking $hostName for a code…").apply { icon = AnimatedIcon.Default() }))
         ApplicationManager.getApplication().executeOnPooledThread {
@@ -109,7 +132,7 @@ class SignInCard(
 
     private fun signedIn(end: SignInEnd.SignedIn) {
         // another account than the one the card named can approve: said, and the account rule's mismatch card comes later
-        val title = "Signed in to $hostName as ${end.login}" + (account?.takeIf { it != end.login }?.let { ", not $it" } ?: "")
+        val title = "Signed in to $hostName as ${end.login}" + ((account ?: remembered)?.takeIf { !it.equals(end.login, ignoreCase = true) }?.let { ", not $it" } ?: "")
         offer(null, null, unit)
         onSignedIn(title)
     }

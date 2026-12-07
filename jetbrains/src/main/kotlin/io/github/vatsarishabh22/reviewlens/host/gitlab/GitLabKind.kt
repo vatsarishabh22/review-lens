@@ -1,8 +1,11 @@
 package io.github.vatsarishabh22.reviewlens.host.gitlab
 
+import com.google.gson.JsonObject
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.signin.OwnAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.SignInApp
+import io.github.vatsarishabh22.reviewlens.host.signin.TokenAccount
+import io.github.vatsarishabh22.reviewlens.host.signin.noToken
 import io.github.vatsarishabh22.reviewlens.host.signin.ownAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.tokensFor
 import java.nio.file.Path
@@ -39,24 +42,35 @@ object GitLabKind : HostKind {
      * Review Lens's own account on [server] (gitlab.com), else glab's, on origin's project; no token: the branch list, with
      * the sign-in card where Review Lens signs in itself, else glab's words.
      */
-    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean): Pick =
-        connect(git, server, { ownAccount(server) }) { GlabToken(server) }
+    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?): Pick =
+        // a list compares glab's account itself, with its words, so only a review's pick checks the first token; a token
+        // renewed after a 401 is checked for every pick, a list's included, as a review goes on with the list's pick
+        listPick(connect(git, server, remembered, { ownAccount(server) }) { glab(server, remembered, list) }, list)
 
-    /** [connect] with Review Lens's own account ([ownRead]) and [cli], glab's token, asked only when there is none (as GitHubKind's). */
-    internal fun connect(git: GitClient, server: String, ownRead: () -> OwnAccount?, cli: () -> TokenSource): Pick {
+    /** [pick] marked [Pick.unchecked] when a [list] took glab's token as the remembered account without asking GitLab whose it is. */
+    internal fun listPick(pick: Pick, list: Boolean) = pick.copy(unchecked = list && pick.cli != null && pick.remembered != null)
+
+    /** glab's token as [remembered]: a [list] leaves the first one unchecked, as its read names the account. */
+    internal fun glab(server: String, remembered: String?, list: Boolean) = GlabToken(server, remembered, checkFirst = !list)
+
+    /**
+     * [connect] with Review Lens's own account ([ownRead]), used when it is the [remembered] one or none is, and [cli],
+     * glab's token, asked only otherwise (as GitHubKind's); glab holds one account, so whose it is the list's read says.
+     */
+    internal fun connect(git: GitClient, server: String, remembered: String?, ownRead: () -> OwnAccount?, cli: () -> TokenSource): Pick {
         // a keychain that didn't answer is said, never read as "not signed in": that would fall to glab's account
-        val own = try { ownRead() } catch (e: CliException) { return Pick(null, e.message) }
-        val none = Pick(null, signIn = SignInApp.of(server)?.server, account = own?.login)
+        val own = try { ownRead() } catch (e: CliException) { return Pick(null, e.message) }?.takeIf { remembered == null || it.login.equals(remembered, ignoreCase = true) }
+        val none = Pick(null, signIn = SignInApp.of(server)?.server, account = own?.login, remembered = remembered)
         val tokens = tokensFor(own, cli) ?: return none
         val token = try {
             tokens.token(10_000)
         } catch (e: Exception) {
             if (own != null) return Pick(null, e.message) // our own store didn't answer: said, no card, never glab's
-            // beside the card, a stuck glab's reason still shows (a keychain prompt)
-            return if (none.signIn != null) none.copy(why = noTokenWhy(e).takeIf { (e as? CliException)?.timedOut == true }) else Pick(null, noTokenWhy(e))
-        } ?: return if (none.signIn != null) none else Pick(null, "Sign in to GitLab with glab auth login")
+            if (e is UncheckedAccount) return Pick(null, e.message, remembered = remembered) // glab's token may be the account: said, no card
+            return noToken(e, none, noTokenWhy(e))
+        } ?: return if (none.signIn != null) none else none.copy(why = "Sign in to GitLab with glab auth login")
         val project = git.originUrl()?.let(::remotePath) ?: return Pick(null)
-        return Pick(GitLabClient(GitLabApi(server, token, tokens = tokens), project), signIn = none.signIn, account = own?.login, cli = "glab".takeIf { own == null })
+        return none.copy(host = GitLabClient(GitLabApi(server, token, tokens = tokens), project), cli = "glab".takeIf { own == null })
     }
 
     /** Why glab gave no token: not installed, or stuck on a prompt; else its own words. */
@@ -71,11 +85,47 @@ object GitLabKind : HostKind {
  * glab's token for [host], each read stopped after the milliseconds given (10 s at most). Every read runs in one folder (the
  * home folder), so the claim and the account read the same config. Never logged: runCli logs a failure's stderr only.
  */
-class GlabToken(private val host: String) : TokenSource {
-    private val dir = Path.of(System.getProperty("user.home"))
+class GlabToken(
+    private val host: String,
+    /** The account the token must be (the repository's, spec/gitlab.md, Signing in, step 7); null takes glab's whoever it is. */
+    private val login: String? = null,
+    /** Whether the first token is checked too, not only a renewed one: a list's read checks it itself, with its own words. */
+    internal val checkFirst: Boolean = true,
+    private val who: (String, Int) -> String? = { token, ms -> (GitLabApi(host, token).get("user", ms) as? JsonObject)?.get("username")?.takeIf { it.isJsonPrimitive }?.asString },
+    /** glab's token, read within the milliseconds given. */
+    private val read: (Int) -> String = { ms -> runCli(Path.of(System.getProperty("user.home")), "glab", "config", "get", "token", "--host", host, timeoutMs = ms) },
+    /** One glab call that renews an expired OAuth token, within the milliseconds given. */
+    private val renew: (Int) -> Unit = { ms -> runCli(Path.of(System.getProperty("user.home")), "glab", "api", "--hostname", host, "user", timeoutMs = ms) },
+) : TokenSource {
+    private val account = TokenAccount("glab", "GitLab", host, who)
 
-    override fun token(timeoutMs: Int): String? =
-        runCli(dir, "glab", "config", "get", "token", "--host", host, timeoutMs = minOf(timeoutMs, 10_000)).ifEmpty { null }
+    /**
+     * glab's token, checked first when [checkFirst]: a token GitLab refuses (glab's OAuth token expires after 2 h) is renewed
+     * once, as after a 401 ([renewed]), within the same time; one that is another account's is said by name ([UncheckedAccount]).
+     */
+    override fun token(timeoutMs: Int): String? {
+        val ms = minOf(timeoutMs, 10_000)
+        val until = System.nanoTime() / 1_000_000 + ms
+        val token = read(ms).ifEmpty { null } ?: return null
+        if (login == null || !checkFirst) return token
+        val holds = account.of(token, left(until)) ?: return renewed(token, left(until))
+        // glab holds one account: its token is used only once GitLab says it is [login]'s, never another's in silence
+        if (!holds.equals(login, ignoreCase = true)) throw UncheckedAccount(notTheAccount("glab", holds, login))
+        return token
+    }
+
+    private fun left(until: Long) = (until - System.nanoTime() / 1_000_000).toInt()
+
+    /** glab's token, taken only once GitLab says it is [login]'s (any, with no [login]); null when it is refused, said when another's. */
+    private fun checkedToken(timeoutMs: Int): String? {
+        val until = System.nanoTime() / 1_000_000 + timeoutMs
+        val token = read(timeoutMs).ifEmpty { null } ?: return null
+        if (login == null) return token
+        val holds = account.of(token, left(until)) ?: return null
+        // as [token]'s check: another account is named, never a plain "isn't signed in"
+        if (!holds.equals(login, ignoreCase = true)) throw UncheckedAccount(notTheAccount("glab", holds, login))
+        return token
+    }
 
     /**
      * After a 401: one glab call, which renews an expired OAuth token (measured: its expiry moved to the call plus 2 h),
@@ -83,8 +133,8 @@ class GlabToken(private val host: String) : TokenSource {
      */
     override fun renewed(refused: String, timeoutMs: Int): String? {
         val start = System.nanoTime()
-        runCatching { runCli(dir, "glab", "api", "--hostname", host, "user", timeoutMs = minOf(timeoutMs, 10_000)) }
+        runCatching { renew(minOf(timeoutMs, 10_000)) }
         val left = timeoutMs - ((System.nanoTime() - start) / 1_000_000).toInt()
-        return if (left > 0) token(left) else null
+        return if (left > 0) checkedToken(minOf(left, 10_000)) else null // glab may hold another account by now
     }
 }

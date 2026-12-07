@@ -42,6 +42,17 @@ data class ReviewMeta(
     /** Of [changes] (the scope's files now), the ones ticked at the version they have: "x of N viewed". */
     fun viewedNow(changes: List<FileChange>): List<FileChange> = changes.filter { reviewed[it.path] == it.newBlob }
 
+    /**
+     * The files viewed at today's version queued to be sent as the account a review switches to (spec/gitlab.md, Signing
+     * in, step 7), [only] those when given, the rest of the queue kept; a merge request or a branch queues none (no Viewed
+     * on the host).
+     */
+    fun carried(changes: List<FileChange>, only: Set<String>? = null): ReviewMeta {
+        if (target.prNumber == null || !target.unit.viewedOnHost) return this
+        val viewed = viewedNow(changes).filter { only == null || it.path in only }.associate { it.path to true }
+        return if (viewed.isEmpty()) this else copy(unsent = unsent.orEmpty() + viewed)
+    }
+
     /** At Exit: keeps the ticks of [functions] (the scope's changed functions) and drops the rest. */
     fun keepChecked(functions: Set<String>): ReviewMeta = copy(checked = checked?.filterKeys { it in functions }?.ifEmpty { null })
 
@@ -68,6 +79,22 @@ data class ReviewMeta(
          */
         fun foldIn(git: GitClient, read: ReviewMeta, folded: ReviewMeta): ReviewMeta =
             change(git, read.target.key) { now -> if (now == null || now == read) folded else now }
+
+        /**
+         * The switch's carry over every saved review (spec/gitlab.md, Signing in, step 7): one whose key the new account's
+         * read lists in [heads] (key → the review's head on the host now) and whose scope ends at that head gets
+         * [carried]; a review with new commits since, or not listed (merged, closed, another repository), or saved on
+         * another [origin] than now, is left as it was, as is one whose file or range can't be read. The keys carried.
+         */
+        fun carryAll(git: GitClient, heads: Map<String, String>, origin: String?): List<String> = heads.keys.sorted().filter { key ->
+            runCatching {
+                val saved = load(git, key) ?: return@runCatching false
+                val elsewhere = saved.target.origin?.let { !it.equals(origin, ignoreCase = true) } == true
+                if (elsewhere || saved.range.to != heads[key]) return@runCatching false
+                val changes = git.changes(saved.range)
+                change(git, key) { (it ?: saved).carried(changes) }.unsent != saved.unsent
+            }.getOrDefault(false)
+        }
 
         private val LOCK = Any()
     }

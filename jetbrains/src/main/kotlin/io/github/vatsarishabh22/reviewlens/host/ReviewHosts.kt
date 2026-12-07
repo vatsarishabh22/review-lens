@@ -1,5 +1,6 @@
 package io.github.vatsarishabh22.reviewlens.host
 
+import com.intellij.openapi.diagnostic.logger
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.github.*
 import io.github.vatsarishabh22.reviewlens.host.gitlab.*
@@ -21,7 +22,7 @@ object ReviewHosts {
      */
     internal val kinds: List<HostKind> = listOf(GitLabKind, GitHubKind)
 
-    private val picked = ConcurrentHashMap<Path, Pick>()
+    internal val picked = ConcurrentHashMap<Path, Pick>()
 
     /**
      * The host and account for [git]'s calls; a pick that found none is tried again, as a review never reloads the list (a
@@ -30,7 +31,19 @@ object ReviewHosts {
      * while a prompt waits, each call waits out gh's 10 s (measured: a reload 20 s, a Finish's reads 20 s). Keeping a miss
      * per action would save 10 to 20 s in that rare state, at the cost of an action passed through every service.
      */
-    fun of(git: GitClient): ReviewHost? = picked[git.root]?.host ?: pick(git, list = false).also { picked[git.root] = it }.host
+    fun of(git: GitClient): ReviewHost? = current(git)?.host ?: pick(git, list = false).also { picked[git.root] = it }.host
+
+    /**
+     * [git]'s cached pick while it was made as the account `account.json` remembers now (spec/gitlab.md, Signing in, step
+     * 7), so a pick made before a switch or a first list wrote the file, even one stored after it, is never used again.
+     * Checked on read, never on store: a write between a check and a store would slip through. A list's [Pick.unchecked]
+     * token never stands for the account here: the review picks again, its token checked.
+     */
+    internal fun current(git: GitClient): Pick? = picked[git.root]?.takeIf { p ->
+        if (p.unchecked) return@takeIf false
+        val server = p.host?.server ?: return@takeIf true
+        p.remembered.equals(AccountFile(git).login(server), ignoreCase = true)
+    }
 
     /**
      * The picked host's [ReviewHost.name] for UI text, read without picking (picking runs `ssh`/`gh`, never on EDT). The PR
@@ -78,6 +91,58 @@ object ReviewHosts {
     /** No host for [git]: the reason the last pick found (an old `gh`), else sign in. */
     fun notSignedIn(git: GitClient) = noHost(picked[git.root]?.why)
 
+    /**
+     * Remembers [login], the one [git]'s first list was read as on [server], while none is (spec/gitlab.md, Signing in, step 7).
+     * The cached pick was made before the file existed, so the next call picks again ([current]), as [login], by name.
+     * A file that can't be written is logged, never the list's failure: the list was read, and the next one tries again.
+     */
+    fun remember(git: GitClient, server: String, login: String) {
+        runCatching { AccountFile(git).rememberIfNone(server, login) }.onFailure { logger<ReviewHosts>().info("account.json not written", it) }
+    }
+
+    /**
+     * Every account [server] can be reviewed as, known without the network (the switch's menu, spec/gitlab.md, Signing in,
+     * step 7): Review Lens's own, its kind's CLI's ([HostKind.held]), and [viewer], whom the list was read as through
+     * [cli]; one row per login, in any case. Reads the password store: off EDT.
+     */
+    fun held(server: String, viewer: String?, cli: String?): List<HeldAccount> =
+        // the store only where Review Lens signs in: elsewhere it holds no account, and a stuck keychain would only wait
+        heldOf(SignInApp.of(server)?.let { runCatching { Accounts.ide.account(server) }.getOrNull() }, kinds.firstOrNull { it.claims(server) }?.held(server).orEmpty(), viewer, cli)
+
+    /** [held] from what it read: [own], Review Lens's; [tool], the kind's CLI's; [viewer] through [cli]. Own first, one row per login. */
+    internal fun heldOf(own: String?, tool: List<HeldAccount>, viewer: String?, cli: String?): List<HeldAccount> {
+        val read = viewer?.let { v -> cli?.let { HeldAccount(v, listOf(it)) } }
+        val all = listOfNotNull(own?.let { HeldAccount(it, listOf(HeldAccount.OWN)) }) + tool + listOfNotNull(read)
+        return all.groupBy { it.login.lowercase() }.values.map { same -> HeldAccount(same.first().login, same.flatMap { it.from }.distinct()) }
+    }
+
+    /**
+     * A list's pick made as [login], whatever is remembered: the switch's (step 7), whose list read is its check. Writes
+     * nothing and keeps nothing; [switchTo] keeps it. Resolves origin and asks the CLI: off EDT.
+     */
+    fun pickAs(git: GitClient, login: String): Pick = pick(git, list = true, remembered = login)
+
+    /**
+     * Who [git]'s calls go as now, for "Reviewing as" in a review (no list read): Review Lens's own when in use, else the
+     * remembered account through the CLI; null when neither is known. Picks: off EDT.
+     */
+    fun inUse(git: GitClient): InUse? {
+        val pick = current(git)?.takeIf { it.host != null } ?: pick(git, list = false).also { picked[git.root] = it }
+        val server = pick.host?.server ?: return null
+        return pick.inUse(held(server, null, null))
+    }
+
+    /**
+     * Makes [pick]'s account (made by [pickAs], its list read checked) [git]'s whatever was, on the server that pick
+     * resolved, and keeps the pick: nothing is resolved again. Throws when the pick has no host, so a switch never
+     * reports done without a write.
+     */
+    fun switchTo(git: GitClient, pick: Pick) {
+        val server = pick.host?.server ?: throw CliException("No host to switch on")
+        AccountFile(git).remember(server, pick.remembered ?: throw CliException("No account to switch to"))
+        picked[git.root] = pick.copy(unchecked = false) // its list read named the account: checked
+    }
+
     /** A list load's pick, whole: the host naming the repository to list, origin's fork and why there is no host. */
     fun forList(git: GitClient): Pick = pick(git, list = true).also { picked[git.root] = it }
 
@@ -97,9 +162,10 @@ object ReviewHosts {
     }
 
     /** The host and account for [git], from the kind that claims origin's host; for a [list], on the repository it lists. */
-    private fun pick(git: GitClient, list: Boolean): Pick {
+    private fun pick(git: GitClient, list: Boolean, remembered: String? = null): Pick {
         val (server, remotes) = originsHost(git) ?: return Pick(null)
-        return connect(kinds, server) { it.connect(git, server, remotes, list) }
+        val login = remembered ?: AccountFile(git).login(server)
+        return connect(kinds, server) { it.connect(git, server, remotes, list, login) }
     }
 
     /** The first of [kinds] claiming [server] connects; the pick carries that kind's [HostKind.unit], whatever the kind put in it. */
