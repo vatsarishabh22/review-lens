@@ -212,8 +212,8 @@ Every editor keeps these rules, so no two of them can undo each other:
 
 | # | Rule | So that |
 |---|---|---|
-| 1 | **One writer per store.** `<key>.json` is changed only through one change function, one change at a time, each made to what the file holds then; `stacks.json` likewise; Viewed ticks go to the host only through the one tick line ([Viewed sync](#viewed-sync) step 4); a thread or a posted comment has one write on its way at a time. | A tick or a draft made while anything else runs is kept, and the host gets every tick in click order. |
-| 2 | **Start, a re-scope, Finish, Exit and the load on opening hold the busy state**; only the step that took it frees it or hands it on (Finish's post becomes its exit). Meanwhile the others are greyed, and reached anyway (a link in a notice, a shortcut) are refused with a notice saying what is under way. The review's state in memory is published only by the load that holds it. | An older step ending late never frees a newer one, and a load never shows a review another step has since ended or started. |
+| 1 | **One writer per store.** `<key>.json` is changed only through one change function, one change at a time, each made to what the file holds then; `stacks.json` likewise; `account.json` too, and a list writes it only while nothing is remembered for origin's server, so a pick made while a list loads stays; Viewed ticks go to the host only through the one tick line ([Viewed sync](#viewed-sync) step 4); a thread or a posted comment has one write on its way at a time. | A tick or a draft made while anything else runs is kept, and the host gets every tick in click order. |
+| 2 | **Start, a re-scope, Finish, Exit, the load on opening and an account switch (spec/gitlab.md, Signing in, step 7) hold the busy state**; only the step that took it frees it or hands it on (Finish's post becomes its exit). Meanwhile the others are greyed, and reached anyway (a link in a notice, a shortcut) are refused with a notice saying what is under way. The review's state in memory is published only by the load that holds it. | An older step ending late never frees a newer one, and a load never shows a review another step has since ended or started. |
 | 3 | **A background answer lands only on what it was asked for**, if that is still on screen (the page as opened, the review, its scope, the list); of two reads of one thing, the one started last wins. | A late answer never lands on the next PR, review or list. |
 | 4 | **A saved file is replaced whole** (written beside it, then moved over it). | A reader never sees half a file. |
 | 5 | **What Finish posts is frozen while it posts**: changing a draft meanwhile is refused with a notice, the text kept. | A draft is posted as it is marked, never posted again. |
@@ -259,6 +259,7 @@ Everything lives in `.git/review-lens/`, outside the working tree, as JSON. The 
 | `active.json` | From Start to Exit | The review in progress: target, head, `review/<key>` branch, the ref to go back to, the stash message (or `null`) |
 | `<key>.json` | Kept across reviews | One PR's scope (`range`, `scopeLabel`), ticks (`reviewed`, `unsent`), `seenHead` for "since your last review", `parentHead`: its stack parent's head at its last load (see [Stacks](#stacks)), `drafts`, `checked`: the impact map's ticks per changed function, kept with a hash of its text ([impact.md](impact.md)), and `verdict`: the last event GitHub accepted (`COMMENT`, `APPROVE`, `REQUEST_CHANGES`), absent until one is posted |
 | `listed.json` | Kept until you switch; deleted when you pick gh's default | `repo`: the repository you picked in a fork's list header, its full path (see [Forks](#forks)) |
+| `account.json` | Written when nothing is remembered for origin's server, and at your pick; forgotten as [gitlab.md](gitlab.md) step 7 says | `server` and `login`: the account this repository is listed and reviewed as ([gitlab.md](gitlab.md), Signing in, step 7) |
 | `stacks.json` | Rewritten at each list | `seen`: each listed repository's full path in lower case → what the last list of it saw, PR number → its parent's `number`, that parent's `head` then, and `onBranch` when it is stacked the host's way (see [Stacks](#stacks)); `counts`: each listed repository's path the same way → each stacked PR's own file count, keyed by `<parent head>..<head>`; a file from 0.1.5 reads as empty. A notes file that can't be written is skipped: the list and a re-scope go on with what the host said. Two commit ids fix the answer, so an entry never goes stale; a push makes a new key, and keys no PR in the list uses any more are dropped. See [Stacks](#stacks) |
 
 `<key>` is `pr-<number>` for a PR in `origin`'s repository, `pr-<number>-<code>` for a PR in any other (a fork's
@@ -270,7 +271,7 @@ request ([gitlab.md](gitlab.md)), or `branch-<name>` for a branch, with anything
 which moves when an `upstream` is added; before forks every PR was fetched from `origin` (`pull/<number>/head`), so a
 `pr-<number>` written then names origin's PR. ponytail: repointing `origin` itself (`git remote set-url`) still shares a
 `pr-<number>` between the two repositories.
-The prefixes keep a branch named `active`, `listed`, `stacks` or `pr-7` from overwriting another file. The prefix also
+The prefixes keep a branch named `active`, `listed`, `account`, `stacks` or `pr-7` from overwriting another file. The prefix also
 says what the review is called: `pr-` a pull request shown as `#7`, `mr-` a merge request shown as `!5`, so a saved review
 is named right with no host signed in.
 

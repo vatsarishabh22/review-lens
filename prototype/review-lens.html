@@ -383,13 +383,15 @@ div.cm-row .jump { text-align: left; }
 .acct-btn:hover { background: var(--hover); }
 .acct-btn b { color: var(--fg); font-weight: 600; }
 .acct-btn .avatar { width: 16px; height: 16px; font-size: 7px; grid-row: auto; }
-.acct-pop { left: 10px; top: 26px; width: 280px; }
+.acct-pop { left: 10px; top: 26px; width: max-content; min-width: 280px; max-width: 600px; }
+.acct-pop .item { white-space: nowrap; }
 .repo-line { padding: 0 10px 6px; }
 .repo-line .acct-btn { display: block; width: 100%; text-align: left; }
 .repo-line .acct-btn b { display: block; font-size: 12px; }
 .acct-pop b.wrap { overflow-wrap: anywhere; }
 .acct-pop .pop-label { padding: 6px 10px 2px; font-size: 11px; color: var(--muted); }
-.acct-pop .item .who { font-size: 11px; color: var(--muted); }
+/* one line per row: the platform's list popup sizes each row for one (two were clipped in the plugin) */
+.acct-pop .item .who { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .acct-pop .item:disabled { opacity: .55; cursor: default; background: none; }
 .acct-pop .why { padding: 4px 10px 6px; }
 .rules table.events td { font-size: 12px; }
@@ -1061,10 +1063,10 @@ function acctRow() {
 }
 function acctPop() {
   const inReview = S.mode === "review", now = acctLogin(), logins = [...new Set(S.tokens.map(t => t.login))];
-  const gone = lost() ? `<button class="item" data-act="signin"><span class="tick">✓</span><span><b>${esc(now)}</b><div class="who">Not signed in · sign in again</div></span></button>` : "";
+  const gone = lost() ? `<button class="item" data-act="signin"><span class="tick">✓</span><span><b>${esc(now)}</b> <span class="who">· not signed in · sign in again</span></span></button>` : "";
   const rows = logins.filter(l => !(lost() && l === now)).map(login => { const blind = !sees(S, login), a = withLook({ login });
-    return `<button class="item" data-act="acct-use" data-login="${login}"><span class="tick">${login === now ? "✓" : ""}</span><span><b>${esc(a.login)}</b><div class="who">${blind ? `Can't see ${repoOf(S)}` : `From ${sourcesOf(login).join(" and ")}`}</div></span></button>`; }).join("");
-  const out = ownHeld(now) ? `<button class="item" data-act="signout"><span class="tick"></span><span>Sign out of Review Lens as ${esc(now)}<div class="who">In every repository${sourcesOf(now).length > 1 ? `; gh's ${esc(now)} stays` : ""}</div></span></button>`
+    return `<button class="item" data-act="acct-use" data-login="${login}"><span class="tick">${login === now ? "✓" : ""}</span><span><b>${esc(a.login)}</b> <span class="who">· ${blind ? `can't see ${repoOf(S)}` : `from ${sourcesOf(login).join(" and ")}`}</span></span></button>`; }).join("");
+  const out = ownHeld(now) ? `<button class="item" data-act="signout"><span class="tick"></span><span>Sign out of Review Lens as ${esc(now)} <span class="who">· in every repository${sourcesOf(now).length > 1 ? `; gh's ${esc(now)} stays` : ""}</span></span></button>`
     : now && !lost() ? (tool => `<div class="why fineprint">${esc(now)} is ${tool}'s sign-in: sign out with ${tool} auth logout.</div>`)(sourcesOf(now)[0]) : "";
   return `<div class="pop acct-pop"><div class="pop-label">${hostKind()} · ${hostName()}</div>${gone}${rows}
     <div class="why fineprint">${inReview ? "Switching keeps this review: files viewed at today's version go with the new account, and drafts post as it" : esc(whyOf(S))}.</div>${out ? `<hr>${out}` : ""}</div>`;
@@ -1163,7 +1165,7 @@ function tool() {
   const out = S.mode !== "review" && S.auth !== "in";
   const body = out ? signIn() : (S.mode === "review" ? reviewFiles() : S.panel === "list" ? prList() : prDetail());
   const limit = S.limited ? '<div class="limit fineprint"><span class="spin"></span> GitLab is busy (too many calls this minute): trying again in 12 s</div>' : "";
-  return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div><div class="tool-body">${out ? "" : acctRow()}${limit}${body}</div></aside>`;
+  return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
 }
 // Finish review and Exit, as the review bar and the Review panel both show them
 function endButtons(at) {
@@ -1488,7 +1490,8 @@ function syncLine() {
   // GitLab keeps its Viewed checkboxes in the browser, with no API: ticks stay on this laptop (spec/gitlab.md)
   if (gl()) return '<span title="GitLab has no API for its Viewed checkboxes">Viewed kept on this laptop</span>';
   if (lost()) { const w = Object.keys(S.waiting || {}).length; return `<span>${w ? `${plural(w, "tick waits", "ticks wait")} for ${esc(S.lostAs)}` : `Ticks wait for ${esc(S.lostAs)}`}</span>`; }
-  if (S.carrying) return `<span class="sending"><span class="spin"></span> Sending ${plural(S.carrying.n, "viewed file", "viewed files")} as ${esc(S.carrying.login)}…</span>`;
+  // the row above names the new account: the line is the tick line's own
+  if (S.carrying) return `<span class="sending"><span class="spin"></span> Sending ${S.carrying.n} to GitHub…</span>`;
   const n = new Set(SENDING.calls.flatMap(c => c.paths)).size;
   return SENDING.shown && n ? `<span class="sending"><span class="spin"></span> Sending ${n} to GitHub…</span>` : "<span>Synced with GitHub</span>";
 }
@@ -1810,7 +1813,8 @@ const ACCOUNT_EVENTS = [
 function said(kind, login, n) {
   const repo = repoOf(S);
   return [...({
-    blind: [`${login} can't see ${repo}`, `GitHub answered 404 for ${login}. Still reviewing as ${acctLogin()}.`],
+    // the host's own words, whatever they are (a 404, no token, no answer): nothing moved
+    blind: [`Not switched to ${login}`, `GitHub answered 404 for ${login}. Still reviewing as ${acctLogin()}.`],
     again: [`Signed in to GitHub as ${login}`, n ? `The review goes on: ${plural(n, "tick that waited is", "ticks that waited are")} sent.` : "The review goes on."],
     "signout-review": [`Signed out of Review Lens as ${login}`, "The review keeps going: ticks wait until you sign in again or pick another account in the account row."],
     signout: [`Signed out of Review Lens as ${login}`, "In every repository. This one picks its account again."],

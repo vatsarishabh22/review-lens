@@ -117,28 +117,74 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    with gh alone: a review restored after a restart, or a project closed meanwhile, picks again and may find another
    account; an idle window keeps its pick until it lists again. The account rule closes both: a repository remembers
    its account, and a review follows it.
-   The row names Review Lens's own account whenever it is signed in, with Sign out, even when the list fails (so Sign out
-   stays reachable offline); otherwise whoever the list was read as, from the list's own read (GitHub's `viewer{login}`,
+   The row names Review Lens's own account whenever it is the one in use (the repository's account, step 7, or any
+   while none is remembered), with Sign out, even when the list fails (so Sign out stays reachable offline); otherwise
+   whoever the list was read as, from the list's own read (GitHub's `viewer{login}`,
    GitLab's `currentUser{username}`; no extra call), whose menu says to sign out with `gh auth logout` or `glab auth
-   logout` (Review Lens never signs out another tool's account). With neither, no row.
+   logout` (Review Lens never signs out another tool's account); when the read named nobody or got no answer
+   (offline, a 5xx), the remembered account through the tool the pick took, still with that tool's line and never Sign
+   out, as no answer says nothing of the account. With none of these, no row. One rule decides it for the list and a
+   review alike.
 6. **The password store** may ask the OS keychain, which can wait on a prompt nobody answers: every read and write
    stops after 10 s and says "check for a keychain prompt", with no card, and is never taken as "not signed in" (that
    would fall back to gh's or glab's account). The host still lists Review Lens under your
    authorised apps; revoke it there to end the token at once.
 7. **When the account changes** (the account rule; prototype: "When the account changes"). A click is yours and
-   switches; nothing else changes the account in silence. Built so far: the row names the account (step 5); the rest
-   is the next two pieces.
-   - **A repository remembers its account and a review follows it** (next piece). Picking another account in "Reviewing
-     as" switches the list, and an open review goes on as it once that account reads the repository (an account that
-     can't see it gets the host's 404 and nothing moves): files viewed at today's version are sent as it, drafts post as
-     it, and 🔄 starts over, as that account never viewed them. gh is asked for that account's token by name (`gh auth
-     token --user <login>`, gh 2.40 or later; exact case, measured), so `gh auth switch` changes nothing.
+   switches; nothing else changes the account in silence. Built so far: the row names the account (step 5), and a
+   repository remembers its account, which every list and review then uses, and switching; the stand-in and ticks waiting
+   are next.
+   - **A repository remembers its account and a review follows it** (built). The account a repository is first
+     listed as is kept in `account.json` (server and login, as the host spells it) with no click; a list read never
+     replaces it, and a file naming another server than origin's (origin moved) counts as nothing remembered, as does a
+     blank one. The remembered login says whose token is used, Review Lens's own sign-in only when it is that account. A
+     new sign-in replaces Review Lens's account on that server (it holds one), and changes no repository's account: one
+     remembering the old account gets the card (the same-login stand-in is next). When gh can't give the account's token by
+     name (gh before 2.40, a `GH_TOKEN`, which `--user` ignores, measured), its plain token is used only once GitHub
+     says it is that account's (one `user` read per token); another account's, or one GitHub answers 401, is no token,
+     and a check that gets no answer (or one naming no account) is said, with no card, never read as signed out. A gh
+     or glab stuck on a keychain prompt couldn't be asked: said the same way, and with an account remembered never the
+     card naming it signed out. One not installed or too old has no token, like one signed out: the card where Review
+     Lens can sign in itself, else what to do ("Install gh and sign in (gh auth login)"); both kinds take this one rule.
+     With no token for it, the card says "<account> isn't signed in" (prototype: lostCard), offering a sign-in only where
+     Review Lens can sign in itself, else the note names the tool's own sign-in; a sign-in as another account leaves it
+     there, and only the switch moves the repository on. The first list's own pick was made before the file existed:
+     writing the file drops it, so the next call picks as the remembered account. glab holds one account: when its list read names another, the "<account> isn't
+     signed in" card shows (the account row stays, so the switch is reachable), and nothing is listed as the other; a
+     list read naming no account is said, with no card; the account menu names the remembered account "not signed in",
+     with no sign-out line. A review never lists, so its calls take glab's token only once GitLab's `user` read says it
+     is the remembered account's (one read per token), as gh's plain token, never the list's unchecked one: a read
+     refused (glab's OAuth token expires after 2 h) runs glab's renewal once and checks the token again, and a token
+     that is another account's is said by name ("glab is signed in as <other>, not <account>"). A review uses its
+     repository's account, so one file says who reviews. Picking another account in "Reviewing
+     as" (the row above the list and above a review's files) switches the list, and an open review goes on as it once
+     that account reads the repository: the read is the list's own, as that account (plus one read of an open review's own
+     repository when it is another, a fork's parent), and nothing is written unless each answers naming that account; any other answer (the host's 404, no token, a timeout) is said in its own words and
+     nothing moves. Files viewed at today's version are then sent as it, drafts post as it, and 🔄 starts over, as that
+     account never viewed them. The open review carries file by file what the old account still has viewed on the host
+     (GitHub keeps Viewed only for a file unchanged since, so a push since leaves the changed files out), read as the
+     old account once nothing more is sent as it, so a tick the host confirmed is in the read and one still unconfirmed
+     stays queued for the new account; when that read gets no answer it takes the rule of the reviews saved in the checkout. A saved
+     review carries when its scope ends at the pull request's head in that read (matched by the review's key): a review with commits since, a pick ending
+     earlier, or one the read doesn't list (merged, closed, another repository) carries nothing, as a tick sent now
+     would mark a version nobody read; a file that can't be read is skipped. The ticks are queued in each review's file
+     before the account is written, so a stop between the two loses none; a merge request queues none, as GitLab keeps
+     no Viewed. The switch holds the busy state, from the list too. A tick on its way as the old
+     account confirms nothing for the new one: an answer counts only for the load that sent it, and a tick still waiting
+     its turn never goes out as an account switched from, however many switches follow. The menu lists, one line
+     each, Review Lens's own account and the accounts gh holds for the server, read from gh's `hosts.yml` (`users:` under
+     the server, gh 2.103, measured; `GH_CONFIG_DIR`, else `XDG_CONFIG_HOME/gh`, else `%AppData%/GitHub CLI` on Windows,
+     else `~/.config/gh`, as `gh help environment` states), as `gh auth status` checks every account's token online (measured); a missing or unreadable
+     file lists none of gh's. glab's account shows once a list read names it. No row is checked up front: that would
+     spend every account's token. The "<account> isn't signed in" card offers "Use <other> here" for one account held
+     beside it, the same switch. gh is asked for that account's token by name (`gh auth
+     token --user <login>`; exact case, measured), so `gh auth switch` changes nothing.
    - **A lost sign-in never stops reading** (next piece). When the account in use loses its sign-in and another tool
      holds the same login (gh's by name; glab's, the login its own list read names), that one goes on, said once. When nothing holds it, reading, ticking and drafting go on;
      ticks wait; the account row and Finish's submit ask "Sign in as <account>", or offer another account, only when
      something must be sent. One card says "<account> isn't signed in" everywhere, replacing "Your sign-in as <account>
      ended" and the wait on Sign out while a project reviews; Review Lens signs out only its own sign-in, in every
-     repository.
+     repository. Your own Sign out forgets the repository's account when the review exits; until then the card names
+     it. That it was yours is known in memory only: after a restart it reads as signed out elsewhere, and the card stays.
    - **The right account on first open** (the piece after): git's own account from the SSH greeting (`ssh -T`:
      "Hi <login>!", 2.8 to 3.0 s, measured), asked only when nothing is remembered and more than one account can be
      used; a greeting that names a repository rather than an account (a deploy key's, not measured) is not taken. GitLab's
