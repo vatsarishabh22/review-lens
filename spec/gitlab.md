@@ -104,15 +104,16 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    `bad_refresh_token` for an expired one, from its docs), or a 401 on a pair with no refresh token, drops the pair; no
    answer keeps it. Revoking the app ends its access tokens within about 2 minutes (measured: 110 s GitLab, 120 s GitHub).
    Reusing a spent refresh token is refused and leaves the new pair working (measured, both hosts). The card then says
-   "Your sign-in as <account> ended", with "Sign in again as <account>" and "Sign out of <account>" (gh's or glab's
-   account is used again). A list refused on Review Lens's own account loads once more from a new pick: the pair gone
+   "<account> isn't signed in" (step 7's one card), why, with "Sign in again as <account>" and "Sign out of <account>"
+   (gh's or glab's account is used again). A list refused on Review Lens's own account loads once more from a new pick: the pair gone
    shows that card alone, renewed meanwhile it lists, still kept and refused shows the reason and no card. A renewal's
    pair is
    kept only while that account is still the server's: a Sign out, or another account's sign-in, while it was on its
    way wins.
 5. **Sign out**, from the account menu ("Reviewing as <account> ▾"), removes the pair and the account from the store.
-   It forgets only the account it names (a stale menu never signs out another), and waits while any open project
-   reviews, starting or restoring one included: checked at the click, from the menu and from the ended card alike. A
+   It forgets only the account it names (a stale menu never signs out another), in every open project, a review
+   included: one reviewing as it loads again, after the step under way (a Finish posting) ends, going on as gh's or
+   glab's same login when its token works, else as a lost sign-in (step 7). A
    new sign-in as another account on the same server forgets the first account's pair. Not covered yet, as on `main`
    with gh alone: a review restored after a restart, or a project closed meanwhile, picks again and may find another
    account; an idle window keeps its pick until it lists again. The account rule closes both: a repository remembers
@@ -142,8 +143,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
      name (gh before 2.40, a `GH_TOKEN`, which `--user` ignores, measured), its plain token is used only once GitHub
      says it is that account's (one `user` read per token); another account's, or one GitHub answers 401, is no token,
      and a check that gets no answer (or one naming no account) is said, with no card, never read as signed out. A gh
-     or glab stuck on a keychain prompt couldn't be asked: said the same way, and with an account remembered never the
-     card naming it signed out. One not installed or too old has no token, like one signed out: the card where Review
+     or glab stuck on a keychain prompt couldn't be asked: said the same way, and with an account remembered, or standing in
+     for Review Lens's ended sign-in of it, never the card naming it signed out. One not installed or too old has no token, like one signed out: the card where Review
      Lens can sign in itself, else what to do ("Install gh and sign in (gh auth login)"); both kinds take this one rule.
      With no token for it, the card says "<account> isn't signed in" (prototype: lostCard), offering a sign-in only where
      Review Lens can sign in itself, else the note names the tool's own sign-in; a sign-in as another account leaves it
@@ -154,7 +155,7 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
      with no sign-out line. A review never lists, so its calls take glab's token only once GitLab's `user` read says it
      is the remembered account's (one read per token), as gh's plain token, never the list's unchecked one: a read
      refused (glab's OAuth token expires after 2 h) runs glab's renewal once and checks the token again, and a token
-     that is another account's is said by name ("glab is signed in as <other>, not <account>"). A review uses its
+     that is another account's is said by name ("glab is signed in as <other>, not <account>"), and with nothing else holding the account the review's sign-in is lost (step 7: the card). A review uses its
      repository's account, so one file says who reviews. Picking another account in "Reviewing
      as" (the row above the list and above a review's files) switches the list, and an open review goes on as it once
      that account reads the repository: the read is the list's own, as that account (plus one read of an open review's own
@@ -176,15 +177,31 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
      else `~/.config/gh`, as `gh help environment` states), as `gh auth status` checks every account's token online (measured); a missing or unreadable
      file lists none of gh's. glab's account shows once a list read names it. No row is checked up front: that would
      spend every account's token. The "<account> isn't signed in" card offers "Use <other> here" for one account held
-     beside it, the same switch. gh is asked for that account's token by name (`gh auth
+     beside it that holds a token, the same switch. gh is asked for that account's token by name (`gh auth
      token --user <login>`; exact case, measured), so `gh auth switch` changes nothing.
-   - **A lost sign-in never stops reading** (next piece). When the account in use loses its sign-in and another tool
-     holds the same login (gh's by name; glab's, the login its own list read names), that one goes on, said once. When nothing holds it, reading, ticking and drafting go on;
-     ticks wait; the account row and Finish's submit ask "Sign in as <account>", or offer another account, only when
-     something must be sent. One card says "<account> isn't signed in" everywhere, replacing "Your sign-in as <account>
+   - **A lost sign-in never stops reading.** The account in use loses its sign-in when the host refuses its token (401)
+     and no renewal replaces it, mid-review too: the next call picks the account again rather than reusing the refused
+     one. When another tool holds the same login (gh asked by that login, never its active account; glab's when its
+     `user` read names it), that one goes on, said once per server and account in the IDE, and again only after that
+     account signs in again. When nothing holds it, reading, ticking and drafting go on; ticks wait (said once, until signed in again or the review ends;
+     on a merge request they stay on the laptop, as always, and the notice says so); a tool that couldn't be asked (a prompt nobody
+     answered) loses nothing: the menu names the account "couldn't check", never "not signed in"; the account row says
+     "<account> isn't signed in · choose" and Finish's submit "Sign in as <account> to submit": they ask, or offer another
+     account, only when something must be sent. One card says "<account> isn't signed in" everywhere, replacing "Your sign-in as <account>
      ended" and the wait on Sign out while a project reviews; Review Lens signs out only its own sign-in, in every
-     repository. Your own Sign out forgets the repository's account when the review exits; until then the card names
-     it. That it was yours is known in memory only: after a restart it reads as signed out elsewhere, and the card stays.
+     repository. A review going as it with no account remembered remembers it first, so its next pick asks gh or glab for
+     that login by name, never whoever they hold. Your own Sign out forgets the repository's account, the window you clicked in only and only when no
+     other tool's sign-in of that login works (the list or the load read after it says): at once outside a review, when
+     the review exits in one, picked again then (gh signed in as it since keeps it); until then the card names it. A list that
+     failed, or a CLI that didn't answer, forgets nothing.
+     Other windows keep theirs and show the card. That it was yours is known in memory only: after a restart it reads as
+     signed out elsewhere, and the card stays.
+     Signing in again as that account loads every open review going as it again, in any window, and the ticks that
+     waited go out; so does a call that finds it working (gh auth login in a terminal): a thread write, Finish's read, or a
+     tick that waits, which asks once, one ask at a time. A sign-in the browser
+     approved as another account says "You signed in as <other>, not <account>", with "Sign in again as <account>" and
+     "Use <other> here" (the switch), and the review stays lost until one of them; that other account's sign-in is stored,
+     so reviews going as it in other windows load again as for any sign-in.
    - **The right account on first open** (the piece after): git's own account from the SSH greeting (`ssh -T`:
      "Hi <login>!", 2.8 to 3.0 s, measured), asked only when nothing is remembered and more than one account can be
      used; a greeting that names a repository rather than an account (a deploy key's, not measured) is not taken. GitLab's

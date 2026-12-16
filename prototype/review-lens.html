@@ -470,6 +470,7 @@ div.cm-row .jump { text-align: left; }
     <label class="chip-btn" title="Tokens Review Lens can already use">Signed in <select id="opt-signed">
       <option value="cli" selected>gh / glab, both accounts</option><option value="other">gh, example-login only</option><option value="rl">Review Lens, git's account</option><option value="both">Review Lens + gh (gh holds both accounts)</option><option value="none">nothing</option></select></label>
     <button class="chip-btn" id="opt-gone" title="The account this repository is reviewed as is signed out in another window, or its sign-in ended, without a click here">Account signed out elsewhere</button>
+    <label class="chip-btn" title="gh waits on a keychain prompt nobody answers, so Review Lens can't ask whose token it holds (stopped after 10 s): nothing is signed out"><input type="checkbox" id="opt-stuck"> gh stuck on a keychain prompt</label>
     <label class="chip-btn" title="Is origin a fork? Its PRs then live on the parent">Fork <select id="opt-fork">
       <option value="no" selected>origin isn't a fork</option><option value="yes">fork, parent public</option><option value="gone">fork, parent can't be read</option><option value="third">fork, gh set-default names its grandparent</option><option value="failed">fork, lookup gets no answer</option></select></label>
     <label class="chip-btn" title="What example-login may do on origin (vatsarishabh22 can always push)">example-login here <select id="opt-v4">
@@ -1063,11 +1064,13 @@ function acctRow() {
 }
 function acctPop() {
   const inReview = S.mode === "review", now = acctLogin(), logins = [...new Set(S.tokens.map(t => t.login))];
+  // a tool that couldn't be asked loses nothing: the account in use is said unknown, never "not signed in" (spec/gitlab.md, step 7)
+  const stuck = document.getElementById("opt-stuck").checked && !lost();
   const gone = lost() ? `<button class="item" data-act="signin"><span class="tick">✓</span><span><b>${esc(now)}</b> <span class="who">· not signed in · sign in again</span></span></button>` : "";
   const rows = logins.filter(l => !(lost() && l === now)).map(login => { const blind = !sees(S, login), a = withLook({ login });
-    return `<button class="item" data-act="acct-use" data-login="${login}"><span class="tick">${login === now ? "✓" : ""}</span><span><b>${esc(a.login)}</b> <span class="who">· ${blind ? `can't see ${repoOf(S)}` : `from ${sourcesOf(login).join(" and ")}`}</span></span></button>`; }).join("");
+    return `<button class="item" data-act="acct-use" data-login="${login}"><span class="tick">${login === now ? "✓" : ""}</span><span><b>${esc(a.login)}</b> <span class="who">· ${stuck && login === now ? "couldn't check" : blind ? `can't see ${repoOf(S)}` : `from ${sourcesOf(login).join(" and ")}`}</span></span></button>`; }).join("");
   const out = ownHeld(now) ? `<button class="item" data-act="signout"><span class="tick"></span><span>Sign out of Review Lens as ${esc(now)} <span class="who">· in every repository${sourcesOf(now).length > 1 ? `; gh's ${esc(now)} stays` : ""}</span></span></button>`
-    : now && !lost() ? (tool => `<div class="why fineprint">${esc(now)} is ${tool}'s sign-in: sign out with ${tool} auth logout.</div>`)(sourcesOf(now)[0]) : "";
+    : now && !lost() && !stuck ? (tool => `<div class="why fineprint">${esc(now)} is ${tool}'s sign-in: sign out with ${tool} auth logout.</div>`)(sourcesOf(now)[0]) : "";
   return `<div class="pop acct-pop"><div class="pop-label">${hostKind()} · ${hostName()}</div>${gone}${rows}
     <div class="why fineprint">${inReview ? "Switching keeps this review: files viewed at today's version go with the new account, and drafts post as it" : esc(whyOf(S))}.</div>${out ? `<hr>${out}` : ""}</div>`;
 }
@@ -1500,7 +1503,8 @@ function syncLine() {
 function toggleViewed(p, fromFile) {
   const was = S.viewed[p] && !S.since[p];
   if (was) delete S.viewed[p]; else { S.viewed[p] = true; delete S.since[p]; }
-  if (lost()) S.waiting = { ...(S.waiting || {}), [p]: true }; else if (!gl()) sendTicks([p]);
+  // a merge request's ticks never go to GitLab, so none waits for a sign-in either
+  if (!gl()) { if (lost()) S.waiting = { ...(S.waiting || {}), [p]: true }; else sendTicks([p]); }
   const unsent = (S.draft || S.replyTo) && S.draftText.trim();
   if (!was && fromFile && p === S.open && !unsent) {
     S.tabs = S.tabs.filter(x => x !== p); S.open = S.tabs.at(-1) ?? null; S.draft = null; S.replyTo = null;
@@ -1780,6 +1784,7 @@ document.addEventListener("keydown", e => {
   }
 });
 document.getElementById("opt-dirty").addEventListener("change", e => { S.dirty = e.target.checked; render(); });
+document.getElementById("opt-stuck").addEventListener("change", () => render());
 document.getElementById("opt-reset").addEventListener("click", () => { for (const k in REMEMBERED) delete REMEMBERED[k]; for (const k in SERVER_KIND) delete SERVER_KIND[k]; for (const k in LISTED) delete LISTED[k]; S = resolve(blank()); render(); });
 document.querySelectorAll('input[name="stack"]').forEach(r => r.addEventListener("change", () => { S.stack = stackMode(); stackFresh = true; if (S.scope !== "since") { S.scope = "all"; S.picked = new Set(); } render(); }));
 // the GitLab chips turn the GitLab repository on, as they only happen there
@@ -1816,10 +1821,11 @@ function said(kind, login, n) {
     // the host's own words, whatever they are (a 404, no token, no answer): nothing moved
     blind: [`Not switched to ${login}`, `GitHub answered 404 for ${login}. Still reviewing as ${acctLogin()}.`],
     again: [`Signed in to GitHub as ${login}`, n ? `The review goes on: ${plural(n, "tick that waited is", "ticks that waited are")} sent.` : "The review goes on."],
-    "signout-review": [`Signed out of Review Lens as ${login}`, "The review keeps going: ticks wait until you sign in again or pick another account in the account row."],
+    "signout-review": [`Signed out of Review Lens as ${login}`, gl() ? "The review keeps going; ticks stay on this laptop." : "The review keeps going: ticks wait until you sign in again or pick another account in the account row."],
     signout: [`Signed out of Review Lens as ${login}`, "In every repository. This one picks its account again."],
     handover: [`Review Lens's sign-in for ${login} is gone`, `gh is signed in as ${login} too, so nothing else changes.`],
-    gone: [`${login} isn't signed in any more`, S.mode === "review" ? "Keep reading and ticking: ticks wait. The account row asks when you want to send." : "Sign in again, or use another account here."],
+    gone: [`${login} isn't signed in any more`, S.mode !== "review" ? "Sign in again, or use another account here." : gl() ? "Keep reading and ticking: ticks stay on this laptop. The account row signs you in again." :
+      "Keep reading and ticking: ticks wait. The account row asks when you want to send."],
   })[kind], null, kind === "blind" ? "err" : "keep"];
 }
 function renderTable() {

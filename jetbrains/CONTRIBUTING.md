@@ -81,7 +81,8 @@ Principles the code follows:
 ## Tests
 
 Plain JUnit 4, plus the IntelliJ Platform test framework (`BasePlatformTestCase`, and the Java fixture via
-`testFramework(Plugin.Java)`) where a test needs real Python, Java or Kotlin code. Git behaviour is tested against real
+`testFramework(Plugin.Java)`) where a test needs real Python, Java or Kotlin code, or a real project's services and EDT
+(`LostRaceTest`'s races between loads, ticks and writes). Git behaviour is tested against real
 temporary repositories, not mocks; hosts against fakes of `ReviewHost`. `SpecFixturesTest` loads every file in
 `../spec/fixtures` through the real readers, and `SpecCasesTest` runs every case in `../spec/cases` through the real
 functions.
