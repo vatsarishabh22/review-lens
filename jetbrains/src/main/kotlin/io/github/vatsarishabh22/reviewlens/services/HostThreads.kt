@@ -25,12 +25,15 @@ class HostThreads internal constructor(
     private val review: () -> ReviewTarget?,
     private val pool: (() -> Unit) -> Unit,
     private val onEdt: (() -> Unit) -> Unit,
+    /** A write failed: a refused one (401) loads the review again ([ReviewService.recheck]), off EDT. */
+    private val failedWrite: (Throwable) -> Unit = {},
 ) {
     constructor(project: Project) : this(
-        host = { ReviewService.of(project).let { r -> ReviewHosts.forReview(r.git ?: throw CliException("No review in progress"), r.meta?.target ?: throw CliException("No review in progress")) } },
+        host = { ReviewService.of(project).callHost() },
         review = { ReviewService.of(project).meta?.target?.takeIf { it.prNumber != null } },
         pool = { ApplicationManager.getApplication().executeOnPooledThread(it) },
         onEdt = { ApplicationManager.getApplication().invokeLater(it, project.disposed) },
+        failedWrite = { ReviewService.of(project).recheck(it) },
     )
 
     /** Everyone's threads on the review, read at load; null for a branch review or when the host didn't answer. */
@@ -55,11 +58,11 @@ class HostThreads internal constructor(
     }
 
     /** At load: the review's threads, or none. The loader redraws; runs the host's CLI: off EDT. */
-    fun load() {
+    fun load(on: () -> ReviewHost = host) {
         val ticket = ticket()
         val target = review() ?: return
         val number = target.prNumber ?: return
-        keep(target, ticket, fetch(number).getOrNull(), null)
+        keep(target, ticket, fetch(number, on).getOrNull(), null)
     }
 
     /**
@@ -115,8 +118,8 @@ class HostThreads internal constructor(
         write(thread.id, if (resolved) "Resolving…" else "Unresolving…", failed) { it.resolveThread(thread.id, resolved) }
 
     /** The review's threads, null inside when the host keeps none (so they stay "not read" and your posted drafts keep showing); a failure when the read failed. */
-    private fun fetch(number: Int): Result<List<ReviewThread>?> =
-        runCatching { host().threads?.reviewThreads(number) }.onFailure { thisLogger().info("Host review threads not loaded", it) }
+    private fun fetch(number: Int, on: () -> ReviewHost = host): Result<List<ReviewThread>?> =
+        runCatching { on().threads?.reviewThreads(number) }.onFailure { thisLogger().info("Host review threads not loaded", it) }
 
     /** One write per thread or comment at a time: a second, while the first is on its way, is refused with why. */
     private fun write(id: String, saying: String, failed: (Throwable) -> Unit, call: (ThreadSync) -> Unit) {
@@ -124,6 +127,8 @@ class HostThreads internal constructor(
         changed()
         pool {
             val sent = runCatching { host().let { h -> call(h.threads ?: throw CliException("${h.name} keeps no threads here")) } }
+            // a 401 no renewal replaced is the review's sign-in lost (spec/gitlab.md, step 7), as for Finish
+            sent.exceptionOrNull()?.let(failedWrite)
             reload()
             onEdt {
                 writing -= id

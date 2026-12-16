@@ -59,7 +59,7 @@ class HostViewedTest {
         val listed = object : ReviewHost by host(viewedSync) { override fun on(repository: String) = host(onItsRepository).also { asked += repository } }
         val viewed = synced(listed)
         viewed.fold(git, pr.copy(target = pr.target.copy(repo = "me/shop")), listOf(a, b))
-        viewed.send(git, mapOf("a.kt" to true)) {}
+        viewed.send(mapOf("a.kt" to true)) {}
         assertEquals(listOf("PR_1 {a.kt=true}") to emptyList<String>(), own to sent)
     }
 
@@ -68,21 +68,35 @@ class HostViewedTest {
         val viewed = synced(object : ReviewHost by host(viewedSync) { override fun on(repository: String): ReviewHost = throw CliException("$repository isn't a GitHub repository") })
         viewed.fold(git, pr.copy(target = pr.target.copy(repo = "group/sub/app")), listOf(a, b))
         assertEquals(HostViewed.Status.FAILED, viewed.status)
-        viewed.send(git, mapOf("a.kt" to true)) {}
+        viewed.send(mapOf("a.kt" to true)) {}
         assertEquals("no tick reached any repository", emptyList<String>(), sent)
+    }
+
+    /** A tick refused (401) after a newer load adopted its own answer drops nothing of it: compare-and-drop under the answer's lock. */
+    @Test
+    fun `a refused tick's drop leaves a newer load's answer whole`() {
+        val viewed = synced(host(viewedSync))
+        val first = HostViewed.Synced("PR_1", viewedSync, "TestHost")
+        val second = HostViewed.Synced("PR_1", viewedSync, "TestHost")
+        viewed.adopt(HostViewed.View(first, setOf("a.kt"), HostViewed.Status.HOST), fresh = false)
+        viewed.adopt(HostViewed.View(second, setOf("a.kt"), HostViewed.Status.HOST), fresh = false) // a load since the tick went out
+        assertFalse("a replaced answer drops nothing", viewed.dropIf(first))
+        assertEquals(listOf(HostViewed.Status.HOST, false), listOf(viewed.status, second.dropped))
+        assertTrue("the answer still adopted drops", viewed.dropIf(second))
+        assertEquals(HostViewed.Status.LOCAL, viewed.status)
     }
 
     /** A refusal is said with its reason (trying again won't help); a host that can't be reached promises the ticks for later. */
     @Test
     fun `a refused sync says GitHub's reason, an unreachable one says the ticks go later`() {
         val said = mutableListOf<String>()
-        fun failing(e: CliException) = HostViewed(review(host(object : ViewedSync by viewedSync { override fun viewedStates(number: Int) = throw e })), { it() }, { t, x -> said += "$t | $x" })
+        fun failing(e: CliException) = viewedOn(review(host(object : ViewedSync by viewedSync { override fun viewedStates(number: Int) = throw e })), { it() }, { t, x -> said += "$t | $x" })
             .fold(git, pr, listOf(a, b))
         failing(CliException("Could not resolve to a repository with the name 'acme/shop'."))
         failing(CliException("Can't reach github.com", unsent = true))
         failing(CliException("GitHub didn't answer in 20 s", timedOut = true))
         failing(noHost("Update gh to 2.17 or later to reach GitHub"))
-        HostViewed(review(host(object : ViewedSync by viewedSync { override fun viewedStates(number: Int) = throw IllegalArgumentException("GitHub did not return this pull request") })),
+        viewedOn(review(host(object : ViewedSync by viewedSync { override fun viewedStates(number: Int) = throw IllegalArgumentException("GitHub did not return this pull request") })),
             { it() }, { t, x -> said += "$t | $x" }).fold(git, pr, listOf(a, b))
         assertEquals(listOf("your code host didn't take your viewed ticks | Could not resolve to a repository with the name 'acme/shop'. They are kept on this laptop.",
             "Can't reach your code host right now | Can't reach github.com. Your viewed ticks are kept on this laptop and sent when your code host is back.",
@@ -92,15 +106,24 @@ class HostViewedTest {
     }
 
     /** A load that is the newest: what the host said is kept at once. */
-    private fun HostViewed.fold(git: GitClient, meta: ReviewMeta, changes: List<FileChange>) = answer(git, meta, changes).let { (folded, view) -> adopt(view); folded }
+    private fun HostViewed.fold(git: GitClient, meta: ReviewMeta, changes: List<FileChange>) = answer(git, meta, changes).let { (folded, view) -> adopt(view, fresh = false); folded }
 
-    private fun synced(host: ReviewHost?) = HostViewed(review(host), { it() }, { title, _ -> warned += title })
+    private fun synced(host: ReviewHost?) = viewedOn(review(host), { it() }, { title, _ -> warned += title })
     /** Calls held back until the test lets them go, as a slow host keeps them. */
     private val held = mutableListOf<() -> Unit>()
     private var now = 0L
-    private fun slow(host: ReviewHost?) = HostViewed(review(host), { held += it }, { title, _ -> warned += title }, { now })
-    /** The review's route as ReviewHosts.forReview takes it, over [host] as the pick (null: not signed in). */
-    private fun review(host: ReviewHost?): (GitClient, ReviewTarget) -> ReviewHost = { git, target -> ReviewHosts.onRepositoryOf(git, host ?: throw ReviewHosts.notSignedIn(git), target) }
+    private fun slow(host: ReviewHost?) = viewedOn(review(host), { held += it }, { title, _ -> warned += title }, { now })
+    /** The review's host, as its load picked it: [host], or none signed in. */
+    private fun review(host: ReviewHost?): Pick = Pick(host)
+
+    /** The host each [HostViewed] here answers with: what its load picked. */
+    private val loadPicks = java.util.IdentityHashMap<HostViewed, Pick>()
+
+    private fun viewedOn(pick: Pick, pool: (() -> Unit) -> Unit, warn: (String, String) -> Unit, clock: () -> Long = { System.nanoTime() / 1_000_000 }, onRefused: () -> Unit = {}) =
+        HostViewed(pool, warn, clock, onRefused).also { loadPicks[it] = pick }
+
+    /** A load's answer, read with the pick that load made. */
+    private fun HostViewed.answer(git: GitClient, meta: ReviewMeta, changes: List<FileChange>) = answer(git, meta, changes, loadPicks.getValue(this))
     private val a = FileChange("a.kt", null, 'M', "a2", 1, 0)
     private val b = FileChange("b.kt", null, 'M', "b2", 1, 0)
     private val c = FileChange("c.kt", null, 'M', "c2", 1, 0)
@@ -122,8 +145,8 @@ class HostViewedTest {
         val viewed = slow(host(viewedSync))
         val meta = viewed.fold(git, pr.copy(reviewed = mapOf("a.kt" to "a2"), unsent = mapOf("a.kt" to true)), listOf(a, b))
         assertEquals("the load only reads", emptyList<String>(), sent)
-        viewed.send(git, meta.unsent!!) {} // what the load left queued
-        viewed.send(git, mapOf("a.kt" to false)) {} // unticked while it is on its way
+        viewed.send(meta.unsent!!) {} // what the load left queued
+        viewed.send(mapOf("a.kt" to false)) {} // unticked while it is on its way
         held.removeAt(0)()
         held.removeAt(0)()
         assertEquals("the untick lands last, as made", listOf("PR_1 {a.kt=true}", "PR_1 {a.kt=false}"), sent)
@@ -136,7 +159,7 @@ class HostViewedTest {
         val meta = viewed.fold(git, pr.copy(reviewed = mapOf("a.kt" to "a2"), unsent = mapOf("a.kt" to true)), listOf(a, b))
         assertEquals(HostViewed.Status.HOST, viewed.status)
         var heard: Map<String, Boolean>? = mapOf()
-        viewed.send(git, meta.unsent!!) { heard = it }
+        viewed.send(meta.unsent!!) { heard = it }
         assertEquals("refused: nothing leaves the queue", null, heard)
         assertEquals(HostViewed.Status.FAILED, viewed.status)
         assertEquals(1, warned.size)
@@ -206,13 +229,13 @@ class HostViewedTest {
     fun `a tick goes to the review's id once the host answered, and a refusal is said once`() {
         val viewed = synced(host(viewedSync))
         val outcomes = mutableListOf<Map<String, Boolean>?>()
-        viewed.send(git, mapOf("a.kt" to true)) { outcomes += it }
+        viewed.send(mapOf("a.kt" to true)) { outcomes += it }
         assertEquals("nothing goes before the host answered at load", emptyList<String>(), sent)
         viewed.fold(git, pr, listOf(a, b))
-        viewed.send(git, mapOf("a.kt" to true)) { outcomes += it }
+        viewed.send(mapOf("a.kt" to true)) { outcomes += it }
         takes = false
-        viewed.send(git, mapOf("b.kt" to true, "c.kt" to true)) { outcomes += it }
-        viewed.send(git, mapOf("b.kt" to false)) { outcomes += it }
+        viewed.send(mapOf("b.kt" to true, "c.kt" to true)) { outcomes += it }
+        viewed.send(mapOf("b.kt" to false)) { outcomes += it }
         assertEquals(listOf("PR_1 {a.kt=true}", "PR_1 {b.kt=true, c.kt=true}", "PR_1 {b.kt=false}"), sent)
         assertEquals(listOf(mapOf("a.kt" to true), null, null), outcomes)
         assertEquals(HostViewed.Status.FAILED, viewed.status)
@@ -220,11 +243,27 @@ class HostViewedTest {
     }
 
     @Test
+    fun `ticks still on their way when the review ends go out and answer nobody, so a late failure says nothing of the ended review`() {
+        val queued = mutableListOf<() -> Unit>()
+        val viewed = viewedOn(review(host(viewedSync)), { queued += it }, { title, _ -> warned += title })
+        fun runQueued() { while (queued.isNotEmpty()) queued.removeAt(0)() }
+        viewed.fold(git, pr, listOf(a, b)); runQueued()
+        val outcomes = mutableListOf<Map<String, Boolean>?>()
+        viewed.send(mapOf("a.kt" to true)) { outcomes += it }
+        viewed.send(mapOf("b.kt" to true)) { outcomes += it }
+        viewed.adopt(HostViewed.View(null, null, HostViewed.Status.LOCAL), fresh = true) // Exit's load, while both wait their turn
+        queued.removeAt(0)(); takes = false; runQueued() // the first goes out, the second fails offline
+        assertEquals(listOf("PR_1 {a.kt=true}", "PR_1 {b.kt=true}"), sent)
+        assertEquals("no review to confirm: they stay queued in its file", emptyList<Map<String, Boolean>?>(), outcomes)
+        assertEquals(listOf(emptyList<String>(), false), listOf(warned, viewed.status == HostViewed.Status.FAILED))
+    }
+
+    @Test
     fun `ticks on their way are said once a call has waited, and no longer once it is answered or refused`() {
         val viewed = slow(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b))
-        viewed.send(git, mapOf("a.kt" to true, "b.kt" to true)) {}
-        viewed.send(git, mapOf("b.kt" to false)) {}
+        viewed.send(mapOf("a.kt" to true, "b.kt" to true)) {}
+        viewed.send(mapOf("b.kt" to false)) {}
         now = 400
         assertEquals("a quick answer never shows", 0, viewed.waiting())
         now = 600
@@ -242,17 +281,17 @@ class HostViewedTest {
     fun `once said, it stays while any call is out, even a young one behind an answered call, and ends with the last`() {
         val viewed = slow(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b))
-        viewed.send(git, mapOf("a.kt" to true)) {}
+        viewed.send(mapOf("a.kt" to true)) {}
         now = 600
         assertEquals(1, viewed.waiting())
         now = 2_900
-        viewed.send(git, mapOf("b.kt" to true)) {}
+        viewed.send(mapOf("b.kt" to true)) {}
         now = 3_000
         held.removeAt(0)()
         assertEquals("b.kt is 0.1 s old but the line was already up: no blink", 1, viewed.waiting())
         held.removeAt(0)()
         assertEquals(0, viewed.waiting())
-        viewed.send(git, mapOf("a.kt" to false)) {}
+        viewed.send(mapOf("a.kt" to false)) {}
         now = 3_100
         assertEquals("a fresh quick call after the last one ended doesn't show", 0, viewed.waiting())
     }
@@ -262,7 +301,7 @@ class HostViewedTest {
         val viewed = slow(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b))
         val outcomes = mutableListOf<Map<String, Boolean>?>()
-        viewed.send(git, mapOf("a.kt" to true)) { outcomes += it }
+        viewed.send(mapOf("a.kt" to true)) { outcomes += it }
         answer = ViewedStates("PR_2", mapOf("a.kt" to ViewedState.UNVIEWED))
         viewed.fold(git, pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main", unit = ReviewUnit.PR)), listOf(a))
         now = 600
@@ -277,9 +316,9 @@ class HostViewedTest {
         val viewed = slow(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b))
         val outcomes = mutableListOf<Map<String, Boolean>?>()
-        viewed.send(git, mapOf("a.kt" to true)) { outcomes += it } // out as the old account
+        viewed.send(mapOf("a.kt" to true)) { outcomes += it } // out as the old account
         viewed.drop() // the switch: nothing more goes as the old account
-        viewed.send(git, mapOf("b.kt" to true)) { outcomes += it }
+        viewed.send(mapOf("b.kt" to true)) { outcomes += it }
         assertEquals("a tick made after the drop waits for the new account's load", 1, held.size)
         viewed.fold(git, pr.copy(unsent = mapOf("a.kt" to true)), listOf(a, b)) // the new account's load, same PR_1
         now = 600
@@ -298,7 +337,7 @@ class HostViewedTest {
         }
         viewed = slow(host(switching))
         viewed.fold(git, pr, listOf(a, b))
-        viewed.send(git, mapOf("a.kt" to true)) { outcomes += it }
+        viewed.send(mapOf("a.kt" to true)) { outcomes += it }
         held.removeAt(0)()
         assertEquals("sent as the old account, but its answer confirms nothing queued for the new one", listOf(listOf("PR_1 {a.kt=true}"), emptyList<Map<String, Boolean>?>()), listOf(sent, outcomes))
     }
@@ -308,7 +347,7 @@ class HostViewedTest {
         val viewed = slow(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b))
         val outcomes = mutableListOf<Map<String, Boolean>?>()
-        viewed.send(git, mapOf("a.kt" to true)) { outcomes += it }
+        viewed.send(mapOf("a.kt" to true)) { outcomes += it }
         viewed.drop()
         held.removeAt(0)()
         assertEquals("nothing sent, nothing confirmed: the tick stays queued for the new account", listOf(emptyList<String>(), emptyList<Map<String, Boolean>?>()), listOf(sent, outcomes))
@@ -320,7 +359,7 @@ class HostViewedTest {
     fun `a call still waiting its turn after two switches never goes out as the first account`() {
         val viewed = slow(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b))
-        viewed.send(git, mapOf("a.kt" to true)) { } // waits behind a slow host, as account A
+        viewed.send(mapOf("a.kt" to true)) { } // waits behind a slow host, as account A
         viewed.drop() // A -> B
         viewed.fold(git, pr, listOf(a, b)) // B's load
         viewed.drop() // B -> C, before A's call had its turn
@@ -335,7 +374,7 @@ class HostViewedTest {
             val viewed = slow(host(viewedSync))
             viewed.fold(git, pr, listOf(a, b))
             val outcomes = mutableListOf<Map<String, Boolean>?>()
-            viewed.send(git, mapOf("a.kt" to true)) { outcomes += it } // waits behind a slow host, under the first load
+            viewed.send(mapOf("a.kt" to true)) { outcomes += it } // waits behind a slow host, under the first load
             viewed.fold(git, pr, listOf(a, b)) // a reload (a re-scope) as the same account
             if (switch) viewed.drop()
             held.removeAt(0)()
@@ -360,7 +399,7 @@ class HostViewedTest {
         viewed.fold(git, pr, listOf(a, b))
         val outcomes = mutableListOf<Map<String, Boolean>?>()
         // tick, untick, tick a.kt, and tick b.kt once, all before the host answers
-        listOf(mapOf("a.kt" to true), mapOf("a.kt" to false), mapOf("a.kt" to true, "b.kt" to true)).forEach { viewed.send(git, it) { outcomes += it } }
+        listOf(mapOf("a.kt" to true), mapOf("a.kt" to false), mapOf("a.kt" to true, "b.kt" to true)).forEach { viewed.send(it) { outcomes += it } }
         held.removeAt(0)()
         held.removeAt(0)()
         takes = false
@@ -374,8 +413,8 @@ class HostViewedTest {
         val viewed = slow(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b))
         val outcomes = mutableListOf<Map<String, Boolean>?>()
-        viewed.send(git, mapOf("a.kt" to true, "b.kt" to true)) { outcomes += it }
-        viewed.send(git, mapOf("b.kt" to false)) { outcomes += it }
+        viewed.send(mapOf("a.kt" to true, "b.kt" to true)) { outcomes += it }
+        viewed.send(mapOf("b.kt" to false)) { outcomes += it }
         held.removeAt(0)()
         held.removeAt(0)()
         assertEquals(listOf(mapOf("a.kt" to true), mapOf("b.kt" to false)), outcomes)
@@ -385,7 +424,7 @@ class HostViewedTest {
     fun `a call for a review since left that fails never marks the review under way failed`() {
         val viewed = slow(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b))
-        viewed.send(git, mapOf("a.kt" to true)) {}
+        viewed.send(mapOf("a.kt" to true)) {}
         answer = ViewedStates("PR_2", mapOf("a.kt" to ViewedState.UNVIEWED))
         viewed.fold(git, pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main", unit = ReviewUnit.PR)), listOf(a))
         takes = false
@@ -406,7 +445,7 @@ class HostViewedTest {
         assertEquals(HostViewed.Status.HOST, viewed.status)
         val pr2 = pr.copy(target = ReviewTarget.forPr(2, "t", "h", "origin/main", unit = ReviewUnit.PR))
         assertEquals(true, viewed.sends(pr2, a))
-        viewed.send(git, mapOf("a.kt" to true)) {}
+        viewed.send(mapOf("a.kt" to true)) {}
         assertEquals(listOf("PR_2 {a.kt=true}"), sent)
         assertEquals(emptyList<String>(), warned) // the late failure didn't use up the once-a-session warning
         answer = null

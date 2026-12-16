@@ -4,6 +4,7 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import io.github.vatsarishabh22.reviewlens.core.Pick
 import io.github.vatsarishabh22.reviewlens.core.TokenSource
+import io.github.vatsarishabh22.reviewlens.core.UncheckedAccount
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -66,10 +67,11 @@ class SignedInToken(
 data class OwnAccount(val login: String, val tokens: SignedInToken?)
 
 /**
- * The token a kind uses: Review Lens's own when it signed in on this server, none when that account's pair is gone (the
- * card asks it to sign in again, so [cli] is never asked: it may answer as another account), else [cli]'s.
+ * The token a kind uses (spec/gitlab.md, Signing in, step 7): Review Lens's own pair when it holds one; else [cli]'s, asked
+ * by name for the [remembered] account, or for [own]'s login when its pair is gone (the same login standing in), so the
+ * CLI's active account, maybe another, is never taken for it.
  */
-fun tokensFor(own: OwnAccount?, cli: () -> TokenSource): TokenSource? = if (own != null) own.tokens else cli()
+fun tokensFor(own: OwnAccount?, remembered: String?, cli: (String?) -> TokenSource): TokenSource = own?.tokens ?: cli(remembered ?: own?.login)
 
 /**
  * The pick when gh's or glab's token couldn't be had ([e]; spec/gitlab.md, Signing in, step 7): a tool stuck on a prompt
@@ -77,10 +79,21 @@ fun tokensFor(own: OwnAccount?, cli: () -> TokenSource): TokenSource? = if (own 
  * old or holding no account has no token, so the card ([none]) where Review Lens signs in itself, else [why].
  */
 fun noToken(e: Exception, none: Pick, why: String?): Pick = when {
-    (e as? CliException)?.timedOut == true -> if (none.remembered != null) Pick(null, why, remembered = none.remembered) else none.copy(why = why)
+    (e as? CliException)?.timedOut == true -> if (none.remembered != null) Pick(null, why, remembered = none.remembered, unanswered = true) else none.copy(why = why, unanswered = true)
     none.signIn != null -> none
     else -> none.copy(why = why)
 }
+
+/**
+ * The pick when the tool standing in for [none]'s ended own account couldn't be asked ([e]: stuck on a prompt, or its
+ * token's account not told): said ([why]), naming that account, never its card or lost (spec/gitlab.md, step 7: a tool
+ * that couldn't be asked loses nothing). Null for any other failure, which leaves the account's card.
+ */
+fun standInUnasked(e: Exception, none: Pick, why: String?): Pick? = when {
+    e is UncheckedAccount -> e.message
+    (e as? CliException)?.timedOut == true -> why
+    else -> null
+}?.let { Pick(null, it, remembered = none.remembered, standsIn = none.account, unanswered = true) }
 
 /** [server]'s own account, read from the store (it may ask the OS keychain: off EDT). */
 fun ownAccount(server: String, accounts: Accounts = Accounts.ide): OwnAccount? {

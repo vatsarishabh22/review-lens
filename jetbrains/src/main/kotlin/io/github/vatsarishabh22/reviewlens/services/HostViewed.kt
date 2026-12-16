@@ -13,22 +13,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * The review's Viewed ticks on the host (README, Viewed sync): the host's answer folded in at load, each tick sent as
  * it is made. A host that keeps no Viewed checkboxes (GitLab) leaves the ticks on this laptop; a failed sync keeps them
- * here, queued in [ReviewMeta.unsent], and says so once per session. The ticks themselves are [ReviewService]'s.
+ * here, queued in [ReviewMeta.unsent], and says so once per review. The ticks themselves are [ReviewService]'s.
  */
 @Service(Service.Level.PROJECT)
 class HostViewed internal constructor(
-    /** The review's own host ([ReviewHosts.forReview]), the route every call of a review takes. */
-    private val hostFor: (GitClient, ReviewTarget) -> ReviewHost,
     private val pool: (() -> Unit) -> Unit,
     private val warn: (title: String, text: String) -> Unit,
     /** Milliseconds on a clock that never jumps, for how long a call has waited. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** A send refused (401): the sign-in changed, so the review loads again ([ReviewService.reloadAccount]). */
+    private val onRefused: () -> Unit = {},
 ) {
     constructor(project: Project) : this(
-        hostFor = ReviewHosts::forReview,
         // one at a time, in click order: a tick and an untick sent close together must reach the host as made
         pool = AppExecutorUtil.createBoundedApplicationPoolExecutor("Review Lens viewed sync", 1).let { serial -> { serial.execute(it) } },
-        warn = { title, text -> notify(project, title, text, NotificationType.WARNING) },
+        warn = { title, text -> ReviewNotice(title, text, NotificationType.WARNING).notify(project) },
+        onRefused = { ReviewService.of(project).reloadAccount() },
     )
 
     /** Where the checklist lives right now, for the panel's one-line status. */
@@ -40,6 +40,8 @@ class HostViewed internal constructor(
     @Volatile var status = Status.LOCAL; private set
     /** The review on the host, known once it answered at load: ticks go there, never to a newer pick. */
     @Volatile private var synced: Synced? = null
+    /** Held while the load's answer is adopted or dropped, so a refused tick never drops a newer load's answer. */
+    private val answerLock = Any()
     /** The review's files on the host, read at load; null when unknown (a branch, or the host didn't answer). */
     @Volatile private var hostFiles: Set<String>? = null
     private val failureShown = AtomicBoolean()
@@ -47,13 +49,13 @@ class HostViewed internal constructor(
     /** What a load heard from the host: kept by [adopt] only while that load holds the busy state, so a stale one changes nothing. */
     data class View(val synced: Synced?, val hostFiles: Set<String>?, val status: Status, val failure: Failure? = null)
 
-    /** The host's [id] for a review and the [sync] that read it, on the review's own repository. */
-    data class Synced(val id: String, val sync: ViewedSync) {
+    /** The host's [id] for a review and the [sync] that read it, on the review's own repository; [host] names it in what is said. */
+    data class Synced(val id: String, val sync: ViewedSync, val host: String) {
         /** Set by an account switch ([drop]): a call made under this answer and still waiting its turn never goes out, however many switches follow. */
         @Volatile var dropped = false
     }
 
-    /** Why [host] couldn't be reached: said once per session, by the load that is kept ([adopt]). */
+    /** Why [host] couldn't be reached: said once per review, by the load that is kept ([adopt]). */
     data class Failure(val host: String, val error: Throwable)
     /**
      * A call made and not answered yet: the load's answer it went out under ([synced], one per load, so a call sent as
@@ -71,25 +73,33 @@ class HostViewed internal constructor(
      * `mr-`), and a pull request's queue waits for its own host even while origin names another. Keeps and sends nothing
      * itself: what is left queued goes through [send]. Runs the host's CLI: off EDT.
      */
-    fun answer(git: GitClient, meta: ReviewMeta, changes: List<FileChange>): Pair<ReviewMeta, View> {
+    fun answer(git: GitClient, meta: ReviewMeta, changes: List<FileChange>, pick: Pick?): Pair<ReviewMeta, View> {
         val local = View(null, null, Status.LOCAL)
         val number = meta.target.prNumber ?: return meta to local
         if (!meta.target.unit.viewedOnHost) return meta.copy(unsent = null) to local
         // no host yet, or one that keeps no Viewed: ticks queue for when the review's own host answers
         return runCatching {
-            val sync = hostFor(git, meta.target).viewed ?: throw CliException("This host keeps no Viewed checkboxes")
-            sync.viewedStates(number).let { Synced(it.pullRequestId, sync) to it }
+            val host = ReviewHosts.forReview(git, pick, meta.target)
+            val sync = host.viewed ?: throw CliException("This host keeps no Viewed checkboxes")
+            sync.viewedStates(number).let { Synced(it.pullRequestId, sync, host.name) to it }
         }.fold(
             onSuccess = { (synced, states) -> syncViewed(meta, states.files, changes) to View(synced, states.files.keys, Status.HOST) },
-            onFailure = { meta to View(null, null, Status.FAILED, Failure(ReviewHosts.nameOf(git), it)) },
+            // a lost sign-in is no failure to say: the load's own pick tells (ReviewService.heard), one pick per load
+            onFailure = { meta to View(null, null, Status.FAILED, Failure(pick?.name ?: ReviewHosts.nameOf(git), it)) },
         )
     }
 
-    /** Keeps what the load holding the busy state heard ([answer]). */
-    fun adopt(view: View) {
-        synced = view.synced
-        hostFiles = view.hostFiles
-        status = view.status
+    /**
+     * Keeps what the load holding the busy state heard ([answer]), an empty view when it found no review: a call still out
+     * for a review since ended goes, and answers nobody. A [fresh] review (another, or none) has its own failure to say.
+     */
+    fun adopt(view: View, fresh: Boolean) {
+        if (fresh) failureShown.set(false)
+        synchronized(answerLock) {
+            synced = view.synced
+            hostFiles = view.hostFiles
+            status = view.status
+        }
         view.failure?.let(::warnOnce)
     }
 
@@ -122,7 +132,7 @@ class HostViewed internal constructor(
      * took that may leave the queue, or null when it refused them: calls go one at a time in click order, so a path in a
      * call still out was flipped again since, and only that later call can confirm what is queued for it.
      */
-    fun send(git: GitClient, ticks: Map<String, Boolean>, done: (Map<String, Boolean>?) -> Unit) {
+    fun send(ticks: Map<String, Boolean>, done: (Map<String, Boolean>?) -> Unit) {
         val under = synced ?: return
         val (id, sync) = under
         val call = Call(under, ticks.keys, clock())
@@ -135,7 +145,9 @@ class HostViewed internal constructor(
             // a call under a load since replaced (a review since left, a reload, an account switched from) only answers
             // the next load: its ticks stay queued, and its failure is never the status of the load under way
             if (under === synced) {
-                sent.onFailure { status = Status.FAILED; warnOnce(Failure(ReviewHosts.nameOf(git), it)) }
+                // refused (401): this answer's token is done, so it is dropped and the review loads again as the new pick
+                // (lost, or gh's same login going on); its ticks wait, never a balloon. The tick line itself never picks: a waiting tick asks ([ReviewService.asksIfBack])
+                sent.onFailure { e -> if ((e as? CliException)?.refused == true) { if (dropIf(under)) onRefused() } else { synchronized(answerLock) { if (under === synced) status = Status.FAILED }; warnOnce(Failure(under.host, e)) } }
                 done(if (sent.isSuccess) ticks - later else null)
             }
         }
@@ -177,17 +189,22 @@ class HostViewed internal constructor(
      * as the old account from now on, and a call still out as it confirms nothing; the next load answers as the new one.
      * The answer dropped, for [viewedOnHost]; null when none was loaded.
      */
-    fun drop(): Synced? = synced.also {
-        it?.dropped = true
-        // a call waiting from an earlier load (a reload since) holds the same old account's token: none goes out either
-        synchronized(inFlight) { inFlight.forEach { call -> call.synced.dropped = true } }
-        synced = null
-        hostFiles = null
-        status = Status.LOCAL
+    fun drop(): Synced? = synchronized(answerLock) {
+        synced.also {
+            it?.dropped = true
+            // a call waiting from an earlier load (a reload since) holds the same old account's token: none goes out either
+            synchronized(inFlight) { inFlight.forEach { call -> call.synced.dropped = true } }
+            synced = null
+            hostFiles = null
+            status = Status.LOCAL
+        }
     }
 
+    /** [drop] only while [under] is still the load's answer; whether it did. A newer load adopted meanwhile is its own: left whole, and no load is asked again. */
+    internal fun dropIf(under: Synced): Boolean = synchronized(answerLock) { (synced === under).also { if (it) drop() } }
+
     /**
-     * Says once per session that the ticks stay on the laptop, so a failed sync is never silent: sent later when the
+     * Says once per review that the ticks stay on the laptop, so a failed sync is never silent: sent later when the
      * host couldn't be reached or didn't answer, and the host's own reason when it said no, as trying again won't help.
      */
     private fun warnOnce(failure: Failure) {

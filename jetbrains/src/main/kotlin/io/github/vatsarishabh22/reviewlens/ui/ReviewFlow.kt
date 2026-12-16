@@ -95,13 +95,15 @@ fun finishReview(project: Project, summary: String, verdict: Verdict?, posted: (
     val claim = claimed(project, ReviewService.Ending.POSTING, "Finish review") ?: return
     if (verdict == null) { endReview(project, claim, finished, "Marked as reviewed. Nothing was posted to ${service.hostName}."); return posted() }
     // the host's refusal is the popup's to say, where the click was: caught here, so no second balloon says it too
-    background(project, "Posting your review", { runCatching { ReviewDrafts.of(project).submit(summary, verdict) } }, current = { true }) { result ->
+    // a refusal may be the sign-in lost (a 401 no renewal replaced): the review then says so, its row and Finish ask
+    background(project, "Posting your review", { runCatching { ReviewDrafts.of(project).submit(summary, verdict) }.onFailure(service::recheck) }, current = { true }) { result ->
         result.onSuccess { sent ->
             endReview(project, claim, finished, "${verdict.posted} on ${service.hostName}${if (sent.isEmpty()) "" else " with $sent"}.")
             posted()
         }.onFailure { service.busy.release(claim); failed("${it.message}. Your comments are kept as drafts.") }
     }
 }
+
 
 /** A tick from the file's own tab (⌥R, its Viewed button) moves on and closes the tab, unless it was yours or holds a comment. */
 fun viewedFromFile(project: Project, change: FileChange, file: VirtualFile?) {
@@ -192,12 +194,18 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
     // A failed save loses only those ticks, never the exit
     runCatching { project.serviceIfCreated<ImpactService>()?.functions()?.let { keys -> service.update { it.keepChecked(keys) } } }
         .onFailure { logger<ReviewService>().warn("Impact ticks not trimmed at exit", it) }
-    background(project, "Exiting review", { ReviewLifecycle(git).exit().also { afterCheckout(project, git, claim) } }, current = { true }, failed = { service.busy.release(claim) }) { exited ->
+    background(project, "Exiting review", {
+        ReviewLifecycle(git).exit().also {
+            // your own Sign out during the review forgets the repository's account now that it ends (spec/gitlab.md, step 7),
+            // before the load that ends the review, so the list it starts never reads the account
+            service.forgetAtExit()
+            afterCheckout(project, git, claim)
+        }
+    }, current = { true }, failed = { service.busy.release(claim) }) { exited ->
         service.busy.release(claim)
         refreshViews(project)
-        // The "Reviewing…" balloons offer Exit, which no longer applies.
         NotificationsManager.getNotificationsManager().getNotificationsOfType(Notification::class.java, project)
-            .filter { it.groupId == TITLE }.forEach(Notification::expire)
+            .filter(::endsWithReview).forEach(Notification::expire)
         val title = finished?.let { "Finished ${it.ref}" } ?: "Back on $branch"
         val lead = if (said.isEmpty()) "" else "$said "
         exited.changedStash?.let { stash ->
@@ -249,6 +257,13 @@ private fun afterCheckout(project: Project, git: GitClient, claim: Busy.Claim) {
     VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
     ReviewService.of(project).reload(claim)
 }
+
+/**
+ * Whether [n] goes when the review ends: it offers Exit or Finish review ("Reviewing…", "All files viewed"), steps the ended
+ * review no longer has, or is about the review under way ([ReviewNotice]: "Can't reach…", a busy refusal); every other
+ * notice (a sign-in, a Sign out, a handover) stays.
+ */
+internal fun endsWithReview(n: Notification) = n is ReviewNotice || n.groupId == TITLE && n.actions.any { it is ExitReviewAction || it is FinishReviewAction }
 
 /** Opens a changed file in the editor; a deleted file has nothing to open, so it shows its diff. */
 fun openChange(project: Project, change: FileChange) {

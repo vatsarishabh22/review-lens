@@ -85,7 +85,8 @@ class Accounts(private val vault: Vault) {
      * while the renewal was on its way wins. False when it was not kept.
      */
     fun renewed(server: String, login: String, tokens: Tokens): Boolean = synchronized(lock) {
-        (account(server) == login).also { if (it) write(server, login, tokens) }
+        // the store's own spelling, whatever case the caller had: one pair per account
+        account(server)?.takeIf { it.equals(login, ignoreCase = true) }?.also { write(server, it, tokens) } != null
     }
 
     /** The pair is gone (a refused renewal); the account stays, so the card names it. */
@@ -98,7 +99,7 @@ class Accounts(private val vault: Vault) {
 
     /** Forgets [login] on [server], only while it is still the server's account: a stale menu never signs out another. */
     fun signOut(server: String, login: String): Boolean = synchronized(lock) {
-        (account(server) == login).also { if (it) { drop(server, login); vault.set("account $server", null) } }
+        account(server)?.takeIf { it.equals(login, ignoreCase = true) }?.also { drop(server, it); vault.set("account $server", null) } != null
     }
 
     private fun write(server: String, login: String, tokens: Tokens) =

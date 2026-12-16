@@ -54,11 +54,15 @@ class HostThreadsTest {
     @Test
     fun `a host that can't be had mid-review refuses the write and frees it, and a reload says it failed`() {
         var signedOut = false
-        val t = HostThreads({ if (signedOut) throw CliException("Sign in to this repository's host") else host }, ::review, { it() }, { it() }).also { threads = it }
+        var rechecked = 0
+        val t = HostThreads({ if (signedOut) throw CliException("Sign in to this repository's host") else host }, ::review, { it() }, { it() }) { rechecked++ }.also { threads = it }
+        t.edit(comment, "kept") {}
+        assertEquals("a write that went out asks nothing of the sign-in", 0, rechecked)
         signedOut = true
         var refused: Throwable? = null
         t.edit(comment, "new") { refused = it }
         assertEquals("the box gets its text back with why", "Sign in to this repository's host", refused?.message)
+        assertEquals("a failed write asks once whether the review's sign-in is lost (spec/gitlab.md, step 7)", 1, rechecked)
         assertEquals("nothing is left saying Saving…", emptyMap<String, String>(), t.pending)
         assertFalse("a reload that can't reach the host says so, never throws", t.reload())
     }

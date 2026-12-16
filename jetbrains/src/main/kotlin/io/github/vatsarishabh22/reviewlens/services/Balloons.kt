@@ -1,5 +1,6 @@
 package io.github.vatsarishabh22.reviewlens.services
 
+import com.intellij.notification.Notification
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.AnAction
@@ -20,9 +21,14 @@ fun refusedBusy(project: Project, step: String): Boolean {
     return true
 }
 
-internal fun sayBusy(project: Project, busy: ReviewService.Ending, step: String) = notify(project, busy.busy, "$step is back once that's done.")
+internal fun sayBusy(project: Project, busy: ReviewService.Ending, step: String) = busyNotice(busy, step).also { it.notify(project) }
 
-fun notify(project: Project, title: String, content: String, type: NotificationType = NotificationType.INFORMATION, vararg actions: AnAction) {
+/** The refused click's notice: about the review's busy step, so it goes when the review ends. */
+internal fun busyNotice(busy: ReviewService.Ending, step: String) = ReviewNotice(busy.busy, "$step is back once that's done.", NotificationType.INFORMATION)
+
+/** A notice about the review under way ("Can't reach GitHub…", a refused click while busy): stale once the review ends, so Exit expires it. */
+class ReviewNotice(title: String, content: String, type: NotificationType) : Notification(TITLE, title, content, type)
+
+fun notify(project: Project, title: String, content: String, type: NotificationType = NotificationType.INFORMATION, vararg actions: AnAction): Notification =
     NotificationGroupManager.getInstance().getNotificationGroup(TITLE).createNotification(title, content, type)
-        .apply { actions.forEach(::addAction) }.notify(project)
-}
+        .apply { actions.forEach(::addAction) }.also { it.notify(project) }

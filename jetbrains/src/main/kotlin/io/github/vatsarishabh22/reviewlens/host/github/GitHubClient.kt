@@ -16,9 +16,10 @@ data class GitHubRepo(val owner: String, val name: String) {
 
 /** GitHub over its API ([api]), for [repo]: the listed repository ([ReviewHosts.forList]), or a review's own ([on]). */
 class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : ReviewHost, ThreadSync, FinishSync, ChecksSource, ViewedSync {
-    override val name = "GitHub"
+    override val name get() = GitHubKind.name
     override val repository get() = repo.path
     override val server get() = api.host
+    override val refused get() = api.refused
     /** [repository] on this account; one GitHub can't name (not `owner/name`) is refused, never this one in its place. */
     override fun on(repository: String): ReviewHost = (GitHubRepo.of(repository) ?: throw CliException("$repository isn't a GitHub repository"))
         .let { if (it == repo) this else GitHubClient(api, it) }

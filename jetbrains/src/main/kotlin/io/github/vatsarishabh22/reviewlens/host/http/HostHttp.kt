@@ -56,6 +56,8 @@ class HostHttp(
     private val http by lazy { client ?: ideClient }
     @Volatile private var token = token
     private val renewing = Any()
+    /** A call was answered 401 and nothing replaced the token: the pick holding this transport is made again (spec step 7). */
+    @Volatile var refused = false; private set
 
     /**
      * Sends one call, stopped after [waitMs] however the answer trickles in (spec rule 7: [timeoutMs] is the limit it says).
@@ -105,8 +107,11 @@ class HostHttp(
             left().let { resend -> if (resend > 0) return attempt(request, timeoutMs, resend, again = true) } // else never sent again: nothing happened
         }
         if (response.statusCode() == 407) throw CliException("Your proxy asks for a password: set it in the IDE's proxy settings", unsent = true) // the proxy's, before any call (measured)
-        // a 401 still here got no other token: marked, so the list can offer a sign-in where one exists; the words stay the host's
-        if (response.statusCode() !in 200..299) throw CliException(dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body, refused = response.statusCode() == 401)
+        // a 401 still here got no other token: marked, so the list can offer a sign-in where one exists; the words stay the host's.
+        // One whose token was replaced with no time left to send again is no refusal: the next call goes with the new token
+        val refusal = response.statusCode() == 401 && token == sent
+        if (refusal) refused = true
+        if (response.statusCode() !in 200..299) throw CliException(dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body, refused = refusal)
         return runCatching { JsonParser.parseString(body) }.getOrNull()?.takeUnless { it.isJsonNull } ?: throw unread()
     }
 

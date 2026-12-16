@@ -11,9 +11,10 @@ import java.net.URLEncoder
  * services read them as not read.
  */
 class GitLabClient(private val api: GitLabApi, private val project: String) : ReviewHost {
-    override val name = "GitLab"
+    override val name get() = GitLabKind.name
     override val repository get() = project
     override val server get() = api.host
+    override val refused get() = api.refused
 
     /** [repository] on this account; a path with no group isn't a GitLab project, so it is refused, never this one in its place. */
     override fun on(repository: String): ReviewHost =

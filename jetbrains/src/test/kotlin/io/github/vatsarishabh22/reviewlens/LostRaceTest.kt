@@ -1,0 +1,667 @@
+package io.github.vatsarishabh22.reviewlens
+
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import io.github.vatsarishabh22.reviewlens.core.*
+import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
+import io.github.vatsarishabh22.reviewlens.services.ReviewService
+import io.github.vatsarishabh22.reviewlens.ui.exitReview
+import java.nio.file.Files
+
+/**
+ * A lost sign-in against the real [ReviewService], a throwaway repository and a fake kind under [ReviewHosts]' pick
+ * cache (spec/gitlab.md, step 7): only what the account answers is faked, so the cache, the claims and the loads are real.
+ */
+class LostRaceTest : BasePlatformTestCase() {
+    private val repo = Files.createTempDirectory("review-lens-race")
+    private val git = GitClient(repo)
+    private val kinds = ReviewHosts.kinds
+    @Volatile private var working = false
+    /** gh's answer while the keychain holds a prompt nobody answered: said, naming no account. */
+    @Volatile private var keychain = false
+    private val picks = java.util.concurrent.atomic.AtomicInteger()
+    private val edits = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val sent = java.util.concurrent.CopyOnWriteArrayList<String>()
+    /** A tick's call held on its way until [gate] opens, then failing with [failure]: a send still out when the review ends. */
+    @Volatile private var gate: java.util.concurrent.CountDownLatch? = null
+    @Volatile private var failure: Throwable? = null
+    private val entered = java.util.concurrent.CountDownLatch(1)
+    private val answered = java.util.concurrent.CountDownLatch(1)
+    private val said = java.util.concurrent.CopyOnWriteArrayList<String>()
+    /** Writes HostThreads refused before they went out (one still on its way for the same comment). */
+    private val refusedWrites = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    private fun sh(vararg args: String) = check(ProcessBuilder("git", "-c", "user.name=t", "-c", "user.email=t@t", *args).directory(repo.toFile()).start().waitFor() == 0) { args.joinToString(" ") }
+
+    /** The hosts marked refused (a 401 no renewal replaced), by the pick that made them. */
+    private val refused = java.util.concurrent.CopyOnWriteArraySet<Int>()
+    /** The picks whose Viewed read the host refuses (401), and whether a write marks its host refused and fails. */
+    private val refusing = java.util.concurrent.CopyOnWriteArraySet<Int>()
+    @Volatile private var writeRefusedThenFails = false
+    /** A write the host refuses (401): its token is done, and gh holds no other sign-in of it. */
+    @Volatile private var writeRefused = false
+    /** Finish's 401 lands after its first write and the undo is refused too: it fails saying it can't tell, not refused. */
+    @Volatile private var finishRefusedMidway = false
+    /** Review Lens is signed in as another account ("other"): a pick with nothing remembered goes as it. */
+    @Volatile private var asOther = false
+    /** gh stands in for Review Lens's ended sign-in of me and is stuck on a keychain prompt: the pick the kinds make (couldn't check). */
+    @Volatile private var standInStuck = false
+    /** The account each pick was asked for (the remembered one; null with none). */
+    private val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val reads = java.util.concurrent.atomic.AtomicInteger()
+    /** The host's Viewed read can't be reached (a load's call times out). */
+    @Volatile private var readTimesOut = false
+    /** A load's Viewed read held until [readGate] opens; [readEntered] once it waits. */
+    @Volatile private var readGate: java.util.concurrent.CountDownLatch? = null
+    private val readEntered = java.util.concurrent.CountDownLatch(1)
+    /** The next pick held, with gh's answer read already, until it opens; [pickEntered] once it waits. One pick only. */
+    @Volatile private var pickGate: java.util.concurrent.CountDownLatch? = null
+    private val pickEntered = java.util.concurrent.CountDownLatch(1)
+
+    /** The host pick [n] made: each pick its own token, so a call says which it went on. */
+    private fun host(n: Int): ReviewHost = object : ReviewHost {
+        override fun on(repository: String): ReviewHost = this
+        override val refused get() = n in this@LostRaceTest.refused
+        override val name = "GitHub"
+        override fun openPullRequests() = OpenReviews(emptyList())
+        override fun headRef(number: Int) = ""
+        override val repository = "acme/shop"
+        override val server = "github.com"
+        override fun changedFiles(from: String, to: String) = 0
+        override val threads: ThreadSync = object : ThreadSync {
+            override fun reviewThreads(number: Int) = emptyList<ReviewThread>()
+            override fun resolveThread(threadId: String, resolved: Boolean) = Unit
+            override fun editComment(commentId: String, body: String) {
+                if (writeRefused) { this@LostRaceTest.refused += n; working = false; throw CliException("Bad credentials", refused = true) }
+                if (writeRefusedThenFails) { this@LostRaceTest.refused += n; throw IllegalStateException("GitHub's answer can't be read") }
+                edits += "$n:$commentId=$body"
+            }
+            override fun deleteComment(commentId: String) = Unit
+        }
+        override val finish: FinishSync? get() = if (!finishRefusedMidway) null else object : FinishSync {
+            override fun reviewSlot(number: Int): ReviewSlot = throw UnsupportedOperationException()
+            override fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>) {
+                this@LostRaceTest.refused += n; working = false
+                throw CliException("Review Lens can't tell what reached GitHub")
+            }
+        }
+        override val checks: ChecksSource? = null
+        override val viewed = object : ViewedSync {
+            override fun viewedStates(number: Int): ViewedStates {
+                reads.incrementAndGet()
+                readGate?.let { readEntered.countDown(); it.waited() }
+                if (readTimesOut) throw CliException("timed out", timedOut = true)
+                if (n in refusing) { this@LostRaceTest.refused += n; throw CliException("Bad credentials", refused = true) }
+                return ViewedStates("PR_1", mapOf("a.kt" to ViewedState.UNVIEWED))
+            }
+            override fun setViewed(reviewId: String, ticks: Map<String, Boolean>) {
+                entered.countDown(); gate?.waited()
+                sent += "$ticks"; answered.countDown(); failure?.let { throw it }
+            }
+        }
+    }
+
+    /** gh's answer for the remembered account: its token works, or it is signed out (no host, Review Lens can sign in). */
+    private val kind = object : HostKind {
+        override val unit = ReviewUnit.PR
+        override val name = "GitHub"
+        override fun claims(server: String) = true
+        override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?) = picks.incrementAndGet().let {
+            val (keychain, working) = keychain to working
+            pickGate?.let { g -> pickGate = null; pickEntered.countDown(); g.waited() }
+            asked += "$remembered"
+            // with nothing remembered, Review Lens's own account is the one in use: me, or other once signed in as it
+            val own = "me".takeIf { remembered == null }
+            when {
+                keychain -> Pick(null, "The keychain didn't answer")
+                standInStuck -> Pick(null, "gh didn't answer in 10 s; check for a keychain prompt", remembered = remembered, standsIn = "me", unanswered = true)
+                asOther && remembered == null -> Pick(host(it), account = "other")
+                working -> Pick(host(it), account = own, cli = "gh".takeIf { own == null }, remembered = remembered)
+                else -> Pick(null, signIn = server, account = own, remembered = remembered)
+            }
+        }
+    }
+
+    // the light project's services outlive a test: each test reviews its own PR, so its first load is a new review
+    private val target = ReviewTarget.forPr(next.incrementAndGet(), "t", "pr", "main", unit = ReviewUnit.PR)
+    private lateinit var head: String
+
+    override fun setUp() {
+        super.setUp()
+        sh("init", "-q", "-b", "main"); sh("remote", "add", "origin", "git@github.com:acme/shop.git")
+        Files.writeString(repo.resolve("a.kt"), "v1\n"); sh("add", "."); sh("commit", "-qm", "base")
+        sh("checkout", "-qb", "pr"); Files.writeString(repo.resolve("a.kt"), "v2\n"); sh("add", "."); sh("commit", "-qm", "pr")
+        head = git.revParse("HEAD"); val base = git.revParse("main")
+        sh("checkout", "-q", "main")
+        ReviewLifecycle(git).start(target, head)
+        ReviewMeta.change(git, target.key) { ReviewMeta(target, ScopeRange(base, head), "All", emptyMap()) }
+        AccountFile(git).rememberIfNone("github.com", "me")
+        ReviewHosts.kinds = listOf(kind)
+        ReviewHosts.picked.clear()
+        ReviewService.of(project).git = git
+        project.messageBus.connect(testRootDisposable).subscribe(com.intellij.notification.Notifications.TOPIC,
+            object : com.intellij.notification.Notifications { override fun notify(n: com.intellij.notification.Notification) { said += n.title } })
+    }
+
+    override fun tearDown() {
+        val threads = io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project)
+        var drained = false
+        try {
+            // the light project's services outlive the test: owed loads and writes run out, then the review ends, so the next starts clean
+            drained = waitUntil { service.busy.ending == null && threads.pending.isEmpty() }
+            runCatching { ReviewLifecycle(git).exit() }
+            service.busy.claim(ReviewService.Ending.LOADING)?.let { service.reload(it); service.busy.release(it) }
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            assertTrue("a write still on its way: ${threads.pending}", drained)
+            assertEquals("writes refused for one still on its way", emptyList<String>(), refusedWrites.filter { "wait for that to finish" in it })
+        } finally {
+            // a write still out keeps the fake kind, the service's checkout and the repository: restored, it would run the real gh
+            try {
+                if (drained) { ReviewHosts.kinds = kinds; ReviewHosts.picked.clear(); service.git = null; repo.toFile().deleteRecursively() }
+            } finally { super.tearDown() }
+        }
+    }
+
+    private val service get() = ReviewService.of(project)
+
+    /** A load as [ending] claims it, run whole. */
+    private fun load(ending: ReviewService.Ending = ReviewService.Ending.LOADING) = service.busy.claim(ending)!!.let { service.reload(it); service.busy.release(it) }
+
+    /** The review loaded with the account signed out: lost as me. */
+    private fun loadLost() {
+        load()
+        assertEquals("loaded lost as me", "me", service.lost?.login)
+    }
+
+    /** Waits up to [WAIT_MS] for [done], pumping the EDT (unless [edt] is false) so owed loads and redraws run; whether it held. */
+    private fun waitUntil(edt: Boolean = true, done: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + WAIT_MS
+        while (!done() && System.currentTimeMillis() < end) { if (edt) PlatformTestUtil.dispatchAllEventsInIdeEventQueue(); Thread.sleep(20) }
+        return done()
+    }
+
+    private fun java.util.concurrent.CountDownLatch.waited() = await(WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+    /** The review stopped being lost, nothing holding it. */
+    private fun recovered() = waitUntil { service.lost == null && service.busy.ending == null }
+
+    private fun tick() = service.toggleReviewed(service.changes.single { it.path == "a.kt" })
+
+    fun `test control - gh signs in again, then a waiting tick finds it and the review recovers`() {
+        loadLost()
+        working = true
+        tick()
+        assertTrue("recovered on the tick's own ask", recovered())
+    }
+
+    fun `test A1 - a pick that finds the account working while a step holds the review still recovers it once released`() {
+        loadLost()
+        val claim = service.busy.claim(ReviewService.Ending.LOADING)!!
+        working = true
+        ReviewHosts.now(git) // a call made under the step (the load's own threads read): it picks, and finds me working
+        service.busy.release(claim)
+        tick()
+        assertTrue("still lost as ${service.lost?.login} with gh signed in again", recovered())
+    }
+
+    /** The review loaded with the account signed in: its Viewed answer kept, so ticks go to the host. */
+    private fun loadWorking() {
+        working = true
+        load()
+        assertNull("loaded signed in", service.lost)
+    }
+
+    /** Exit as the review bar's button does it ([exitReview]), waited out. */
+    private fun exit() {
+        exitReview(project)
+        waitUntil { !service.isActive && service.busy.ending == null }
+        assertFalse("exited", service.isActive)
+    }
+
+    /** A tick sent, held on its way while the review exits, then answered with [e]; pumps a while for what that answer starts. */
+    private fun tickOutAcrossExit(e: Throwable): Int {
+        loadWorking()
+        gate = java.util.concurrent.CountDownLatch(1); failure = e
+        tick()
+        assertTrue("the tick's call is out", entered.waited())
+        exit()
+        val loads = service.loads
+        gate!!.countDown()
+        assertTrue("the tick still went out", answered.waited())
+        pump()
+        assertEquals("the tick went out as clicked", listOf("{a.kt=true}"), sent)
+        return service.loads - loads
+    }
+
+    fun `test A7 - a tick refused (401) after its review exited starts no load`() =
+        assertEquals("loads started by the late refusal", 0, tickOutAcrossExit(CliException("Bad credentials", refused = true)))
+
+    fun `test a tick failing after its review exited says nothing`() {
+        tickOutAcrossExit(CliException("timed out", timedOut = true))
+        assertEquals("no sync notice for a review gone", emptyList<String>(), said.filter { "Can't reach" in it || "didn't take" in it })
+    }
+
+    fun `test a failed sync is said once per review, a load of the same review never says it again`() {
+        loadWorking()
+        failure = CliException("timed out", timedOut = true)
+        tick()
+        assertTrue(answered.waited())
+        load(ReviewService.Ending.SWITCHING) // a re-scope's load: the same review
+        tick(); tick()
+        pump()
+        assertEquals("said once", 1, said.count { "Can't reach" in it })
+    }
+
+    fun `test a new review's failed sync is said, though the last one's was`() {
+        loadWorking()
+        failure = CliException("timed out", timedOut = true)
+        tick()
+        assertTrue(answered.waited())
+        exit()
+        ReviewLifecycle(git).start(target, head) // the same PR started again: a new review
+        loadWorking()
+        tick()
+        pump()
+        assertEquals("said for each review", 2, said.count { "Can't reach" in it })
+    }
+
+    private fun pump(ms: Long = 1500) {
+        val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) { PlatformTestUtil.dispatchAllEventsInIdeEventQueue(); Thread.sleep(20) }
+    }
+
+    fun `test A2 - signing in again after a keychain prompt loads the lost review again`() {
+        loadLost()
+        keychain = true
+        ReviewHosts.now(git) // a call meanwhile met the keychain's prompt
+        keychain = false; working = true // allowed, and signed in again as me in this window
+        ReviewService.signInChanged("github.com", "me")
+        assertTrue("still lost as ${service.lost?.login} after signing in again", recovered())
+    }
+
+    fun `test A5 - a failed thread write while still lost starts no load`() {
+        loadLost()
+        val loads = service.loads
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+            io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).edit(ThreadComment("me", "x", "c1"), "y") { refusedWrites += "${it.message}" }
+        }
+        pump()
+        assertEquals("loads started by a failed write while lost", 0, service.loads - loads)
+        assertEquals("me", service.lost?.login)
+    }
+
+    fun `test a thread write that finds the account working again recovers the review`() {
+        loadLost()
+        working = true
+        io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).edit(ThreadComment("me", "x", "c1"), "y") { refusedWrites += "${it.message}" }
+        assertTrue("recovered on the write's own pick", recovered())
+        assertEquals("the write that found it working went out", listOf("c1=y"), edits.map { it.substringAfter(':') })
+    }
+
+    fun `test a load while lost picks once`() {
+        loadLost()
+        picks.set(0)
+        load()
+        pump(500)
+        assertEquals("picks in one lost load", 1, picks.get())
+    }
+
+    fun `test A1 - a tick that finds the account working while a step holds the review recovers it once released`() {
+        loadLost()
+        val claim = service.busy.claim(ReviewService.Ending.LOADING)!!
+        working = true
+        picks.set(0)
+        tick() // its ask finds me working while the step still holds the review; nothing else happens after
+        waitUntil(edt = false) { picks.get() > 0 }
+        pump(300) // the ask's answer heard while the step holds the review
+        service.busy.release(claim)
+        assertTrue("still lost as ${service.lost?.login} with gh signed in again", recovered())
+    }
+
+    fun `test A2 - a load that met the keychain's prompt keeps the loss, and signing in again loads it again`() {
+        loadLost()
+        keychain = true
+        load()
+        assertEquals("a pick nobody answered keeps the loss", "me", service.lost?.login)
+        keychain = false; working = true
+        ReviewService.signInChanged("github.com", "me")
+        assertTrue("still lost as ${service.lost?.login} after signing in again", recovered())
+    }
+
+    private fun edit() {
+        io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).edit(ThreadComment("me", "x", "c1"), "y") { refusedWrites += "${it.message}" }
+        waitUntil(edt = false) { edits.isNotEmpty() }
+    }
+
+    /** The pick number the write went on, or null when it never went out. */
+    private fun editedOn(): Int? = edits.firstOrNull()?.substringBefore(':')?.toInt()
+
+    fun `test a write after a sign-in changed while a step holds the review goes on the new sign-in`() {
+        loadWorking()
+        val loaded = picks.get()
+        val claim = service.busy.claim(ReviewService.Ending.LOADING)!!
+        ReviewService.signInChanged("github.com", "me") // signed in again: its load is owed behind the step
+        edit()
+        service.busy.release(claim)
+        assertTrue("went on a pick made after the sign-in, not $loaded", (editedOn() ?: 0) > loaded)
+    }
+
+    /** A thread write run whole: the write and the threads read after it, its in-flight label gone. */
+    private fun editDone() {
+        val threads = io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project)
+        threads.edit(ThreadComment("me", "x", "c1"), "y") { refusedWrites += "${it.message}" }
+        assertTrue("the write finished", waitUntil { "c1" !in threads.pending })
+    }
+
+    fun `test a write while a sign-in's load is owed asks for no second load`() {
+        loadWorking()
+        val loads = service.loads
+        val claim = service.busy.claim(ReviewService.Ending.LOADING)!!
+        ReviewService.signInChanged("github.com", "me") // its load owed behind the step
+        editDone() // picks again for itself: the owed load is the one that loads
+        service.busy.release(claim)
+        pump()
+        assertEquals("loads after the step let go", 1, service.loads - loads)
+    }
+
+    fun `test a write while a sign-in's load runs asks for no second load`() {
+        loadWorking()
+        val loads = service.loads
+        readGate = java.util.concurrent.CountDownLatch(1)
+        ReviewService.signInChanged("github.com", "me") // its load runs, held at its Viewed read
+        assertTrue("the load is reading", readEntered.waited())
+        editDone() // picks again for itself: the running load already loads as the new sign-in
+        readGate!!.countDown()
+        pump()
+        assertEquals("loads for one sign-in", 1, service.loads - loads)
+    }
+
+    fun `test a write that finds gh working while a sign-in's load picks it lost recovers the review`() {
+        loadWorking()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        working = false; pickGate = gate
+        ReviewService.signInChanged("github.com", "me") // its load picks, finds me signed out, and waits
+        assertTrue("the load picked", pickEntered.waited())
+        working = true // gh auth login in a terminal, while that load is still on its way
+        editDone()
+        gate.countDown()
+        assertTrue("still lost as ${service.lost?.login} with gh signed in again", recovered())
+        assertEquals("the write went out", listOf("c1=y"), edits.map { it.substringAfter(':') })
+    }
+
+    fun `test a write after the held host was refused goes on a pick made again`() {
+        loadWorking()
+        val loaded = picks.get()
+        refused += loaded
+        edit()
+        assertTrue("went on a pick made again, not the refused $loaded", (editedOn() ?: 0) > loaded)
+    }
+
+    fun `test a review whose load met the keychain picks again on a write, and it lands`() {
+        keychain = true
+        load()
+        assertNull("no loss known", service.lost)
+        keychain = false; working = true
+        edit()
+        assertNotNull("the write went out", editedOn())
+    }
+
+    fun `test a load refused (401) picks again and asks the new pick once more`() {
+        working = true
+        refusing += picks.get() + 1 // the load's own pick: its token is done
+        reads.set(0)
+        load()
+        assertEquals("asked once more as the new pick", 2, reads.get())
+        assertEquals(listOf(null, io.github.vatsarishabh22.reviewlens.services.HostViewed.Status.HOST),
+            listOf(service.lost, io.github.vatsarishabh22.reviewlens.services.HostViewed.of(project).status))
+    }
+
+    fun `test a failed write that left the held host refused loads the review again`() {
+        loadWorking()
+        val loads = service.loads
+        writeRefusedThenFails = true
+        io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).edit(ThreadComment("me", "x", "c1"), "y") { refusedWrites += "${it.message}" }
+        waitUntil { service.loads != loads }
+        assertEquals("loaded again", 1, service.loads - loads)
+    }
+
+    fun `test a review whose load met the keychain loads again when you sign in`() {
+        keychain = true
+        load()
+        val loads = service.loads
+        keychain = false; working = true
+        ReviewService.signInChanged("github.com", "me")
+        waitUntil { service.loads != loads }
+        assertEquals("loaded again", 1, service.loads - loads)
+    }
+
+    fun `test a load never reuses the review's pick once its host was refused`() {
+        loadWorking()
+        val loaded = picks.get()
+        refused += loaded
+        load(ReviewService.Ending.SWITCHING) // a re-scope's load
+        assertTrue("picked again after the refused $loaded", picks.get() > loaded)
+        assertFalse("goes on a host not refused", service.account?.host?.refused ?: true)
+    }
+
+    fun `test a write refused (401) loads the review again, which finds it lost`() {
+        loadWorking()
+        val loads = service.loads
+        writeRefused = true
+        editDone()
+        waitUntil { service.lost != null && service.busy.ending == null }
+        pump(500)
+        assertEquals("lost as me", "me", service.lost?.login)
+        assertEquals("loads for one refused write", 1, service.loads - loads)
+    }
+
+    fun `test a failed write while the keychain still doesn't answer starts no load`() {
+        keychain = true
+        load()
+        val loads = service.loads
+        editDone()
+        pump()
+        assertNull("nothing lost while the keychain doesn't answer", service.lost)
+        assertEquals("loads started by the failed write", 0, service.loads - loads)
+    }
+
+    fun `test a Finish refused midway, its undo refused too, finds the review lost`() {
+        loadWorking()
+        finishRefusedMidway = true
+        // as Finish's Submit runs it (ReviewFlow): the failure goes to recheck
+        val failed = runCatching { io.github.vatsarishabh22.reviewlens.services.ReviewDrafts.of(project).submit("", Verdict.COMMENT) }.onFailure(service::recheck)
+        assertTrue("failed as the post did: ${failed.exceptionOrNull()?.message}", "can't tell" in failed.exceptionOrNull()?.message.orEmpty())
+        waitUntil { service.lost != null }
+        assertEquals("lost as me", "me", service.lost?.login)
+    }
+
+    fun `test a call that picks again and finds the account signed out finds the review lost`() {
+        loadWorking()
+        refused += picks.get(); working = false // a 401 left the held host refused, and gh holds no sign-in of me
+        runCatching { service.callHost() }
+        waitUntil { service.lost != null }
+        assertEquals("lost as me", "me", service.lost?.login)
+    }
+
+    /** No account remembered: a review started before account.json existed (0.1.x). */
+    private fun forgetAccountFile() { Files.deleteIfExists(git.gitDir.resolve("review-lens/account.json")); ReviewHosts.picked.clear() }
+
+    fun `test a review lost with nothing remembered is picked again as its account, not another signed in since`() {
+        forgetAccountFile()
+        loadLost()
+        asOther = true; asked.clear()
+        runCatching { service.callHost() } // a thread write's or Finish's call picks again
+        waitUntil { service.busy.ending == null }
+        pump(500)
+        assertEquals("asked for", listOf("me"), asked.distinct())
+        assertEquals("still lost as me", "me", service.lost?.login)
+    }
+
+    fun `test a write refused (401) with nothing remembered, another account signed in, finds the review lost`() {
+        forgetAccountFile()
+        loadWorking()
+        asOther = true; writeRefused = true; asked.clear()
+        editDone()
+        waitUntil { service.lost != null && service.busy.ending == null }
+        assertEquals("lost as me", "me", service.lost?.login)
+        assertEquals("picks after the first load asked with nothing remembered", emptyList<String>(), asked.filter { it == "null" })
+    }
+
+    fun `test a review loaded with nothing remembered writes on the load's own pick, with no load again`() {
+        forgetAccountFile()
+        loadWorking()
+        val loads = service.loads; val loaded = picks.get()
+        editDone()
+        pump(500)
+        assertEquals("the write went on the load's pick", loaded, editedOn())
+        assertEquals("loads started by the write", 0, service.loads - loads)
+    }
+
+    fun `test a review whose gh stand-in couldn't be asked loses nothing, and goes on once gh answers`() {
+        standInStuck = true
+        load()
+        pump(500)
+        assertNull("nothing lost while gh couldn't be asked", service.lost)
+        assertEquals("notices while gh couldn't be asked", emptyList<String>(), said.filter { "signed in" in it })
+        assertEquals("account.json still names me", "me", AccountFile(git).login("github.com"))
+        standInStuck = false; working = true
+        edit()
+        assertNotNull("the write went out once gh answered", editedOn())
+        assertNull(service.lost)
+    }
+
+    fun `test a write refused (401) after its review exited starts no load`() {
+        loadWorking()
+        exit()
+        val loads = service.loads
+        service.recheck(CliException("Bad credentials", refused = true)) // a write still out when Exit ran
+        pump(500)
+        assertEquals("loads after the review ended", 0, service.loads - loads)
+        assertNull("nothing holds the busy state", service.busy.ending)
+    }
+
+    fun `test A6 - a sign-out elsewhere while a step holds the review leaves its host's name`() {
+        loadWorking()
+        val claim = service.busy.claim(ReviewService.Ending.POSTING)!!
+        try {
+            ReviewHosts.forgetPicksNaming("github.com", "me") // another window signed out: the cache's pick goes, this review's load is owed
+            assertEquals("GitHub", service.hostName)
+        } finally { service.busy.release(claim) }
+    }
+
+    fun `test A6 - a failed tick after the cache's pick went names the review's host`() {
+        loadWorking()
+        ReviewHosts.forgetPicksNaming("github.com", "me")
+        failure = CliException("timed out", timedOut = true)
+        tick()
+        assertTrue(answered.waited())
+        pump(500)
+        assertEquals(listOf("Can't reach GitHub right now"), said.filter { "Can't reach" in it })
+    }
+
+    fun `test A6 - a load that keeps the review's pick names its host when its read fails`() {
+        loadWorking()
+        ReviewHosts.forgetPicksNaming("github.com", "me")
+        readTimesOut = true
+        load(ReviewService.Ending.SWITCHING) // a re-scope's load, on the review's own pick
+        pump(300)
+        assertEquals(listOf("Can't reach GitHub right now"), said.filter { "Can't reach" in it })
+    }
+
+    /** Your Sign out of me in this window, the password store done, as the account row's Sign out does it. */
+    private fun signOutHere() = ReviewService.signedOut(project, "github.com", "me", done = true) { _, _, _ -> }
+
+    fun `test A3 - your Sign out during a load that picked before it stays yours`() {
+        loadWorking()
+        readGate = java.util.concurrent.CountDownLatch(1)
+        val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+        val load = com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread { service.reload(claim) } // a re-scope's load
+        assertTrue("the load's read is out", readEntered.waited())
+        working = false // signed out: the token is gone, and gh holds no other sign-in of me
+        signOutHere()
+        readGate!!.countDown()
+        load.get(WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        service.busy.release(claim)
+        waitUntil { service.lost != null && service.busy.ending == null }
+        assertEquals("lost as me, by your Sign out", listOf("me", true), listOf(service.lost?.login, service.lost?.byYou))
+    }
+
+    fun `test A4 - your Sign out while the review exits forgets the account once it ended`() =
+        assertNull("the repository forgets the account you signed out of", signOutDuringExit(ghHolds = false))
+
+    fun `test your Sign out while the review exits keeps the account gh still holds`() =
+        assertEquals("gh's sign-in of it keeps it", "me", signOutDuringExit(ghHolds = true))
+
+    fun `test your Sign out during the review forgets the account when it exits`() =
+        assertNull("the repository forgets the account you signed out of", signOutThenExit(ghHolds = false))
+
+    fun `test your Sign out during the review keeps the account gh signed in again before it exits`() =
+        assertEquals("gh's sign-in of it keeps it", "me", signOutThenExit(ghHolds = true))
+
+    /** Signs out of me here, its load done (lost, yours), then Exit; the account the repository remembers after. */
+    private fun signOutThenExit(ghHolds: Boolean): String? {
+        loadWorking()
+        working = false
+        signOutHere()
+        waitUntil { service.lost != null && service.busy.ending == null }
+        assertEquals("lost as me, by your Sign out", listOf("me", true), listOf(service.lost?.login, service.lost?.byYou))
+        working = ghHolds
+        exit()
+        pump(300)
+        return AccountFile(git).login("github.com")
+    }
+
+    /** Signs out of me while Exit's checkout is under way; the account the repository remembers after. */
+    private fun signOutDuringExit(ghHolds: Boolean): String? {
+        loadWorking()
+        val hooks = repo.resolve(".git/hooks"); Files.createDirectories(hooks)
+        val armed = repo.resolve("armed"); val entered = repo.resolve("entered"); val go = repo.resolve("go")
+        Files.writeString(hooks.resolve("post-checkout"), "#!/bin/sh\n[ -f \"$armed\" ] || exit 0\nrm \"$armed\"; touch \"$entered\"\n" +
+            "i=0; while [ ! -f \"$go\" ] && [ \$i -lt 200 ]; do sleep 0.05; i=\$((i+1)); done\n")
+        hooks.resolve("post-checkout").toFile().setExecutable(true)
+        Files.writeString(armed, "")
+        // the Sign out lands while Exit's checkout is held: Exit's own forget is decided by then
+        val signer = com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread {
+            check(waitUntil(edt = false) { Files.exists(entered) }) { "Exit's checkout never ran" }
+            working = ghHolds
+            signOutHere()
+            Files.writeString(go, "")
+        }
+        exitReview(project)
+        signer.get(WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        waitUntil { !service.isActive && service.busy.ending == null }
+        pump(500)
+        return AccountFile(git).login("github.com")
+    }
+
+    fun `test your Sign out owed together with another load stays yours`() {
+        loadWorking()
+        val claim = service.busy.claim(ReviewService.Ending.POSTING)!!
+        try {
+            working = false
+            signOutHere()
+            service.reloadAccount() // a 401's load, owed after it
+        } finally { service.busy.release(claim) }
+        waitUntil { service.lost != null && service.busy.ending == null }
+        assertEquals("lost as me, by your Sign out", listOf("me", true), listOf(service.lost?.login, service.lost?.byYou))
+    }
+
+    fun `test a lost merge request, which reads no Viewed, recovers on a write that finds the account working`() {
+        ReviewLifecycle(git).exit()
+        val mr = ReviewTarget.forPr(next.incrementAndGet(), "t", "pr", "main", unit = ReviewUnit.MR)
+        ReviewLifecycle(git).start(mr, head)
+        ReviewMeta.change(git, mr.key) { ReviewMeta(mr, ScopeRange(git.revParse("main"), head), "All", emptyMap()) }
+        loadLost()
+        assertEquals("no Viewed read on a merge request", 0, reads.get())
+        working = true
+        edit()
+        assertTrue("still lost as ${service.lost?.login} with the account working", recovered())
+        assertNotNull("the write went out", editedOn())
+    }
+
+    private companion object {
+        val next = java.util.concurrent.atomic.AtomicInteger()
+        /** How long any wait here holds before the test fails: room for a cold, loaded machine. */
+        const val WAIT_MS = 10_000L
+    }
+}

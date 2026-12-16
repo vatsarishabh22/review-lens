@@ -140,9 +140,11 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
         val git = service.git ?: return
         val head = service.active?.head ?: return
         val session = ReviewSession(git)
+        // the same review only: a step that started meanwhile (a sign-in's load) still lets the menu open, and a pick then says
+        // what holds the review (beginReview's claim), so the click never vanishes without a word
         background(project, if (fetch) "Checking ${service.hostName} for new commits" else "Listing commits", {
             if (fetch) session.current(meta.target).let { (target, parent) -> session.load(target, parent) } else session.local(meta.target, head, meta.parentHead)
-        }, current = { service.meta?.target?.key == meta.target.key && service.ending == null }) { loaded ->
+        }, current = { service.meta?.target?.key == meta.target.key }) { loaded ->
             fun scope(range: ScopeRange, label: String) = beginReview(project, session, loaded, range, label)
             val all = scopeLabel(loaded.commits, emptyList())
             val items = buildList {

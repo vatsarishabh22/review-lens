@@ -14,6 +14,9 @@ interface ReviewHost {
     /** The host's name (`github.com`), which with [repository] names the repository across hosts (a state key's code). */
     val server: String
 
+    /** Whether a call was answered 401 with no token to replace it: the pick is made again, never this one reused (spec step 7). */
+    val refused: Boolean get() = false
+
     /** The same host and account, naming [repository] (`acme/shop`) instead: a review's calls name its own repository. */
     fun on(repository: String): ReviewHost
 

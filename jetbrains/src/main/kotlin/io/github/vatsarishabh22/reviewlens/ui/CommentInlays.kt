@@ -439,8 +439,11 @@ class CommentInlays(private val project: Project) : Disposable {
         val anchored = (was.thread == null || thread != null) && (was.posted == null || thread?.comments?.any { it.id == was.posted.id } == true)
         // its file was closed meanwhile, its thread or comment deleted, or another box holds text (a posted edit is refused
         // seconds later): the text goes into a notice to copy instead, so nothing typed is ever lost
-        if (editor == null || !anchored || box?.text?.text?.isNotBlank() == true) return notify(project, "Your text is kept", "Its comment box couldn't open again here. Copy it to try again.",
-            NotificationType.WARNING, DumbAwareAction.create("Copy text") { CopyPasteManager.getInstance().setContents(StringSelection(body)) })
+        if (editor == null || !anchored || box?.text?.text?.isNotBlank() == true) {
+            notify(project, "Your text is kept", "Its comment box couldn't open again here. Copy it to try again.",
+                NotificationType.WARNING, DumbAwareAction.create("Copy text") { CopyPasteManager.getInstance().setContents(StringSelection(body)) })
+            return
+        }
         open(editor, was.line, editing = was.editing?.takeIf { stillEditing }, thread = was.thread, posted = was.posted, text = body, startLine = was.startLine ?: was.editing?.startLine)
     }
 

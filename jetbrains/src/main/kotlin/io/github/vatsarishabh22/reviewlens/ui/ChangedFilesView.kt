@@ -89,7 +89,7 @@ private sealed interface RemarkRow {
  * The review in progress: title, viewed progress, and the changed files grouped by folder (or the whole project
  * with the changed files marked, or every comment on the PR). Clicking a badge marks the file viewed; clicking the row opens it.
  */
-class ChangedFilesView(private val project: Project, parent: Disposable) : JPanel(BorderLayout()) {
+class ChangedFilesView(private val project: Project, parent: Disposable, signIn: SignInCard) : JPanel(BorderLayout()) {
 
     private val service = ReviewService.of(project)
     private val title = wrappingText("", JBFont.label().asBold())
@@ -138,7 +138,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable) : JPane
             }
         }.apply { isOpaque = false; border = JBUI.Borders.empty(6, 12, 0, 12) }
         val counts = JPanel(BorderLayout()).apply { isOpaque = false; add(viewedText, BorderLayout.WEST); add(syncText, BorderLayout.EAST) }
-        val head = stack(title, vgap(8), strip, vgap(6), counts, vgap(8), ends, vgap(8), toggle).apply {
+        val head = stack(title, vgap(8), strip, vgap(6), counts, signIn, vgap(8), ends, vgap(8), toggle).apply {
             border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(ReviewColors.line), JBUI.Borders.empty(6, 12, 6, 12))
         }
         add(head, BorderLayout.NORTH)
@@ -238,7 +238,8 @@ class ChangedFilesView(private val project: Project, parent: Disposable) : JPane
         viewedText.text = "$done of $total files viewed · ${meta.scopeLabel}"
         val viewedSync = HostViewed.of(project)
         val waiting = viewedSync.waiting()
-        syncText.text = if (waiting > 0) "Sending $waiting to ${service.hostName}…" else viewedSync.status.text(service.hostName)
+        syncText.text = service.lost?.takeIf { meta.target.unit.viewedOnHost }?.let { waitLine(viewedSync.sendable(meta).size, it.login) }
+            ?: if (waiting > 0) "Sending $waiting to ${service.hostName}…" else viewedSync.status.text(service.hostName)
         syncText.icon = if (waiting > 0) AnimatedIcon.Default.INSTANCE else null
         ends.removeAll()
         finishButton(project)?.let(ends::add)
@@ -431,5 +432,10 @@ class ChangedFilesView(private val project: Project, parent: Disposable) : JPane
             icon = RowIcon(BadgeIcon(service.badge(change)), fileIcon)
             append(entry.name)
         }
+    }
+
+    companion object {
+        /** The sync line while the review's sign-in is lost (prototype: syncLine): "3 ticks wait for me", or "Ticks wait for me" with none yet. */
+        fun waitLine(waiting: Int, login: String) = when (waiting) { 0 -> "Ticks wait for $login"; 1 -> "1 tick waits for $login"; else -> "$waiting ticks wait for $login" }
     }
 }

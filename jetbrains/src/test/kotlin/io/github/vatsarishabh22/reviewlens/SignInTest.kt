@@ -183,11 +183,12 @@ class SignInTest {
             val vault = MapVault()
             if (held != "never") Accounts(vault).save("github.com", "me", Tokens("own", "r"))
             if (held == "account only") Accounts(vault).drop("github.com", "me")
-            var asked = false
-            val tokens = tokensFor(ownAccount("github.com", Accounts(vault))) { asked = true; cli }
-            "$held -> ${tokens?.token(1_000) ?: "card"}, cli asked $asked"
+            var asked = "never"
+            val tokens = tokensFor(ownAccount("github.com", Accounts(vault)), null) { login -> asked = login ?: "its active account"; cli }
+            "$held -> ${tokens.token(1_000)}, cli asked $asked"
         }
-        assertEquals(listOf("never -> cli, cli asked true", "pair -> own, cli asked false", "account only -> card, cli asked false"), rows)
+        // an ended pair asks the CLI for that same login by name, never its active account (spec step 7)
+        assertEquals(listOf("never -> cli, cli asked its active account", "pair -> own, cli asked never", "account only -> cli, cli asked me"), rows)
     }
 
     private val nowhere = GitClient(java.nio.file.Path.of("/nonexistent-review-lens-test"))
@@ -197,7 +198,7 @@ class SignInTest {
         val dir = java.nio.file.Files.createTempDirectory("review-lens-kind")
         for (c in listOf(listOf("git", "init", "-q"), listOf("git", "remote", "add", "origin", "git@gitlab.com:me/shop.git"))) check(ProcessBuilder(c).directory(dir.toFile()).start().waitFor() == 0)
         val git = GitClient(dir)
-        val cli = { object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
+        val cli = { _: String? -> object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
         val vault = MapVault().also { signedIn(it) }
         val remotes = listOf(Remote("origin", "git@github.com:me/shop.git"))
         fun gh(own: () -> OwnAccount?) = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(git, "github.com", remotes, false, null, own, cli).let { "${it.host != null} ${it.cli} ${it.account}" }
@@ -214,59 +215,113 @@ class SignInTest {
         val other = MapVault().also { Accounts(it).save("github.com", "other", Tokens("o1", "r1")) }
         val owns = listOf("none" to { null }, "octo" to { ownAccount("github.com", Accounts(MapVault().also { signedIn(it) })) },
             "octo, pair gone" to { OwnAccount("octo", null) }, "other" to { ownAccount("github.com", Accounts(other)) })
-        val rows = owns.flatMap { (own, read) -> listOf(null, "Octo").flatMap { remembered -> listOf("octo", "work", null).map { holds ->
-            // gh's token: by name the remembered account's only (GhToken, tested on its own), else its active account's
-            val cli = { object : TokenSource {
-                override fun token(timeoutMs: Int) = holds?.takeIf { remembered == null || it.equals(remembered, ignoreCase = true) }?.let { "gh-$it" }
+        // gh by name holds octo and work, its active account work; stuck behind a prompt; or not installed
+        val ghs = listOf("octo" to listOf("octo", "work"), "work" to listOf("work"), "none" to emptyList(), "stuck" to null, "unchecked" to null, "missing" to null)
+        val rows = owns.flatMap { (own, read) -> listOf(null, "Octo").flatMap { remembered -> ghs.map { (gh, holds) ->
+            var asked = "-"
+            val cli = { login: String? -> asked = login ?: "active"; object : TokenSource {
+                override fun token(timeoutMs: Int): String? = when (gh) {
+                    "stuck" -> throw CliException("gh didn't answer in 10 s", timedOut = true)
+                    "unchecked" -> throw UncheckedAccount("Couldn't tell which account gh's token is: offline")
+                    "missing" -> throw CliException("Cannot run program \"gh\": error=2")
+                    else -> (if (login == null) holds!!.lastOrNull() else holds!!.firstOrNull { it.equals(login, ignoreCase = true) })?.let { "gh-$it" }
+                }
                 override fun renewed(refused: String, timeoutMs: Int) = null } }
-            val p = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(git, "github.com", remotes, false, remembered, read, cli)
+            val p = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(git, "github.com", remotes, false, remembered, read, cli).copy(server = "github.com")
             val source = if (p.host == null) "none" else p.cli ?: "own"
-            val card = p.signIn?.takeIf { p.host == null }?.let { "card ${p.account?.let { "ended $it" } ?: p.remembered?.let { "$it isn't signed in" } ?: "sign in"}" } ?: "no card"
-            "own $own, remembered $remembered, gh $holds -> $source, row ${p.account ?: p.cli}, $card"
+            val row = p.inUse(emptyList())?.let { "${it.login}${if (it.signedIn) "" else if (it.unanswered) " couldn't check" else " not signed in"}${if (it.handover) " (gh stands in)" else ""}" }
+            val card = p.signIn?.takeIf { p.host == null }?.let { "card ${p.account?.let { "ended $it" } ?: p.remembered ?: "sign in"}" } ?: if (p.why != null) "said" else "no card"
+            "own $own, remembered $remembered, gh $gh (asked $asked) -> $source, row $row, $card${if (io.github.vatsarishabh22.reviewlens.host.ReviewHosts.lostOf(p) != null) ", lost" else ""}"
         } } }
+        // an ended own account goes on through gh only when gh holds its login; gh that couldn't be asked loses nothing (couldn't
+        // check, no card); every other ended row keeps its card (spec step 7)
         assertEquals(listOf(
-            "own none, remembered null, gh octo -> gh, row gh, no card",
-            "own none, remembered null, gh work -> gh, row gh, no card",
-            "own none, remembered null, gh null -> none, row null, card sign in",
-            "own none, remembered Octo, gh octo -> gh, row gh, no card",
-            "own none, remembered Octo, gh work -> none, row null, card Octo isn't signed in",
-            "own none, remembered Octo, gh null -> none, row null, card Octo isn't signed in",
-            "own octo, remembered null, gh octo -> own, row octo, no card",
-            "own octo, remembered null, gh work -> own, row octo, no card",
-            "own octo, remembered null, gh null -> own, row octo, no card",
-            "own octo, remembered Octo, gh octo -> own, row octo, no card",
-            "own octo, remembered Octo, gh work -> own, row octo, no card",
-            "own octo, remembered Octo, gh null -> own, row octo, no card",
-            "own octo, pair gone, remembered null, gh octo -> none, row octo, card ended octo",
-            "own octo, pair gone, remembered null, gh work -> none, row octo, card ended octo",
-            "own octo, pair gone, remembered null, gh null -> none, row octo, card ended octo",
-            "own octo, pair gone, remembered Octo, gh octo -> none, row octo, card ended octo",
-            "own octo, pair gone, remembered Octo, gh work -> none, row octo, card ended octo",
-            "own octo, pair gone, remembered Octo, gh null -> none, row octo, card ended octo",
-            "own other, remembered null, gh octo -> own, row other, no card",
-            "own other, remembered null, gh work -> own, row other, no card",
-            "own other, remembered null, gh null -> own, row other, no card",
-            "own other, remembered Octo, gh octo -> gh, row gh, no card",
-            "own other, remembered Octo, gh work -> none, row null, card Octo isn't signed in",
-            "own other, remembered Octo, gh null -> none, row null, card Octo isn't signed in",
+            "own none, remembered null, gh octo (asked active) -> gh, row null, no card",
+            "own none, remembered null, gh work (asked active) -> gh, row null, no card",
+            "own none, remembered null, gh none (asked active) -> none, row null, card sign in",
+            "own none, remembered null, gh stuck (asked active) -> none, row null, card sign in",
+            "own none, remembered null, gh unchecked (asked active) -> none, row null, said",
+            "own none, remembered null, gh missing (asked active) -> none, row null, card sign in",
+            "own none, remembered Octo, gh octo (asked Octo) -> gh, row Octo, no card",
+            "own none, remembered Octo, gh work (asked Octo) -> none, row Octo not signed in, card Octo, lost",
+            "own none, remembered Octo, gh none (asked Octo) -> none, row Octo not signed in, card Octo, lost",
+            "own none, remembered Octo, gh stuck (asked Octo) -> none, row Octo couldn't check, said",
+            "own none, remembered Octo, gh unchecked (asked Octo) -> none, row Octo couldn't check, said",
+            "own none, remembered Octo, gh missing (asked Octo) -> none, row Octo not signed in, card Octo, lost",
+            "own octo, remembered null, gh octo (asked -) -> own, row octo, no card",
+            "own octo, remembered null, gh work (asked -) -> own, row octo, no card",
+            "own octo, remembered null, gh none (asked -) -> own, row octo, no card",
+            "own octo, remembered null, gh stuck (asked -) -> own, row octo, no card",
+            "own octo, remembered null, gh unchecked (asked -) -> own, row octo, no card",
+            "own octo, remembered null, gh missing (asked -) -> own, row octo, no card",
+            "own octo, remembered Octo, gh octo (asked -) -> own, row octo, no card",
+            "own octo, remembered Octo, gh work (asked -) -> own, row octo, no card",
+            "own octo, remembered Octo, gh none (asked -) -> own, row octo, no card",
+            "own octo, remembered Octo, gh stuck (asked -) -> own, row octo, no card",
+            "own octo, remembered Octo, gh unchecked (asked -) -> own, row octo, no card",
+            "own octo, remembered Octo, gh missing (asked -) -> own, row octo, no card",
+            "own octo, pair gone, remembered null, gh octo (asked octo) -> gh, row octo (gh stands in), no card",
+            "own octo, pair gone, remembered null, gh work (asked octo) -> none, row octo not signed in, card ended octo, lost",
+            "own octo, pair gone, remembered null, gh none (asked octo) -> none, row octo not signed in, card ended octo, lost",
+            "own octo, pair gone, remembered null, gh stuck (asked octo) -> none, row octo couldn't check, said",
+            "own octo, pair gone, remembered null, gh unchecked (asked octo) -> none, row octo couldn't check, said",
+            "own octo, pair gone, remembered null, gh missing (asked octo) -> none, row octo not signed in, card ended octo, lost",
+            "own octo, pair gone, remembered Octo, gh octo (asked Octo) -> gh, row Octo (gh stands in), no card",
+            "own octo, pair gone, remembered Octo, gh work (asked Octo) -> none, row octo not signed in, card ended octo, lost",
+            "own octo, pair gone, remembered Octo, gh none (asked Octo) -> none, row octo not signed in, card ended octo, lost",
+            "own octo, pair gone, remembered Octo, gh stuck (asked Octo) -> none, row Octo couldn't check, said",
+            "own octo, pair gone, remembered Octo, gh unchecked (asked Octo) -> none, row Octo couldn't check, said",
+            "own octo, pair gone, remembered Octo, gh missing (asked Octo) -> none, row octo not signed in, card ended octo, lost",
+            "own other, remembered null, gh octo (asked -) -> own, row other, no card",
+            "own other, remembered null, gh work (asked -) -> own, row other, no card",
+            "own other, remembered null, gh none (asked -) -> own, row other, no card",
+            "own other, remembered null, gh stuck (asked -) -> own, row other, no card",
+            "own other, remembered null, gh unchecked (asked -) -> own, row other, no card",
+            "own other, remembered null, gh missing (asked -) -> own, row other, no card",
+            "own other, remembered Octo, gh octo (asked Octo) -> gh, row Octo, no card",
+            "own other, remembered Octo, gh work (asked Octo) -> none, row Octo not signed in, card Octo, lost",
+            "own other, remembered Octo, gh none (asked Octo) -> none, row Octo not signed in, card Octo, lost",
+            "own other, remembered Octo, gh stuck (asked Octo) -> none, row Octo couldn't check, said",
+            "own other, remembered Octo, gh unchecked (asked Octo) -> none, row Octo couldn't check, said",
+            "own other, remembered Octo, gh missing (asked Octo) -> none, row Octo not signed in, card Octo, lost",
         ).joinToString("\n"), rows.joinToString("\n"))
         val glOther = MapVault().also { Accounts(it).save("gitlab.com", "other", Tokens("o1", "r1")) }
-        val glab = { object : TokenSource { override fun token(timeoutMs: Int) = "glab"; override fun renewed(refused: String, timeoutMs: Int) = null } }
+        val glab = { _: String? -> object : TokenSource { override fun token(timeoutMs: Int) = "glab"; override fun renewed(refused: String, timeoutMs: Int) = null } }
         assertEquals("GitLab: own other, Octo remembered -> glab's, whose it is the list read says", "glab",
             io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(GitClient(java.nio.file.Files.createTempDirectory("review-lens-rule").also { d ->
                 for (c in listOf(listOf("git", "init", "-q"), listOf("git", "remote", "add", "origin", "git@gitlab.com:me/shop.git"))) check(ProcessBuilder(c).directory(d.toFile()).start().waitFor() == 0) }), "gitlab.com", "Octo", { ownAccount("gitlab.com", Accounts(glOther)) }, glab).cli)
     }
 
     @Test
-    fun `an own account whose pair is gone gets the card naming it, and gh or glab are never asked`() {
-        var asked = 0
-        val cli = { asked++; object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
+    fun `an own account whose pair is gone gets the card naming it when gh or glab, asked by its login, hold none`() {
+        val asked = mutableListOf<String?>()
+        // the CLI holds another account only: asked for "me" by name, it has none, so nothing stands in
+        val cli = { login: String? -> asked += login; object : TokenSource { override fun token(timeoutMs: Int) = if (login == null) "cli" else null; override fun renewed(refused: String, timeoutMs: Int) = null } }
         val ended = OwnAccount("me", null)
         assertEquals(Pick(null, signIn = "github.com", account = "me"),
             io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ended }, cli))
         assertEquals(Pick(null, signIn = "gitlab.com", account = "me"),
             io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ended }, cli))
-        assertEquals(0, asked)
+        assertEquals(listOf("me", "me"), asked)
+        // the CLI standing in couldn't be asked (a prompt nobody answered, its token's account not told): said, naming the
+        // ended account, never its card or lost (spec step 7, "a tool that couldn't be asked loses nothing")
+        fun failing(e: Exception) = { _: String? -> object : TokenSource { override fun token(timeoutMs: Int): String? = throw e; override fun renewed(refused: String, timeoutMs: Int) = null } }
+        val unchecked = UncheckedAccount("Couldn't tell which account the token is: offline")
+        assertEquals(listOf(
+            Pick(null, "gh didn't answer in 10 s; check for a keychain prompt", standsIn = "me", unanswered = true),
+            Pick(null, unchecked.message, standsIn = "me", unanswered = true),
+            Pick(null, "glab didn't answer in 10 s; check for a keychain prompt", standsIn = "me", unanswered = true),
+            Pick(null, unchecked.message, standsIn = "me", unanswered = true),
+        ), listOf(
+            io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ended }, failing(CliException("gh didn't answer in 10 s", timedOut = true))),
+            io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ended }, failing(unchecked)),
+            io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ended }, failing(CliException("glab didn't answer in 10 s", timedOut = true))),
+            io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ended }, failing(unchecked)),
+        ))
+        // glab's real token for the ended account with GitLab unreachable: its account can't be told, the same couldn't check
+        val offline = { login: String? -> io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken("gitlab.com", login, who = { _, _ -> throw CliException("Can't reach gitlab.com", unsent = true) }, read = { "glab-token" }) }
+        val glOffline = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ended }, offline)
+        assertEquals(listOf(null, null, "me", true), listOf(glOffline.host, glOffline.signIn, glOffline.standsIn, glOffline.unanswered))
         // signed in, but no remote names a repository: the branches, and no card saying the sign-in ended
         val vault = MapVault().also { signedIn(it) }
         assertEquals(Pick(null), io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ownAccount("github.com", Accounts(vault)) }, cli))
@@ -309,6 +364,25 @@ class SignInTest {
         }
         assertEquals(true, call(401).refused)
         assertEquals(false, call(403).refused)
+    }
+
+    @Test
+    fun `a 401 whose token was renewed with no time left to send again is no refusal`() {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        s.createContext("/") { ex -> ex.sendResponseHeaders(401, -1); ex.close() }
+        s.start(); servers += s
+        val dialect = object : io.github.vatsarishabh22.reviewlens.host.http.HostDialect {
+            override val name = "GitHub"
+            override fun headers(token: String) = listOf("Authorization" to "Bearer $token")
+            override fun refusal(body: String): String? = null
+        }
+        // the renewal answers a new token, but only after the call's whole second is spent
+        val slow = object : TokenSource { override fun token(timeoutMs: Int) = "a"; override fun renewed(refused: String, timeoutMs: Int) = "b".also { Thread.sleep(1_500) } }
+        val http = io.github.vatsarishabh22.reviewlens.host.http.HostHttp("127.0.0.1", "a", dialect, slow, HttpClient.newHttpClient())
+        val e = org.junit.Assert.assertThrows(CliException::class.java) {
+            http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:${s.address.port}/")), 1_000)
+        }
+        assertEquals("the call and the transport: a replaced token is no refusal", listOf(false, false), listOf(e.refused, http.refused))
     }
 
     @Test
@@ -367,7 +441,7 @@ class SignInTest {
         val e = org.junit.Assert.assertThrows(CliException::class.java) { ownAccount("github.com", accounts) }
         assertEquals(true, e.timedOut)
         var asked = 0
-        val cli = { asked++; object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
+        val cli = { _: String? -> asked++; object : TokenSource { override fun token(timeoutMs: Int) = "cli"; override fun renewed(refused: String, timeoutMs: Int) = null } }
         val gh = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ownAccount("github.com", accounts) }, cli)
         assertEquals("a pick with no host names no tool", null, gh.cli)
         val gl = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ownAccount("gitlab.com", accounts) }, cli)
