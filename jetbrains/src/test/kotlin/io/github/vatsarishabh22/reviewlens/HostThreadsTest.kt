@@ -65,6 +65,7 @@ class HostThreadsTest {
         assertEquals("a failed write asks once whether the review's sign-in is lost (spec/gitlab.md, step 7)", 1, rechecked)
         assertEquals("nothing is left saying Saving…", emptyMap<String, String>(), t.pending)
         assertFalse("a reload that can't reach the host says so, never throws", t.reload())
+        assertEquals("a reload whose pick failed asks nothing more: picking again owns that", 1, rechecked)
     }
 
     @Test
@@ -124,6 +125,32 @@ class HostThreadsTest {
             "resolve T1 true while Resolving…", "reload", "resolve T1 false while Unresolving…", "reload"), calls)
         assertEquals(emptyMap<String, String>(), t.pending)
         assertEquals("a redraw when each starts, when its threads come back, and when it ends", 12, redraws)
+    }
+
+    @Test
+    fun `a read again the host refused (401) asks once whether the review's sign-in is lost`() {
+        val asked = mutableListOf<String?>()
+        val refusing = object : ReviewHost by host {
+            override val threads: ThreadSync = object : ThreadSync by host {
+                override fun reviewThreads(number: Int): List<ReviewThread> = throw CliException("Bad credentials", refused = true)
+            }
+        }
+        assertFalse(HostThreads({ refusing }, ::review, { it() }, { it() }) { asked += it.message }.also { threads = it }.reload())
+        assertEquals(listOf("Bad credentials"), asked)
+    }
+
+    @Test
+    fun `a write the host refused (401) reads the threads back on a pick made again, never on its dead token`() {
+        val dead = object : ReviewHost by host {
+            override val refused = true
+            override val threads: ThreadSync = object : ThreadSync by host {
+                override fun editComment(commentId: String, body: String) = throw CliException("Bad credentials", refused = true)
+                override fun reviewThreads(number: Int): List<ReviewThread> { calls += "read on the dead token"; return emptyList() }
+            }
+        }
+        val picks = mutableListOf<ReviewHost>(dead, host)
+        HostThreads({ picks.removeAt(0) }, ::review, { it() }, { it() }).also { threads = it }.edit(comment, "new") {}
+        assertEquals(listOf("reload"), calls)
     }
 
     @Test

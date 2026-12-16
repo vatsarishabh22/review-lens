@@ -40,6 +40,8 @@ class LostRaceTest : BasePlatformTestCase() {
     @Volatile private var writeRefusedThenFails = false
     /** A write the host refuses (401): its token is done, and gh holds no other sign-in of it. */
     @Volatile private var writeRefused = false
+    /** A threads read the host refuses (401): its token is done, and gh holds no other sign-in of it (Finish's check). */
+    @Volatile private var threadsRefused = false
     /** Finish's 401 lands after its first write and the undo is refused too: it fails saying it can't tell, not refused. */
     @Volatile private var finishRefusedMidway = false
     /** Review Lens is signed in as another account ("other"): a pick with nothing remembered goes as it. */
@@ -69,7 +71,10 @@ class LostRaceTest : BasePlatformTestCase() {
         override val server = "github.com"
         override fun changedFiles(from: String, to: String) = 0
         override val threads: ThreadSync = object : ThreadSync {
-            override fun reviewThreads(number: Int) = emptyList<ReviewThread>()
+            override fun reviewThreads(number: Int): List<ReviewThread> {
+                if (threadsRefused) { this@LostRaceTest.refused += n; working = false; throw CliException("Bad credentials", refused = true) }
+                return emptyList()
+            }
             override fun resolveThread(threadId: String, resolved: Boolean) = Unit
             override fun editComment(commentId: String, body: String) {
                 if (writeRefused) { this@LostRaceTest.refused += n; working = false; throw CliException("Bad credentials", refused = true) }
@@ -423,6 +428,24 @@ class LostRaceTest : BasePlatformTestCase() {
         io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).edit(ThreadComment("me", "x", "c1"), "y") { refusedWrites += "${it.message}" }
         waitUntil { service.loads != loads }
         assertEquals("loaded again", 1, service.loads - loads)
+    }
+
+    fun `test a keychain nobody answers costs one pick per load, per sign-in's load, per write and per Finish check`() {
+        keychain = true
+        val signInLoad = { ReviewService.signInChanged("github.com", "me"); assertTrue("the sign-in's load ran", waitUntil { service.busy.ending == null }) }
+        val finishCheck = { io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).reload(); Unit }
+        assertEquals("picks for a load, a sign-in's load, a write, Finish's check", listOf(1, 1, 1, 1),
+            listOf({ load() }, signInLoad, { editDone() }, finishCheck).map { picks.set(0); it(); pump(300); picks.get() })
+    }
+
+    fun `test Finish's check refused (401) finds the review lost before Submit, with one load`() {
+        loadWorking()
+        val loads = service.loads
+        threadsRefused = true
+        io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).reload()
+        assertTrue("lost as me after the refused check", waitUntil { service.lost?.login == "me" && service.busy.ending == null })
+        pump(300)
+        assertEquals("loads after the refused check", 1, service.loads - loads)
     }
 
     fun `test a review whose load met the keychain loads again when you sign in`() {

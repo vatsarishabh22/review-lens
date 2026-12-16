@@ -148,9 +148,10 @@ class ReviewService(private val project: Project) : Disposable {
     }
 
     /**
-     * A failed thread write or Finish loads the review again, lost or as a stand-in: refused (401), or, while not lost, any
-     * failure once the held host was refused (a 401 inside it: Finish's undo refused too says "can't tell"). Any other loads
-     * nothing, nor any once the review ended (a write still out at Exit): no review is left to load as anyone.
+     * A failed thread write, Finish, or Finish's check for new comments loads the review again, lost or as a stand-in:
+     * refused (401), or, while not lost, any failure once the held host was refused (a 401 inside it: Finish's undo refused
+     * too says "can't tell"). Any other loads nothing, nor any once the review ended (a write still out at Exit): no review
+     * is left to load as anyone.
      */
     fun recheck(e: Throwable) { if (isActive && ((e as? CliException)?.refused == true || lost == null && held?.second?.host?.refused == true)) reloadAccount() }
 
