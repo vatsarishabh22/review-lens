@@ -198,7 +198,7 @@ class LostSignInTest {
         picks.forEach { (k, p) -> ReviewHosts.picked[names.getValue(k)] = p }
         try {
             assertEquals(setOf("own me", "gh as me", "gh stands in for me", "lost as me"), ReviewHosts.forgetPicksNaming("github.com", "ME").map { r -> names.entries.first { it.value == r }.key }.toSet())
-            assertEquals(listOf("own me other server", "own other"), picks.keys.filter { ReviewHosts.picked.containsKey(names.getValue(it)) })
+            assertEquals(listOf("own me other server", "own other"), picks.keys.filter { ReviewHosts.picked[names.getValue(it)] == picks.getValue(it) })
         } finally { names.values.forEach { ReviewHosts.picked.remove(it) } }
     }
 
@@ -236,6 +236,17 @@ class LostSignInTest {
         ).map { (name, n) -> "$name -> ${if (io.github.vatsarishabh22.reviewlens.ui.endsWithReview(n)) "expires" else "stays"}" }
         assertEquals(listOf("Reviewing… (Exit) -> expires", "All files viewed (Finish) -> expires", "Signed out / handover / signed in -> stays",
             "Review next (other action) -> stays", "another plugin's Exit -> stays", "Checking your sign-in… (a refused click) -> expires", "Can't reach GitHub -> expires"), rows)
+    }
+    @Test
+    fun `a forgotten GitLab pick keeps its words, so the panel never says pull requests while it picks again`() {
+        val git = GitClient(Files.createTempDirectory("rl-words"))
+        ReviewHosts.picked[git.root] = Pick(null, signIn = "gitlab.com", account = "alice", server = "gitlab.com", unit = ReviewUnit.MR, name = "GitLab")
+        try {
+            ReviewHosts.forgetPicksNaming("gitlab.com", "alice")
+            val left = ReviewHosts.picked[git.root]
+            assertEquals(listOf(ReviewUnit.MR, "GitLab", false, false), listOf(ReviewHosts.unitOf(git), ReviewHosts.nameOf(git),
+                left?.let { ReviewHosts.lostOf(it) != null }, left?.let { ReviewHosts.names(it, "gitlab.com", "alice") }))
+        } finally { ReviewHosts.picked.remove(git.root) }
     }
     @Test
     fun `a Sign out makes a review going as it with nothing remembered remember it, so gh is asked for it by name`() {
