@@ -567,14 +567,14 @@ class LostRaceTest : BasePlatformTestCase() {
         loadWorking()
         val claim = service.busy.claim(ReviewService.Ending.POSTING)!!
         try {
-            ReviewHosts.forgetPicksNaming("github.com", "me") // another window signed out: the cache's pick goes, this review's load is owed
+            ReviewHosts.picked.remove(git.root) // the cache holds no pick (another window signed out, nothing listed since): it names no host
             assertEquals("GitHub", service.hostName)
         } finally { service.busy.release(claim) }
     }
 
     fun `test A6 - a failed tick after the cache's pick went names the review's host`() {
         loadWorking()
-        ReviewHosts.forgetPicksNaming("github.com", "me")
+        ReviewHosts.picked.remove(git.root) // the cache holds no pick: it names no host
         failure = CliException("timed out", timedOut = true)
         tick()
         assertTrue(answered.waited())
@@ -584,7 +584,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test A6 - a load that keeps the review's pick names its host when its read fails`() {
         loadWorking()
-        ReviewHosts.forgetPicksNaming("github.com", "me")
+        ReviewHosts.picked.remove(git.root) // the cache holds no pick: it names no host
         readTimesOut = true
         load(ReviewService.Ending.SWITCHING) // a re-scope's load, on the review's own pick
         pump(300)
