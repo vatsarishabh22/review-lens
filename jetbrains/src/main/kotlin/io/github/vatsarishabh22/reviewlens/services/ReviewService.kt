@@ -92,6 +92,10 @@ class ReviewService(private val project: Project) : Disposable {
         return named || lost?.let { it.account.server == server && it.login.equals(login, ignoreCase = true) } == true
     }
 
+    /** The account this review goes as on Review Lens's own token on [server] (only that names one), when another than [login]: a sign-in as [login] ended it. */
+    private fun replacedOn(server: String, login: String): String? =
+        account?.takeIf { it.host?.server == server }?.account?.takeUnless { it.equals(login, ignoreCase = true) }
+
     /**
      * The host a review's call goes to (a thread write, Finish's read and post): the load's while still usable (not refused,
      * the remembered account, no sign-in change waiting to load), else picked again for this call; one that answers loads
@@ -423,10 +427,17 @@ class ReviewService(private val project: Project) : Disposable {
 
         /**
          * [login] on [server] signed in, asked for or not (the mismatch card's): every open review whose pick names it, a
-         * stand-in for it or one lost as it, loads again as the new sign-in; [then] hears each load. The reviews loading.
+         * stand-in for it or one lost as it, loads again as the new sign-in; [then] hears each load. The sign-in forgot
+         * another account's pair there (spec/gitlab.md, step 5): a review going on it ends as that account's Sign out in
+         * [here]'s window does, [ended] hearing each with the account it went as. The reviews loading as [login].
          */
-        fun signInChanged(server: String, login: String, then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
+        fun signInChanged(server: String, login: String, here: Project? = null, ended: (Project, String, Lost?, String?) -> Unit = { _, _, _, _ -> },
+                          then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
             ReviewHosts.forgetPicksNaming(server, login)
+            openProjects().forEach { p -> of(p).takeIf { it.isActive }?.replacedOn(server, login)?.let { out ->
+                ReviewHosts.forgetPicksNaming(server, out) { root -> of(p).git?.root == root }
+                of(p).reloadAccount(signedOut = out.takeIf { p == here }, drop = true) { lost, _, tool -> ended(p, out, lost, tool) }
+            } }
             return reviewsGoingAs(server, login).onEach { p -> of(p).reloadAccount { lost, waited, _ -> then(p, lost != null, waited) } }
         }
 

@@ -150,7 +150,9 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
      */
     private fun signInChanged(server: String, login: String, then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
         Handover.ide.clear(server, login)
-        return ReviewService.signInChanged(server, login, then)
+        // another account's pair forgotten by it: this window's review says what it went on with, as your Sign out of it
+        return ReviewService.signInChanged(server, login, project, { p, out, lost, tool -> if (p == project) signedOutWords(out, tool.takeIf { lost == null },
+            reviewing = service.isActive, service.meta?.target?.unit?.viewedOnHost != false) }, then)
     }
 
     /**
