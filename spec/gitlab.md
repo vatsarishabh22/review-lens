@@ -113,12 +113,14 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
 5. **Sign out**, from the account menu ("Reviewing as <account> ▾"), removes the pair and the account from the store.
    It forgets only the account it names (a stale menu never signs out another), in every open project, a review
    included: one reviewing as it loads again, after the step under way (a Finish posting) ends, going on as gh's or
-   glab's same login when its token works, else as a lost sign-in (step 7); its ticks wait for that load, none going out
-   on the removed token meanwhile. A
-   new sign-in as another account on the same server forgets the first account's pair. Not covered yet, as on `main`
-   with gh alone: a review restored after a restart, or a project closed meanwhile, picks again and may find another
-   account; an idle window keeps its pick until it lists again. The account rule closes both: a repository remembers
-   its account, and a review follows it.
+   glab's same login when its token works, else as a lost sign-in (step 7); its ticks wait for that load, none going
+   out on the removed token meanwhile. A new sign-in as another account on the same server forgets the first account's
+   pair, and ends it as this Sign out does: a review going as it on Review Lens's own token loads again the same way,
+   the loss yours in the window that signed in (no "isn't signed in" warning there); one already lost, or going on
+   gh's or glab's token, is untouched. An account switch under way still reads the old account once for its carry,
+   sending nothing (step 7). Not covered yet, as on `main` with gh alone: a review restored after a restart, or a
+   project closed meanwhile, picks again and may find another account; an idle window keeps its pick until it lists
+   again. The account rule closes both: a repository remembers its account, and a review follows it.
    The row names Review Lens's own account whenever it is the one in use (the repository's account, step 7, or any
    while none is remembered), with Sign out, even when the list fails (so Sign out stays reachable offline); otherwise
    whoever the list was read as, from the list's own read (GitHub's `viewer{login}`,
