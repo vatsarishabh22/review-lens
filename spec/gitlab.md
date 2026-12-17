@@ -113,7 +113,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
 5. **Sign out**, from the account menu ("Reviewing as <account> ▾"), removes the pair and the account from the store.
    It forgets only the account it names (a stale menu never signs out another), in every open project, a review
    included: one reviewing as it loads again, after the step under way (a Finish posting) ends, going on as gh's or
-   glab's same login when its token works, else as a lost sign-in (step 7). A
+   glab's same login when its token works, else as a lost sign-in (step 7); its ticks wait for that load, none going out
+   on the removed token meanwhile. A
    new sign-in as another account on the same server forgets the first account's pair. Not covered yet, as on `main`
    with gh alone: a review restored after a restart, or a project closed meanwhile, picks again and may find another
    account; an idle window keeps its pick until it lists again. The account rule closes both: a repository remembers
