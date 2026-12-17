@@ -53,6 +53,8 @@ class LostRaceTest : BasePlatformTestCase() {
     private val reads = java.util.concurrent.atomic.AtomicInteger()
     /** The host's Viewed read can't be reached (a load's call times out). */
     @Volatile private var readTimesOut = false
+    /** The host lists no file of the review: a tick there has no Viewed box (a scope file outside the net change). */
+    @Volatile private var unlisted = false
     /** A load's Viewed read held until [readGate] opens; [readEntered] once it waits. */
     @Volatile private var readGate: java.util.concurrent.CountDownLatch? = null
     private val readEntered = java.util.concurrent.CountDownLatch(1)
@@ -97,7 +99,7 @@ class LostRaceTest : BasePlatformTestCase() {
                 readGate?.let { readEntered.countDown(); it.waited() }
                 if (readTimesOut) throw CliException("timed out", timedOut = true)
                 if (n in refusing) { this@LostRaceTest.refused += n; throw CliException("Bad credentials", refused = true) }
-                return ViewedStates("PR_1", mapOf("a.kt" to ViewedState.UNVIEWED))
+                return ViewedStates("PR_1", if (unlisted) emptyMap() else mapOf("a.kt" to ViewedState.UNVIEWED))
             }
             override fun setViewed(reviewId: String, ticks: Map<String, Boolean>) {
                 entered.countDown(); gate?.waited()
@@ -711,7 +713,8 @@ class LostRaceTest : BasePlatformTestCase() {
         loadWorking()
         sent.clear()
         readGate = java.util.concurrent.CountDownLatch(1)
-        ReviewService.signInChanged("github.com", "me") // its load runs, held at its Viewed read on a pick made before the click
+        var waited = -1
+        ReviewService.signInChanged("github.com", "me") { _, _, w -> waited = w } // its load runs, held at its Viewed read on a pick made before the click
         assertTrue("the load is reading", readEntered.waited())
         working = false // removed, not revoked: that pick's token still works on the host
         signOutHere()
@@ -719,7 +722,30 @@ class LostRaceTest : BasePlatformTestCase() {
         readGate!!.countDown()
         waitUntil { service.lost != null && service.busy.ending == null }
         pump(500)
-        assertEquals("ticks sent as the signed-out account", 0, sent.size)
+        assertEquals("ticks sent as the signed-out account, and named sent by the sign-in", "sent=0 waited=0", "sent=${sent.size} waited=$waited")
+    }
+
+    /** Signing in again on a lost review with one tick waiting: what the notice says waited and was sent, and what went. */
+    private fun signedInAgainWithTick(): String {
+        loadLost()
+        val asks = asked.size
+        tick()
+        // the tick's own ask (is the account back?) picks first, on gh still signed out: none of its loads races the sign-in's
+        assertTrue("the tick asked", waitUntil(edt = false) { asked.size > asks })
+        working = true
+        var waited = -1
+        ReviewService.signInChanged("github.com", "me") { _, _, w -> waited = w }
+        waitUntil { waited >= 0 && service.busy.ending == null }
+        pump(500)
+        return "waited=$waited sent=${sent.size}"
+    }
+
+    fun `test signing in again names the waiting tick sent when the host has a box for it`() =
+        assertEquals("the notice and the host", "waited=1 sent=1", signedInAgainWithTick())
+
+    fun `test signing in again names no tick sent for a file the host has no box for`() {
+        unlisted = true
+        assertEquals("the notice and the host", "waited=0 sent=0", signedInAgainWithTick())
     }
 
     fun `test your Sign out owed together with another load stays yours`() {

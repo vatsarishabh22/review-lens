@@ -137,7 +137,7 @@ class ReviewService(private val project: Project) : Disposable {
     /**
      * The review loaded again because its sign-in changed (spec/gitlab.md, step 7): signed in again, signed out, or a
      * call refused (401). Silent; while another step holds the review it is owed and runs once that step lets go, never
-     * dropped. [then] hears on EDT whether it is lost now, how many ticks waited before it, and the tool it goes on
+     * dropped. [then] hears on EDT whether it is lost now, how many waiting ticks it sent, and the tool it goes on
      * through (gh, glab; null for Review Lens's own). [signedOut]: your Sign out of that account in this window caused it,
      * so a loss of it is yours, carried by the load it caused whatever ran between. [drop]: a Sign out's, the old answer
      * dropped with the owe under the publish lock, so no tick goes on the removed token and no load between adopts it.
@@ -173,15 +173,15 @@ class ReviewService(private val project: Project) : Disposable {
             var waited = 0
             var tool: String? = null
             runCatching {
-                waited = meta?.let(HostViewed.of(project)::sendable)?.size ?: 0
                 // dropped under the claim: nothing more goes out on the token that changed, and this load answers as the new pick
                 HostViewed.of(project).drop()
-                reload(claim, fresh = true, signedOut = out)
+                val handed = reload(claim, fresh = true, signedOut = out)
                 tool = account?.takeIf { it.host != null }?.cli
                 // your Sign out reached a review that has since ended (Exit, Finish): forgotten as outside a review
                 if (out != null && !isActive) git?.let { g -> forgetSignedOut(g, out) }
-                // the host's Viewed read failed (offline): nothing went out, so the notice names none sent; the sync line says the rest
-                waited = sentAfter(waited, HostViewed.of(project).status)
+                // what the load handed the host, after its list (a tick on a file without a Viewed box there waited for
+                // nothing); its Viewed read failed (offline): nothing went out, so the notice names none sent
+                waited = sentAfter(handed, HostViewed.of(project).status)
             }.onFailure { thisLogger().warn("Review not loaded again after its sign-in changed", it) }
             busy.release(claim)
             val now = lost
@@ -214,10 +214,11 @@ class ReviewService(private val project: Project) : Disposable {
      * the checkouts of Start, re-scope and Exit, so two never overlap, and one whose claim was since replaced publishes
      * nothing. A review lost as the account you [signedOut] here, the click this load is for, is yours. A load for a sign-in
      * change ([fresh]) picks again; another keeps the review's pick while it is usable. None answers while a Sign out's
-     * load is owed, a sign-in's included when the click came after its pick (its ticks wait for it). Runs git: off EDT.
+     * load is owed, a sign-in's included when the click came after its pick (its ticks wait for it). The queued ticks it
+     * handed the host, by the host's list as it answered. Runs git: off EDT.
      */
-    fun reload(by: Busy.Claim, fresh: Boolean = false, signedOut: String? = null) {
-        val git = git ?: project.basePath?.let { runCatching { GitClient.forProject(it) }.getOrNull() }?.also { git = it } ?: return
+    fun reload(by: Busy.Claim, fresh: Boolean = false, signedOut: String? = null): Int {
+        val git = git ?: project.basePath?.let { runCatching { GitClient.forProject(it) }.getOrNull() }?.also { git = it } ?: return 0
         val review = ReviewLifecycle(git).active()
         val read = review?.let { ReviewMeta.load(git, it.target.key) }
         val changed = read?.let { git.changes(it.range) }.orEmpty()
@@ -244,8 +245,9 @@ class ReviewService(private val project: Project) : Disposable {
         // published under update()'s lock, from the file as it is then, so a tick saved meanwhile stays on screen; what is
         // still queued joins the tick line under the same lock, so a tick made from now on queues behind it, as clicked
         val lostNow = pick?.let(ReviewHosts::lostOf)
+        var handed = 0
         val nowLost = synchronized(this) {
-            if (!busy.holds(by)) return
+            if (!busy.holds(by)) return 0
             changes = changed
             trackedFiles = tracked
             // every load answers for the review it publishes, none once it ended: a tick still out for one gone answers
@@ -263,13 +265,14 @@ class ReviewService(private val project: Project) : Disposable {
             if (kept == null || said != null) lostWarning?.let { n -> lostWarning = null; ApplicationManager.getApplication().invokeLater(n::expire) }
             held = key?.let { k -> pick?.let { k to it } }
             loads++
-            meta?.let(HostViewed.of(project)::sendable)?.takeIf { it.isNotEmpty() }?.let(::send)
+            meta?.let(HostViewed.of(project)::sendable)?.takeIf { it.isNotEmpty() }?.let { handed = it.size; send(it) }
             said
         }
         // the load's own threads read goes on the load's pick, never picking again
         HostThreads.of(project).load { ReviewHosts.forReview(git, pick, read?.target ?: throw CliException("No review in progress")) }
         fireChanged()
         nowLost?.let(::sayLost)
+        return handed
     }
 
     fun relativePath(file: VirtualFile): String? {
