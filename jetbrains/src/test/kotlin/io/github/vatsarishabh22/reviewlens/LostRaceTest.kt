@@ -55,6 +55,12 @@ class LostRaceTest : BasePlatformTestCase() {
     @Volatile private var readTimesOut = false
     /** The host lists no file of the review: a tick there has no Viewed box (a scope file outside the net change). */
     @Volatile private var unlisted = false
+    /** The pick each tick went on, so a tick on an ended account's token is seen. */
+    private val sentOn = java.util.concurrent.CopyOnWriteArrayList<Int>()
+    /** The picks whose Viewed read says a.kt VIEWED: the account that ticked it. */
+    private val viewedBy = java.util.concurrent.CopyOnWriteArraySet<Int>()
+    /** Accounts whose token is gone from the store: a pick made for one finds it signed out, the others still work. */
+    private val gone = java.util.concurrent.CopyOnWriteArraySet<String>()
     /** A load's Viewed read held until [readGate] opens; [readEntered] once it waits. */
     @Volatile private var readGate: java.util.concurrent.CountDownLatch? = null
     private val readEntered = java.util.concurrent.CountDownLatch(1)
@@ -99,11 +105,11 @@ class LostRaceTest : BasePlatformTestCase() {
                 readGate?.let { readEntered.countDown(); it.waited() }
                 if (readTimesOut) throw CliException("timed out", timedOut = true)
                 if (n in refusing) { this@LostRaceTest.refused += n; throw CliException("Bad credentials", refused = true) }
-                return ViewedStates("PR_1", if (unlisted) emptyMap() else mapOf("a.kt" to ViewedState.UNVIEWED))
+                return ViewedStates("PR_1", if (unlisted) emptyMap() else mapOf("a.kt" to if (n in viewedBy) ViewedState.VIEWED else ViewedState.UNVIEWED))
             }
             override fun setViewed(reviewId: String, ticks: Map<String, Boolean>) {
                 entered.countDown(); gate?.waited()
-                sent += "$ticks"; answered.countDown(); failure?.let { throw it }
+                sent += "$ticks"; sentOn += n; answered.countDown(); failure?.let { throw it }
             }
         }
     }
@@ -114,7 +120,7 @@ class LostRaceTest : BasePlatformTestCase() {
         override val name = "GitHub"
         override fun claims(server: String) = true
         override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?) = picks.incrementAndGet().let {
-            val (keychain, working) = keychain to working
+            val (keychain, working) = keychain to (working && (remembered ?: "me") !in gone)
             pickGate?.let { g -> pickGate = null; pickEntered.countDown(); g.waited() }
             asked += "$remembered"
             // with nothing remembered, Review Lens's own account is the one in use: me, or other once signed in as it
@@ -747,6 +753,66 @@ class LostRaceTest : BasePlatformTestCase() {
         unlisted = true
         assertEquals("the notice and the host", "waited=0 sent=0", signedInAgainWithTick())
     }
+
+    /**
+     * me ticks a.kt and the host confirms it, then the account switches to other as ReviewFlow runs it (claim, carry,
+     * switchTo, load) on a review with commits since its scope, so only the old account's read can carry it; [during] runs
+     * before the carry. Whether a.kt is still ticked, and how many ticks went on me's pick after [during].
+     */
+    private fun switchToOther(readFailedAtLoad: Boolean = false, tickOffline: Boolean = false, afterCarry: () -> Unit = {}, during: () -> Unit): String {
+        loadWorking()
+        if (!tickOffline) { tick(); assertTrue(answered.waited()); pump(300) }
+        // offline at the review's last load: its pick holds a host, but no answer was kept to drop
+        if (readFailedAtLoad) { readTimesOut = true; load(ReviewService.Ending.SWITCHING); readTimesOut = false }
+        if (tickOffline) tick() // queued: no answer to send it under
+        val old = picks.get(); viewedBy += old; sentOn.clear()
+        val claim = service.busy.claim(ReviewService.Ending.ACCOUNT)!!
+        try {
+            during()
+            service.carry(claim, git, mapOf(target.key to "f".repeat(40))) // the pull request moved past the scope
+            readTimesOut = false
+            afterCarry()
+            ReviewHosts.switchTo(git, kind.connect(git, "github.com", emptyList(), false, "other"))
+            service.reload(claim)
+        } finally { service.busy.release(claim) }
+        waitUntil { service.busy.ending == null }
+        pump(500)
+        return "kept=${service.meta?.reviewed?.containsKey("a.kt")} sent on me=${sentOn.count { it <= old }}" +
+            if (tickOffline) " sent on other=${sentOn.count { it > old }}" else ""
+    }
+
+    fun `test a switch alone carries a re-scoped review's ticks as the old account read them`() =
+        assertEquals("kept=true sent on me=0", switchToOther {})
+
+    fun `test a switch carries a re-scoped review's ticks when the old account is signed out elsewhere just before`() =
+        // another window's Sign out of me: its drop lands before the carry, which still reads as me, never ticks as me
+        assertEquals("kept=true sent on me=0", switchToOther { gone += "me"; service.reloadAccount(drop = true) })
+
+    fun `test a switch after a Sign out elsewhere sends no untick as the signed-out account`() =
+        // the untick waits for the new account; the review keeps it (kept=false is the untick itself)
+        assertEquals("kept=false sent on me=0", switchToOther { gone += "me"; service.reloadAccount(drop = true); tick() })
+
+    fun `test a switch after the load's Viewed read failed still carries as the old account`() =
+        assertEquals("kept=true sent on me=0", switchToOther(readFailedAtLoad = true) {})
+
+    fun `test a tick queued with no answer goes as the new account after a switch`() =
+        assertEquals("kept=true sent on me=0 sent on other=1", switchToOther(readFailedAtLoad = true, tickOffline = true) {})
+
+    fun `test a switch whose repository can't be named still switches, by the saved reviews' rule`() {
+        // origin a local path at the carry: the old account's read can't name the review's repository, and isn't asked
+        val url = "git@github.com:acme/shop.git"
+        assertEquals("kept=false sent on me=0", switchToOther(readFailedAtLoad = true, afterCarry = { sh("remote", "set-url", "origin", url) }) {
+            sh("remote", "set-url", "origin", repo.toString())
+        })
+    }
+
+    fun `test a switch reads nothing on a pick the host refused, by the saved reviews' rule`() =
+        // a 401 left the pick refused (its token is done) and no answer: never read on it
+        assertEquals("kept=false sent on me=0", switchToOther(readFailedAtLoad = true) { refused += picks.get() })
+
+    fun `test a switch whose old account doesn't answer carries nothing for a review with commits since`() =
+        // spec step 7: no answer from the old account takes the saved reviews' rule, which skips a scope short of the head
+        assertEquals("kept=false sent on me=0", switchToOther { readTimesOut = true })
 
     fun `test your Sign out owed together with another load stays yours`() {
         loadWorking()

@@ -174,12 +174,11 @@ class HostViewed internal constructor(
 
     /**
      * The files the account switched from marks viewed on the host for [meta]'s review now, at the review's version there
-     * (a file changed since it was viewed is no longer VIEWED): the switch's carry for the open review, read through the
-     * answer [drop] returned, so a call confirmed before the drop is in it and one confirmed after stays queued. Null when
-     * the host didn't answer. Network: off EDT, outside any lock.
+     * (a file changed since it was viewed is no longer VIEWED): the switch's carry for the open review, read through [sync],
+     * the old account's (the answer [drop] returned, so a call confirmed before the drop is in it and one confirmed after
+     * stays queued). Null when the host didn't answer. Network: off EDT, outside any lock.
      */
-    fun viewedOnHost(dropped: Synced, meta: ReviewMeta): Set<String>? {
-        val sync = dropped.sync
+    fun viewedOnHost(sync: ViewedSync, meta: ReviewMeta): Set<String>? {
         val number = meta.target.prNumber ?: return null
         return runCatching { sync.viewedStates(number).files.filterValues { it == ViewedState.VIEWED }.keys }.getOrNull()
     }

@@ -330,8 +330,9 @@ class ReviewService(private val project: Project) : Disposable {
      * Before the account is switched (spec/gitlab.md, Signing in, step 7): the old account's answer dropped, so nothing
      * more goes out as it, then the ticks queued to be sent as the new one. The open review carries file by file what the
      * old account marks viewed on the host at its version now, read through the dropped answer ([HostViewed.viewedOnHost]:
-     * a push since leaves a changed file out, a tick unconfirmed at the drop stays queued); when that couldn't be read, it
-     * takes the saved reviews' rule: every saved review whose scope ends at its head in [heads] ([ReviewMeta.carryAll]).
+     * a push since leaves a changed file out, a tick unconfirmed at the drop stays queued; with none, through the review's
+     * pick); when that couldn't be read, it takes the saved reviews' rule: every saved review whose scope ends at its head
+     * in [heads] ([ReviewMeta.carryAll]).
      * Only for the switch holding [by]. The tick lock is held for the drop only: the read and the carry run the network
      * and git, and a tick on the EDT must never wait on them ([ReviewMeta.change] keeps the files' writes in order).
      */
@@ -341,7 +342,10 @@ class ReviewService(private val project: Project) : Disposable {
             if (!busy.holds(by)) return
             viewed.drop() to meta?.let { it to changes }
         }
-        val old = open?.let { (saved, _) -> dropped?.let { viewed.viewedOnHost(it, saved) } }
+        // no answer to drop (a Sign out dropped it already, or the load's read failed): read as the old account through the
+        // review's usable pick, which sends nothing; none (lost, refused), or a repository it can't name, leaves the saved rule
+        val read = dropped?.sync ?: open?.let { (saved, _) -> runCatching { ReviewHosts.forReview(git, working(git, saved.target.key), saved.target).viewed }.getOrNull() }
+        val old = open?.let { (saved, _) -> read?.let { viewed.viewedOnHost(it, saved) } }
         val carried = open?.takeIf { old != null }
         carried?.let { (saved, scope) -> ReviewMeta.change(git, saved.target.key) { (it ?: saved).carried(scope, only = old) } }
         ReviewMeta.carryAll(git, heads - setOfNotNull(carried?.first?.target?.key), git.originUrl()?.let(::remotePath))

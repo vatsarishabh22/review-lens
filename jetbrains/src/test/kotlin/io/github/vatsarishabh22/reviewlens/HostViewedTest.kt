@@ -389,7 +389,7 @@ class HostViewedTest {
         val viewed = synced(host(viewedSync))
         viewed.fold(git, pr, listOf(a, b))
         val dropped = viewed.drop()
-        assertEquals("read as the old account after the drop, so a call it confirmed is in the answer", setOf("a.kt"), dropped?.let { viewed.viewedOnHost(it, pr) })
+        assertEquals("read as the old account after the drop, so a call it confirmed is in the answer", setOf("a.kt"), dropped?.let { viewed.viewedOnHost(it.sync, pr) })
         assertEquals("nothing dropped when nothing was loaded", null, viewed.drop())
     }
 
