@@ -185,8 +185,9 @@ class HostViewed internal constructor(
     }
 
     /**
-     * Forgets the host's answer as the account is about to change (the switch, spec/gitlab.md, step 7): nothing goes out
-     * as the old account from now on, and a call still out as it confirms nothing; the next load answers as the new one.
+     * Forgets the host's answer as the account is about to change (spec/gitlab.md: the switch, step 7; your Sign out,
+     * step 5): nothing goes out as the old account from now on, and a call still out as it confirms nothing; the next
+     * load answers as the new one.
      * The answer dropped, for [viewedOnHost]; null when none was loaded.
      */
     fun drop(): Synced? = synchronized(answerLock) {

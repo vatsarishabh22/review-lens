@@ -657,6 +657,71 @@ class LostRaceTest : BasePlatformTestCase() {
         return AccountFile(git).login("github.com")
     }
 
+    fun `test your Sign out while a re-scope holds the review sends no tick as the signed-out account until its load`() {
+        // removed, not revoked: the old pick's token still works on the host, a new pick finds none
+        val rows = listOf("a tick during the step", "the step's own load").map { row ->
+            loadWorking()
+            sent.clear()
+            val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+            try {
+                working = false
+                signOutHere()
+                tick()
+                if (row == "the step's own load") service.reload(claim)
+                pump(500)
+                "$row: ${sent.size}"
+            } finally { service.busy.release(claim); waitUntil { service.busy.ending == null }; working = true }
+        }
+        assertEquals("ticks sent as the signed-out account while the step held the review",
+            listOf("a tick during the step: 0", "the step's own load: 0"), rows)
+    }
+
+    fun `test your Sign out while a step holds the review keeps the tick for gh's same login, sent once by its load`() {
+        loadWorking()
+        sent.clear()
+        val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+        try {
+            signOutHere() // gh still holds me: the owed load goes on as it
+            tick()
+            service.reload(claim)
+            pump(500)
+            assertEquals("ticks sent while the step held the review", 0, sent.size)
+        } finally { service.busy.release(claim) }
+        assertTrue("the owed load sent the tick", waitUntil { sent.isNotEmpty() && service.busy.ending == null })
+        pump(500)
+        assertEquals("the tick, once, as gh's same login", 1, sent.size)
+    }
+
+    fun `test a step's load answers as its pick unless a Sign out's load is owed`() {
+        val rows = listOf("a write that picked again", "a sign-in change", "a Sign out in another window").map { row ->
+            loadWorking()
+            val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+            try {
+                if (row == "a write that picked again") { refused += picks.get(); editDone() } // asks only to recover
+                else if (row == "a sign-in change") ReviewService.signInChanged("github.com", "me")
+                else service.reloadAccount(drop = true) // another window's click: not yours, its answer dropped all the same
+                service.reload(claim)
+                "$row: ${io.github.vatsarishabh22.reviewlens.services.HostViewed.of(project).status}"
+            } finally { service.busy.release(claim); waitUntil { service.busy.ending == null }; edits.clear(); refused.clear() }
+        }
+        assertEquals("the step's load's Viewed answer", listOf("a write that picked again: HOST", "a sign-in change: HOST", "a Sign out in another window: LOCAL"), rows)
+    }
+
+    fun `test your Sign out while a sign-in's load reads sends no tick as the signed-out account until its own load`() {
+        loadWorking()
+        sent.clear()
+        readGate = java.util.concurrent.CountDownLatch(1)
+        ReviewService.signInChanged("github.com", "me") // its load runs, held at its Viewed read on a pick made before the click
+        assertTrue("the load is reading", readEntered.waited())
+        working = false // removed, not revoked: that pick's token still works on the host
+        signOutHere()
+        tick()
+        readGate!!.countDown()
+        waitUntil { service.lost != null && service.busy.ending == null }
+        pump(500)
+        assertEquals("ticks sent as the signed-out account", 0, sent.size)
+    }
+
     fun `test your Sign out owed together with another load stays yours`() {
         loadWorking()
         val claim = service.busy.claim(ReviewService.Ending.POSTING)!!

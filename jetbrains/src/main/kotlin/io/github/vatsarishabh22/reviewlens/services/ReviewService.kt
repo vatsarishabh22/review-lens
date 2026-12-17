@@ -127,8 +127,9 @@ class ReviewService(private val project: Project) : Disposable {
     /**
      * A load owed to a sign-in change ([reloadAccount]): your Sign out in this window that caused it, if it did, and who
      * hears it. [recover]: asked by a call that picked again ([pickAgain]), so a load that ran meanwhile may have done it.
+     * [drop]: a Sign out's, whose old answer is dropped at once, so any load until it runs answers nothing ([reload]).
      */
-    private class Owed(val signedOut: String?, val then: (Lost?, Int, String?) -> Unit = { _, _, _ -> }, val recover: Boolean = false)
+    private class Owed(val signedOut: String?, val then: (Lost?, Int, String?) -> Unit = { _, _, _ -> }, val recover: Boolean = false, val drop: Boolean = false)
 
     /** The loads owed to a sign-in change, run as one once the step holding the review lets go. */
     private val owed = mutableListOf<Owed>()
@@ -138,12 +139,13 @@ class ReviewService(private val project: Project) : Disposable {
      * call refused (401). Silent; while another step holds the review it is owed and runs once that step lets go, never
      * dropped. [then] hears on EDT whether it is lost now, how many ticks waited before it, and the tool it goes on
      * through (gh, glab; null for Review Lens's own). [signedOut]: your Sign out of that account in this window caused it,
-     * so a loss of it is yours, carried by the load it caused whatever ran between.
+     * so a loss of it is yours, carried by the load it caused whatever ran between. [drop]: a Sign out's, the old answer
+     * dropped with the owe under the publish lock, so no tick goes on the removed token and no load between adopts it.
      */
-    fun reloadAccount(signedOut: String? = null, then: (Lost?, Int, String?) -> Unit = { _, _, _ -> }) = owe(Owed(signedOut, then))
+    fun reloadAccount(signedOut: String? = null, drop: Boolean = false, then: (Lost?, Int, String?) -> Unit = { _, _, _ -> }) = owe(Owed(signedOut, then, drop = drop))
 
     private fun owe(load: Owed) {
-        synchronized(owed) { owed += load }
+        synchronized(this) { if (load.drop) HostViewed.of(project).drop(); synchronized(owed) { owed += load } }
         busy.claim(Ending.SIGN_IN)?.let(::runOwed)
     }
 
@@ -211,7 +213,8 @@ class ReviewService(private val project: Project) : Disposable {
      * Re-reads which review is active and recomputes its changes, for the step holding [by]: only the load on opening and
      * the checkouts of Start, re-scope and Exit, so two never overlap, and one whose claim was since replaced publishes
      * nothing. A review lost as the account you [signedOut] here, the click this load is for, is yours. A load for a sign-in
-     * change ([fresh]) picks again; another keeps the review's pick while it is usable. Runs git: call off EDT.
+     * change ([fresh]) picks again; another keeps the review's pick while it is usable. None answers while a Sign out's
+     * load is owed, a sign-in's included when the click came after its pick (its ticks wait for it). Runs git: off EDT.
      */
     fun reload(by: Busy.Claim, fresh: Boolean = false, signedOut: String? = null) {
         val git = git ?: project.basePath?.let { runCatching { GitClient.forProject(it) }.getOrNull() }?.also { git = it } ?: return
@@ -245,8 +248,11 @@ class ReviewService(private val project: Project) : Disposable {
             if (!busy.holds(by)) return
             changes = changed
             trackedFiles = tracked
-            // every load answers for the review it publishes, none once it ended: a tick still out for one gone answers nobody
-            HostViewed.of(project).adopt(heard?.second?.second?.let { heard(it, lostNow) } ?: HostViewed.View(null, null, HostViewed.Status.LOCAL),
+            // every load answers for the review it publishes, none once it ended: a tick still out for one gone answers
+            // nobody; a load while a Sign out's is owed answers nothing: the Sign out dropped that answer, and its own load
+            // picks again, so no tick goes on the removed token
+            val waits = synchronized(owed) { owed.any { it.drop } }
+            HostViewed.of(project).adopt(heard?.second?.second?.takeIf { !waits }?.let { heard(it, lostNow) } ?: HostViewed.View(null, null, HostViewed.Status.LOCAL),
                 fresh = review?.target?.key != active?.target?.key)
             active = review
             meta = heard?.let { (read, answer) -> ReviewMeta.foldIn(git, read, answer.first) }
@@ -391,7 +397,8 @@ class ReviewService(private val project: Project) : Disposable {
         /**
          * Your Sign out of [login] on [server] in [here]'s window, [done] when the password store still held it (spec/gitlab.md,
          * step 7): the cache's picks naming it go, so the list and Start pick again, and every open review going as it loads
-         * again (owed while a step holds it), [then] hearing each on EDT. ponytail: a project still starting a review (not
+         * again (owed while a step holds it), its Viewed answer dropped at once so no tick goes on the removed token
+         * before that load, [then] hearing each on EDT. ponytail: a project still starting or restoring a review (not
          * active yet) keeps its load's token, removed from the store but not revoked; reload it too if that ever matters.
          * The reviews going as it. Off EDT.
          */
@@ -400,7 +407,7 @@ class ReviewService(private val project: Project) : Disposable {
             ReviewHosts.forgetPicksNaming(server, login) { root -> done && reviews.any { of(it).git?.root == root } }
             // this window's load carries the click, so its loss is yours (no "isn't signed in any more") and its end forgets
             // the account, whatever loads ran between; other windows read the loss as elsewhere's
-            if (done) reviews.forEach { p -> of(p).reloadAccount(signedOut = login.takeIf { p == here }) { lost, _, tool -> then(p, lost, tool) } }
+            if (done) reviews.forEach { p -> of(p).reloadAccount(signedOut = login.takeIf { p == here }, drop = true) { lost, _, tool -> then(p, lost, tool) } }
             return reviews
         }
 
