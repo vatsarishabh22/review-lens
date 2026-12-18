@@ -193,7 +193,11 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
      account, only when something must be sent. One card says "<account> isn't signed in" everywhere, replacing "Your sign-in as <account>
      ended" and the wait on Sign out while a project reviews; Review Lens signs out only its own sign-in, in every
      repository. A review going as it with no account remembered remembers it first, so its next pick asks gh or glab for
-     that login by name, never whoever they hold. Your own Sign out forgets the repository's account, the window you clicked in only and only when no
+     that login by name, never whoever they hold: on gh's token the load learns it from its own Viewed read (GitHub's
+     `viewer{login}`, asked in the same call) and picks again by name at once, reading Viewed once more on that pick (once
+     per review), so no tick or write goes on the nameless token. Not covered yet: a merge request has no Viewed read, so
+     one on glab's token with none remembered (its list named nobody, or the file wasn't written) goes on as whoever glab
+     holds. Your own Sign out forgets the repository's account, the window you clicked in only and only when no
      other tool's sign-in of that login works (the list or the load read after it says): at once outside a review, when
      the review exits in one, picked again then (gh signed in as it since keeps it); until then the card names it. A list that
      failed, or a CLI that didn't answer, forgets nothing.
