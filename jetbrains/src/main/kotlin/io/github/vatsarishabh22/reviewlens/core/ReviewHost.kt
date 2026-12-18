@@ -103,7 +103,8 @@ data class Checks(val state: ChecksState, val failing: Int = 0) {
 /** GitHub's own per-viewer state of a PR file; DISMISSED = "new changes since last viewed" (our 🔄). */
 enum class ViewedState { VIEWED, UNVIEWED, DISMISSED }
 
-data class ViewedStates(val pullRequestId: String, val files: Map<String, ViewedState>)
+/** A review's Viewed states, and the [viewer] the host read them as (its login), null when it named nobody. */
+data class ViewedStates(val pullRequestId: String, val files: Map<String, ViewedState>, val viewer: String? = null)
 
 /** A host's per-viewer "Viewed" checkboxes on a review's files. */
 interface ViewedSync {

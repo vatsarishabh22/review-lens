@@ -53,6 +53,9 @@ class LostRaceTest : BasePlatformTestCase() {
     @Volatile private var accountKept = false
     /** gh stands in for Review Lens's ended sign-in of me and is stuck on a keychain prompt: the pick the kinds make (couldn't check). */
     @Volatile private var standInStuck = false
+    /** gh holds a token and nothing is remembered: the pick asks gh for nobody, and the Viewed read names [viewerName]. */
+    @Volatile private var ghNameless = false
+    @Volatile private var viewerName: String? = "me"
     /** The account each pick was asked for (the remembered one; null with none). */
     private val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val reads = java.util.concurrent.atomic.AtomicInteger()
@@ -110,7 +113,7 @@ class LostRaceTest : BasePlatformTestCase() {
                 readGate?.let { readEntered.countDown(); it.waited() }
                 if (readTimesOut) throw CliException("timed out", timedOut = true)
                 if (n in refusing) { this@LostRaceTest.refused += n; throw CliException("Bad credentials", refused = true) }
-                return ViewedStates("PR_1", if (unlisted) emptyMap() else mapOf("a.kt" to if (n in viewedBy) ViewedState.VIEWED else ViewedState.UNVIEWED))
+                return ViewedStates("PR_1", if (unlisted) emptyMap() else mapOf("a.kt" to if (n in viewedBy) ViewedState.VIEWED else ViewedState.UNVIEWED), viewerName)
             }
             override fun setViewed(reviewId: String, ticks: Map<String, Boolean>) {
                 entered.countDown(); gate?.waited()
@@ -135,6 +138,7 @@ class LostRaceTest : BasePlatformTestCase() {
                 keychain -> Pick(null, "The keychain didn't answer")
                 standInStuck -> Pick(null, "gh didn't answer in 10 s; check for a keychain prompt", remembered = remembered, standsIn = "me", unanswered = true)
                 asOther && remembered == null -> Pick(host(it), account = "other")
+                ghNameless && working && remembered == null -> Pick(host(it), cli = "gh")
                 working && (own != null || ghHolds) -> Pick(host(it), account = own, cli = "gh".takeIf { own == null }, remembered = remembered)
                 ownHolds && own == null -> Pick(null, signIn = server, account = remembered.takeIf { accountKept }, remembered = remembered)
                 else -> Pick(null, signIn = server, account = own, remembered = remembered)
@@ -543,6 +547,26 @@ class LostRaceTest : BasePlatformTestCase() {
         waitUntil { service.lost != null && service.busy.ending == null }
         assertEquals("lost as me", "me", service.lost?.login)
         assertEquals("picks after the first load asked with nothing remembered", emptyList<String>(), asked.filter { it == "null" })
+    }
+
+    /** A review on gh's token with nothing remembered, its first load's Viewed read naming [name]; the last pick's number. */
+    private fun ghNamelessLoaded(name: String?): Int {
+        forgetAccountFile(); ghNameless = true; viewerName = name; asked.clear()
+        loadWorking()
+        return picks.get()
+    }
+
+    fun `test a review on gh's token with nothing remembered remembers the viewer and goes on a pick asking gh for it by name`() {
+        val last = ghNamelessLoaded("me")
+        tick(); assertTrue(answered.waited()); editDone()
+        assertEquals("remembered, asked for, tick and write on", "me [null, me] $last $last",
+            "${AccountFile(git).login("github.com")} $asked ${sentOn.lastOrNull()} ${editedOn()}")
+    }
+
+    fun `test a review on gh's token whose Viewed read named nobody remembers nothing and keeps its pick`() {
+        val last = ghNamelessLoaded(null)
+        editDone()
+        assertEquals("remembered, asked for, write on", "null [null] $last", "${AccountFile(git).login("github.com")} $asked ${editedOn()}")
     }
 
     fun `test a review loaded with nothing remembered writes on the load's own pick, with no load again`() {

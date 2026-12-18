@@ -111,6 +111,14 @@ class GitHubApiTest {
     }
 
     @Test
+    fun `the Viewed read sent asks who it is read as, and names them or nobody`() {
+        fun answer(viewer: String) = 200 to """{"data":{"viewer":$viewer,"repository":{"pullRequest":{"id":"PR_1","files":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}"""
+        val client = GitHubClient(serve(answer("""{"login":"me"}"""), answer("null")), GitHubRepo("acme", "shop"))
+        val viewers = List(2) { client.viewedStates(1).viewer }
+        assertEquals("asked, named", "true [me, null]", "${"viewer{login}" in bodies.first()} $viewers")
+    }
+
+    @Test
     fun `a read refused beside the viewer's login is a refusal, the login being no sign the read ran`() {
         // composed: the list and threads queries ask viewer{login}; an org's SAML refusal of the repository beside it
         val saml = """{"data":{"viewer":{"login":"me"},"repository":null},"errors":[{"type":"FORBIDDEN","path":["repository"],"locations":[{"line":1,"column":30}],"message":"Resource protected by organization SAML enforcement."}]}"""

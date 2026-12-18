@@ -47,7 +47,7 @@ class HostViewed internal constructor(
     private val failureShown = AtomicBoolean()
 
     /** What a load heard from the host: kept by [adopt] only while that load holds the busy state, so a stale one changes nothing. */
-    data class View(val synced: Synced?, val hostFiles: Set<String>?, val status: Status, val failure: Failure? = null)
+    data class View(val synced: Synced?, val hostFiles: Set<String>?, val status: Status, val failure: Failure? = null, val viewer: String? = null)
 
     /** The host's [id] for a review and the [sync] that read it, on the review's own repository; [host] names it in what is said. */
     data class Synced(val id: String, val sync: ViewedSync, val host: String) {
@@ -83,7 +83,7 @@ class HostViewed internal constructor(
             val sync = host.viewed ?: throw CliException("This host keeps no Viewed checkboxes")
             sync.viewedStates(number).let { Synced(it.pullRequestId, sync, host.name) to it }
         }.fold(
-            onSuccess = { (synced, states) -> syncViewed(meta, states.files, changes) to View(synced, states.files.keys, Status.HOST) },
+            onSuccess = { (synced, states) -> syncViewed(meta, states.files, changes) to View(synced, states.files.keys, Status.HOST, viewer = states.viewer) },
             // a lost sign-in is no failure to say: the load's own pick tells (ReviewService.heard), one pick per load
             onFailure = { meta to View(null, null, Status.FAILED, Failure(pick?.name ?: ReviewHosts.nameOf(git), it)) },
         )

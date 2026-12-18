@@ -239,11 +239,13 @@ class ReviewService(private val project: Project) : Disposable {
             pick = again()
             if (pick?.host != null) { heard = answer(); if (refused(heard?.second?.second)) pick = again() }
         }
-        // a review going as an account with none remembered remembers it first, so its next pick asks for it by name (spec
-        // step 7); the pick carries what the file names then, so it stays the review's usable pick
-        pick?.inUse(emptyList())?.takeIf { pick?.remembered == null && busy.holds(by) }?.let { u ->
+        // a review going as an account with none remembered remembers it first, gh's by the viewer its Viewed read named
+        // (spec step 7): Review Lens's own pick carries what the file names then, so it stays the review's usable pick; a
+        // tool's (asked for nobody, or a stand-in) is picked again by name and Viewed read on it, so nothing goes on a
+        // nameless token
+        pick?.inUse(emptyList(), viewer = heard?.second?.second?.viewer)?.takeIf { pick?.remembered == null && busy.holds(by) }?.let { u ->
             ReviewHosts.remember(git, u.server, u.login)
-            pick = pick?.copy(remembered = AccountFile(git).login(u.server))
+            if (pick?.cli == null) pick = pick?.copy(remembered = AccountFile(git).login(u.server)) else { pick = again(); heard = answer() }
         }
         val tracked = if (read != null) git.trackedFiles() else emptyList()
         // published under update()'s lock, from the file as it is then, so a tick saved meanwhile stays on screen; what is
