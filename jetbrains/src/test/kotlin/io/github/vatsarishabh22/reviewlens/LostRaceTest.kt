@@ -172,10 +172,10 @@ class LostRaceTest : BasePlatformTestCase() {
         var drained = false
         try {
             // the light project's services outlive the test: owed loads and writes run out, then the review ends, so the next starts clean
-            drained = waitUntil { service.busy.ending == null && threads.pending.isEmpty() }
+            drained = waitUntil { service.busy.ending == null && !service.owing && threads.pending.isEmpty() }
             runCatching { ReviewLifecycle(git).exit() }
             service.busy.claim(ReviewService.Ending.LOADING)?.let { service.reload(it); service.busy.release(it) }
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            dispatchUntil(System.currentTimeMillis() + WAIT_MS)
             assertTrue("a write still on its way: ${threads.pending}", drained)
             assertEquals("writes refused for one still on its way", emptyList<String>(), refusedWrites.filter { "wait for that to finish" in it })
         } finally {
@@ -200,7 +200,7 @@ class LostRaceTest : BasePlatformTestCase() {
     /** Waits up to [WAIT_MS] for [done], pumping the EDT (unless [edt] is false) so owed loads and redraws run; whether it held. */
     private fun waitUntil(edt: Boolean = true, done: () -> Boolean): Boolean {
         val end = System.currentTimeMillis() + WAIT_MS
-        while (!done() && System.currentTimeMillis() < end) { if (edt) PlatformTestUtil.dispatchAllEventsInIdeEventQueue(); Thread.sleep(20) }
+        while (!done() && System.currentTimeMillis() < end) { if (edt) dispatchUntil(end); Thread.sleep(20) }
         return done()
     }
 
@@ -291,8 +291,11 @@ class LostRaceTest : BasePlatformTestCase() {
 
     private fun pump(ms: Long = 1500) {
         val end = System.currentTimeMillis() + ms
-        while (System.currentTimeMillis() < end) { PlatformTestUtil.dispatchAllEventsInIdeEventQueue(); Thread.sleep(20) }
+        while (System.currentTimeMillis() < end) { dispatchUntil(end); Thread.sleep(20) }
     }
+
+    /** The EDT's queued events, one at a time until [end]: a load that keeps posting can never hold the test past its deadline. */
+    private fun dispatchUntil(end: Long) { while (System.currentTimeMillis() < end && PlatformTestUtil.dispatchNextEventIfAny() != null) Unit }
 
     fun `test A2 - signing in again after a keychain prompt loads the lost review again`() {
         loadLost()
@@ -1012,10 +1015,11 @@ class LostRaceTest : BasePlatformTestCase() {
         val state = git.root.resolve(".git/review-lens/active.json"); val good = java.nio.file.Files.readString(state)
         java.nio.file.Files.writeString(state, "{not json")
         val loads = service.loads
-        change()
-        assertTrue("its load failed and said so", waitUntil { "Couldn't load the review again" in said })
-        between()
-        java.nio.file.Files.writeString(state, good)
+        try {
+            change()
+            assertTrue("its load failed and said so", waitUntil { "Couldn't load the review again" in said })
+            between()
+        } finally { java.nio.file.Files.writeString(state, good) } // a failure here never leaves the shared service's loads failing
         next(loads)
         pump(500)
         return "said=${said.count { it == "Couldn't load the review again" }} lost=${service.lost?.login} yours=${service.lost?.byYou}"
@@ -1025,6 +1029,35 @@ class LostRaceTest : BasePlatformTestCase() {
     private fun nothingOn(old: Int, out: MutableList<String>) {
         val e0 = edits.size; editDone(); tick(); pump(500)
         out += "writes on ended=${edits.drop(e0).count { it.substringBefore(':').toInt() <= old }} ticks on ended=${sentOn.count { it <= old }}"
+    }
+
+    fun `test a load owed while a failed one ran runs at that one's end, never waiting for the next step`() {
+        val index = git.root.resolve(".git/index"); val good = java.nio.file.Files.readAllBytes(index)
+        val first = java.util.concurrent.CountDownLatch(1); val second = java.util.concurrent.CountDownLatch(1)
+        working = true; pickGate = first
+        try {
+            service.reloadAccount() // its load picks and waits
+            assertTrue("the load picked", pickEntered.waited())
+            java.nio.file.Files.write(index, "not an index".toByteArray()) // its list of files fails after the pick
+            service.reloadAccount() // owed while that load runs
+            pickGate = second
+            first.countDown()
+            assertTrue("the first failed and said so", waitUntil { "Couldn't load the review again" in said })
+            java.nio.file.Files.write(index, good)
+            second.countDown()
+            assertTrue("the load owed meanwhile ran at once", waitUntil { !service.owing && service.busy.ending == null })
+            assertEquals("said once", 1, said.count { it == "Couldn't load the review again" })
+        } finally { pickGate = null; first.countDown(); second.countDown(); java.nio.file.Files.write(index, good) }
+    }
+
+    fun `test a failed sign-in load waits for the next step's end, never running again at once`() {
+        var meanwhile = ""
+        val after = loadFailsThen({ working = true; service.reloadAccount() }, between = {
+            val loads = service.loads; pump(1_000)
+            meanwhile = "loads=${service.loads - loads} said=${said.count { it == "Couldn't load the review again" }} owed=${service.owing}"
+        })
+        assertEquals("loads=0 said=1 owed=true", meanwhile)
+        assertEquals("said=1 lost=null yours=null", after)
     }
 
     fun `test your Sign out whose load failed sends nothing on the removed token and loads again, yours, when the next step ends`() {

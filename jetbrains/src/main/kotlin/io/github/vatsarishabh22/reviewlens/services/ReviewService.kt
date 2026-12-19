@@ -21,13 +21,18 @@ import io.github.vatsarishabh22.reviewlens.host.*
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 
 /**
  * The review in progress in this checkout, if any: its scope, changed files and ticks. The host keeps the rest: its
  * Viewed sync is [HostViewed], its threads [HostThreads]; blame is [ReviewBlame].
  */
 @Service(Service.Level.PROJECT)
-class ReviewService(private val project: Project) : Disposable {
+class ReviewService(private val project: Project, cs: CoroutineScope) : Disposable {
 
     init {
         // a threads reload (Finish, a write) redraws every view of the review, as a load does
@@ -123,7 +128,10 @@ class ReviewService(private val project: Project) : Disposable {
     }
 
     /** A load for a sign-in change waits or runs: the held pick is the one it replaces. */
-    private fun accountLoadOwed() = busy.ending == Ending.SIGN_IN || synchronized(owed) { owed.isNotEmpty() }
+    private fun accountLoadOwed() = busy.ending == Ending.SIGN_IN || owing
+
+    /** Whether a load is owed to a sign-in change, a failed one waiting for the next step's end included. */
+    internal val owing get() = synchronized(owed) { owed.isNotEmpty() }
 
     /** How many loads ran: the panel reads who reviews again after each. */
     @Volatile var loads = 0; private set
@@ -139,6 +147,24 @@ class ReviewService(private val project: Project) : Disposable {
     private val owed = mutableListOf<Owed>()
 
     /**
+     * A failed load's claim and how many loads it left owed: its own end runs nothing, so it waits for the next step's
+     * end or a load owed since, never running again at once (guarded by [owed]).
+     */
+    private var parked: Pair<Busy.Claim, Int>? = null
+
+    /** The one lane the owed loads run on, one at a time, each under the claim it was handed. */
+    private val lane = Channel<Busy.Claim>(Channel.UNLIMITED)
+
+    init {
+        cs.launch(Dispatchers.IO) {
+            for (claim in lane) try { runOwed(claim) } catch (e: CancellationException) { throw e } catch (e: Throwable) {
+                // the lane outlives any one load: a throw outside the load's own catch (after its release) frees the review
+                thisLogger().error("Owed load failed outside its catch", e); busy.release(claim)
+            }
+        }
+    }
+
+    /**
      * The review loaded again because its sign-in changed (spec/gitlab.md, step 7): signed in again, signed out, or a
      * call refused (401). Silent; while another step holds the review it is owed and runs once that step lets go, never
      * dropped. [then] hears on EDT whether it is lost now, how many waiting ticks it sent, and the tool it goes on
@@ -150,7 +176,7 @@ class ReviewService(private val project: Project) : Disposable {
 
     private fun owe(load: Owed) {
         synchronized(this) { if (load.drop) HostViewed.of(project).drop(); synchronized(owed) { owed += load } }
-        busy.claim(Ending.SIGN_IN)?.let(::runOwed)
+        busy.claim(Ending.SIGN_IN)?.let(lane::trySend)
     }
 
     /**
@@ -161,43 +187,47 @@ class ReviewService(private val project: Project) : Disposable {
      */
     fun recheck(e: Throwable) { if (isActive && ((e as? CliException)?.refused == true || lost == null && held?.second?.host?.refused == true)) reloadAccount() }
 
-    /** The busy state changed: a load owed to a sign-in change runs as soon as nothing holds the review. */
-    private fun stateChanged() {
+    /** The busy state changed: a load owed to a sign-in change runs as soon as nothing holds the review, a failed one's own end aside. */
+    private fun stateChanged(freed: Busy.Claim?) {
         fireChanged()
-        if (busy.ending == null && synchronized(owed) { owed.isNotEmpty() }) busy.claim(Ending.SIGN_IN)?.let(::runOwed)
+        if (busy.ending == null && synchronized(owed) { owed.isNotEmpty() && parked?.takeIf { it.first === freed }?.second != owed.size })
+            busy.claim(Ending.SIGN_IN)?.let(lane::trySend)
     }
 
+    /** Runs on the lane: every load owed, as one under [claim]. */
     private fun runOwed(claim: Busy.Claim) {
+        // taken whole, the catch right after it: anything that throws from here is a failed load, owed again
         val all = synchronized(owed) { owed.toList().also { owed.clear() } }
-        // only calls' asks, and a load since left the review on a working pick (never one lost): nothing is left to recover
-        if (all.all { it.recover } && git?.let { working(it, meta?.target?.key) } != null) return busy.release(claim)
-        // one load for all owed: a Sign out among them is carried, never dropped by a load owed without one
-        val out = all.lastOrNull { it.signedOut != null }?.signedOut
-        ApplicationManager.getApplication().executeOnPooledThread {
-            var waited = 0
-            var tool: String? = null
-            val e = runCatching {
-                // dropped under the claim: nothing more goes out on the token that changed, and this load answers as the new pick
-                HostViewed.of(project).drop()
-                val handed = reload(claim, fresh = true, signedOut = out)
-                tool = account?.takeIf { it.host != null }?.cli
-                // your Sign out reached a review that has since ended (Exit, Finish): forgotten as outside a review
-                if (out != null && !isActive) git?.let { g -> forgetSignedOut(g, out) }
-                // what the load handed the host, after its list (a tick on a file without a Viewed box there waited for
-                // nothing); its Viewed read failed (offline): nothing went out, so the notice names none sent
-                waited = sentAfter(handed, HostViewed.of(project).status)
-            }.onFailure { thisLogger().warn("Review not loaded again after its sign-in changed", it) }.exceptionOrNull()
-            busy.release(claim)
-            // failed: owed again, after the release (which runs what is owed at once), so the next step's end runs it, the
-            // Sign out's carry kept and its calls still picking again; said each time, its words once it loads
-            if (e != null) synchronized(owed) { owed.addAll(0, all) }
-            val now = lost
-            ApplicationManager.getApplication().invokeLater({
-                if (e != null) notify(project, "Couldn't load the review again",
-                    "Your account changed, and reading the review failed: ${e.message ?: e.javaClass.simpleName}. It loads again when your next step ends.", NotificationType.WARNING)
-                else all.forEach { it.then(now, waited, tool) }
-            }, project.disposed)
-        }
+        var waited = 0
+        var tool: String? = null
+        var skipped = false
+        val e = runCatching {
+            // one load for all owed: a Sign out among them is carried, never dropped by a load owed without one
+            val out = all.lastOrNull { it.signedOut != null }?.signedOut
+            // only calls' asks, and a load since left the review on a working pick (never one lost): nothing is left to recover
+            if (all.all { it.recover } && git?.let { working(it, meta?.target?.key) } != null) { skipped = true; return@runCatching }
+            // dropped under the claim: nothing more goes out on the token that changed, and this load answers as the new pick
+            HostViewed.of(project).drop()
+            val handed = reload(claim, fresh = true, signedOut = out)
+            tool = account?.takeIf { it.host != null }?.cli
+            // your Sign out reached a review that has since ended (Exit, Finish): forgotten as outside a review
+            if (out != null && !isActive) git?.let { g -> forgetSignedOut(g, out) }
+            // what the load handed the host, after its list (a tick on a file without a Viewed box there waited for
+            // nothing); its Viewed read failed (offline): nothing went out, so the notice names none sent
+            waited = sentAfter(handed, HostViewed.of(project).status)
+        }.onFailure { if (it is CancellationException) throw it; thisLogger().warn("Review not loaded again after its sign-in changed", it) }.exceptionOrNull()
+        // failed: owed again before the release, so no call or load ever finds nothing owed, the Sign out's carry kept
+        // and its calls still picking again; parked unless a load was owed meanwhile, so its own end runs nothing: the
+        // next step's end or a load owed since runs it; said each time, its words once it loads
+        if (e != null) synchronized(owed) { parked = (claim to owed.size + all.size).takeIf { owed.isEmpty() }; owed.addAll(0, all) }
+        busy.release(claim)
+        if (skipped) return
+        val now = lost
+        ApplicationManager.getApplication().invokeLater({
+            if (e != null) notify(project, "Couldn't load the review again",
+                "Your account changed, and reading the review failed: ${e.message ?: e.javaClass.simpleName}. It loads again when your next step ends.", NotificationType.WARNING)
+            else all.forEach { it.then(now, waited, tool) }
+        }, project.disposed)
     }
 
     /**
@@ -498,9 +528,9 @@ class ReviewService(private val project: Project) : Disposable {
 
 /**
  * The one busy state. A step [claim]s it and only that claim releases it or hands it on, so an older step's end (an
- * Exit finishing after a new Start began) never clears a newer one's. [changed] runs on every change.
+ * Exit finishing after a new Start began) never clears a newer one's. [changed] runs on every change, hearing the claim a release freed.
  */
-class Busy(private val changed: () -> Unit) {
+class Busy(private val changed: (freed: Claim?) -> Unit) {
     /** A step's hold on the state: a token, so only [hand] and [release] change what it holds. */
     class Claim
 
@@ -513,13 +543,13 @@ class Busy(private val changed: () -> Unit) {
         val mine = Claim()
         val holder = synchronized(this) { this.ending ?: run { this.ending = ending; held = mine; null } }
         if (holder != null) { refused(holder); return null }
-        changed()
+        changed(null)
         return mine
     }
 
     /** [claim] now does [ending] (Finish's posting becomes its exit), while it still holds the state. */
     fun hand(claim: Claim, ending: ReviewService.Ending) {
-        if (synchronized(this) { (held === claim).also { if (it) this.ending = ending } }) changed()
+        if (synchronized(this) { (held === claim).also { if (it) this.ending = ending } }) changed(null)
     }
 
     /** Whether [claim] still holds the state. */
@@ -528,6 +558,6 @@ class Busy(private val changed: () -> Unit) {
 
     /** Frees the state, if [claim] still holds it. */
     fun release(claim: Claim) {
-        if (synchronized(this) { (held === claim).also { if (it) { held = null; ending = null } } }) changed()
+        if (synchronized(this) { (held === claim).also { if (it) { held = null; ending = null } } }) changed(claim)
     }
 }
