@@ -144,7 +144,7 @@ class ReviewService(private val project: Project) : Disposable {
      * dropped. [then] hears on EDT whether it is lost now, how many waiting ticks it sent, and the tool it goes on
      * through (gh, glab; null for Review Lens's own). [signedOut]: your Sign out of that account in this window caused it,
      * so a loss of it is yours, carried by the load it caused whatever ran between. [drop]: a Sign out's, the old answer
-     * dropped with the owe under the publish lock, so no tick goes on the removed token and no load between adopts it.
+     * dropped with the owe under the publish lock, so no tick goes on the removed token after it and no load between adopts it.
      */
     fun reloadAccount(signedOut: String? = null, drop: Boolean = false, then: (Lost?, Int, String?) -> Unit = { _, _, _ -> }) = owe(Owed(signedOut, then, drop = drop))
 
@@ -408,20 +408,25 @@ class ReviewService(private val project: Project) : Disposable {
         private fun openProjects() = ProjectManager.getInstance().openProjects.filter { !it.isDisposed }
 
         /**
-         * Your Sign out of [login] on [server] in [here]'s window, [done] when the password store still held it (spec/gitlab.md,
-         * step 7): the cache's picks naming it go, so the list and Start pick again, and every open review going as it loads
-         * again (owed while a step holds it), its Viewed answer dropped at once so no tick goes on the removed token
-         * before that load, [then] hearing each on EDT. ponytail: a project still starting or restoring a review (not
-         * active yet) keeps its load's token, removed from the store but not revoked; reload it too if that ever matters.
-         * The reviews going as it. Off EDT.
+         * Your Sign out of [login] on [server] in [here]'s window, [remove] taking it from the password store, true when the
+         * store still held it (spec/gitlab.md, step 5): the cache's picks naming it go, so the list and Start pick again,
+         * and every open review going as it loads again (owed while a step holds it), its Viewed answer dropped at once so
+         * no tick goes on the removed token after it, [then] hearing each on EDT. A [remove] that fails partway (the keychain
+         * didn't answer) may have taken the pair already: the reviews load again all the same, unheard, and the failure goes
+         * on to the caller. ponytail: a project still starting or restoring a review (not active yet) keeps its load's
+         * token, removed from the store but not revoked; reload it too if that ever matters. Whether the store held it, and
+         * the reviews going as it. Off EDT.
          */
-        fun signedOut(here: Project, server: String, login: String, done: Boolean, then: (Project, Lost?, String?) -> Unit): List<Project> {
-            val reviews = reviewsGoingAs(server, login)
+        fun signedOut(here: Project, server: String, login: String, remove: () -> Boolean, then: (Project, Lost?, String?) -> Unit): Pair<Boolean, List<Project>> {
+            val removed = runCatching(remove)
+            val reviews = reviewsGoingAs(server, login) // after the removal: a review that began going as it meanwhile loads again too
+            val done = removed.getOrDefault(true)
             ReviewHosts.forgetPicksNaming(server, login) { root -> done && reviews.any { of(it).git?.root == root } }
             // this window's load carries the click, so its loss is yours (no "isn't signed in any more") and its end forgets
             // the account, whatever loads ran between; other windows read the loss as elsewhere's
-            if (done) reviews.forEach { p -> of(p).reloadAccount(signedOut = login.takeIf { p == here }, drop = true) { lost, _, tool -> then(p, lost, tool) } }
-            return reviews
+            if (done) reviews.forEach { p -> of(p).reloadAccount(signedOut = login.takeIf { p == here }, drop = true) { lost, _, tool -> if (removed.isSuccess) then(p, lost, tool) } }
+            removed.getOrThrow()
+            return done to reviews
         }
 
         /** The open projects whose review goes as [login] on [server] ([goesAs]). */

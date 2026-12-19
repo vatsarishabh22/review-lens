@@ -163,11 +163,10 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun signOut(server: String, login: String) {
         val git = gitHere()
         background(project, "Signing out of $server", {
-            val done = ReviewHosts.signOut(server, login)
             // this window says what its review loaded as, through the tool it goes on with, or that its ticks wait
-            done to ReviewService.signedOut(project, server, login, done) { p, lost, tool -> if (p == project) signedOutWords(login, tool.takeIf { lost == null },
+            ReviewService.signedOut(project, server, login, { ReviewHosts.signOut(server, login) }) { p, lost, tool -> if (p == project) signedOutWords(login, tool.takeIf { lost == null },
                 reviewing = service.isActive, service.meta?.target?.unit?.viewedOnHost != false) }
-        }, current = { true }) { (done, reviews) ->
+        }, current = { true }, failed = { if (!service.isActive) listAgain() }) { (done, reviews) ->
             // the account changed meanwhile: the list shows who is signed in now; a review's pick is its own, never the hidden list's
             if (!done) { notify(project, "$login was no longer signed in", "The account changed meanwhile; the list shows who is signed in now."); if (!service.isActive) listAgain(); return@background }
             when {

@@ -631,7 +631,7 @@ class LostRaceTest : BasePlatformTestCase() {
     }
 
     /** Your Sign out of me in this window, the password store done, as the account row's Sign out does it. */
-    private fun signOutHere() = ReviewService.signedOut(project, "github.com", "me", done = true) { _, _, _ -> }
+    private fun signOutHere() = ReviewService.signedOut(project, "github.com", "me", { true }) { _, _, _ -> }
 
     fun `test A3 - your Sign out during a load that picked before it stays yours`() {
         loadWorking()
@@ -960,6 +960,48 @@ class LostRaceTest : BasePlatformTestCase() {
         ownHolds = true
         // decision A: the carry reads the replaced account once, sending nothing
         assertEquals("kept=true sent on me=0", switchToOther { otherSignsIn() })
+    }
+
+    /** What a timed-out Sign out's loads said (none: the failure is what's said), read once they ran. */
+    private val timedOutHeard = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    /** Your Sign out of me here whose keychain didn't answer, the pair gone before it when [pairGone]: whether it threw. */
+    private fun signOutTimesOut(pairGone: Boolean): String = runCatching {
+        ReviewService.signedOut(project, "github.com", "me", { if (pairGone) gone += "me"; throw CliException("Your keychain didn't answer", timedOut = true) }) { _, lost, _ -> timedOutHeard += "lost=${lost?.login}" }
+    }.exceptionOrNull().let { "threw=${it != null}" }
+
+    fun `test your Sign out whose keychain timed out after the pair went loads the review again, nothing going on the removed token`() {
+        val old = ownLoaded(); ghHolds = false
+        assertEquals("threw=true", signOutTimesOut(pairGone = true))
+        assertTrue(waitUntil { service.busy.ending == null && service.lost != null })
+        assertEquals("ticks on ended=0 writes on ended=0 goes as=null lost=me yours=true", afterReplaced(old))
+        assertEquals("the Sign out's words, after its load", emptyList<String>(), timedOutHeard)
+    }
+
+    fun `test your Sign out whose keychain timed out with the pair kept goes on as me`() {
+        ownLoaded(); val loads = service.loads
+        assertEquals("threw=true", signOutTimesOut(pairGone = false))
+        assertTrue(waitUntil { service.busy.ending == null && service.loads > loads })
+        pump(300)
+        val p = service.account
+        assertEquals("goes on as me's own token, unheard", "true me null lost=null []", "${p?.host != null} ${p?.account} ${p?.cli} lost=${service.lost?.login} $timedOutHeard")
+    }
+
+    fun `test your Sign out whose keychain timed out while a step holds the review sends nothing on the removed token`() {
+        val old = ownLoaded(); ghHolds = false
+        val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+        try { signOutTimesOut(pairGone = true); tick(); editDone(); service.reload(claim); tick() } finally { service.busy.release(claim) }
+        assertTrue(waitUntil { service.busy.ending == null && service.lost != null })
+        pump(500)
+        assertEquals("ticks and writes on the removed token", "0 0", "${sentOn.count { it <= old }} ${edits.count { it.substringBefore(':').toInt() <= old }}")
+    }
+
+    fun `test your Sign out reloads a review that began going as me while the keychain was removing it`() {
+        assertFalse("no review yet", service.isActive)
+        var old = 0; ghHolds = false
+        ReviewService.signedOut(project, "github.com", "me", { old = ownLoaded(); gone += "me"; true }) { _, _, _ -> }
+        assertTrue(waitUntil { service.busy.ending == null && service.lost != null })
+        assertEquals("ticks on ended=0 writes on ended=0 goes as=null lost=me yours=true", afterReplaced(old))
     }
 
     fun `test your Sign out owed together with another load stays yours`() {
