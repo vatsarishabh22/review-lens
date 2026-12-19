@@ -114,7 +114,9 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    It forgets only the account it names (a stale menu never signs out another), in every open project, a review
    included: one reviewing as it loads again, after the step under way (a Finish posting) ends, going on as gh's or
    glab's same login when its token works, else as a lost sign-in (step 7); its ticks wait for that load, none going
-   out on the removed token meanwhile. A new sign-in as another account on the same server forgets the first account's
+   out on the removed token once the Sign out is done (one clicked while a slow keychain is still writing, up to 10 s,
+   can). A removal that fails partway (the keychain didn't answer) says so and still loads those reviews again, as the
+   pair may be gone. A new sign-in as another account on the same server forgets the first account's
    pair, and ends it as this Sign out does: a review going as it on Review Lens's own token loads again the same way,
    the loss yours in the window that signed in (no "isn't signed in" warning there); one already lost, or going on
    gh's or glab's token, is untouched. An account switch under way still reads the old account once for its carry,
