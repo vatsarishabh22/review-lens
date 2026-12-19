@@ -176,7 +176,7 @@ class ReviewService(private val project: Project) : Disposable {
         ApplicationManager.getApplication().executeOnPooledThread {
             var waited = 0
             var tool: String? = null
-            runCatching {
+            val e = runCatching {
                 // dropped under the claim: nothing more goes out on the token that changed, and this load answers as the new pick
                 HostViewed.of(project).drop()
                 val handed = reload(claim, fresh = true, signedOut = out)
@@ -186,10 +186,17 @@ class ReviewService(private val project: Project) : Disposable {
                 // what the load handed the host, after its list (a tick on a file without a Viewed box there waited for
                 // nothing); its Viewed read failed (offline): nothing went out, so the notice names none sent
                 waited = sentAfter(handed, HostViewed.of(project).status)
-            }.onFailure { thisLogger().warn("Review not loaded again after its sign-in changed", it) }
+            }.onFailure { thisLogger().warn("Review not loaded again after its sign-in changed", it) }.exceptionOrNull()
             busy.release(claim)
+            // failed: owed again, after the release (which runs what is owed at once), so the next step's end runs it, the
+            // Sign out's carry kept and its calls still picking again; said each time, its words once it loads
+            if (e != null) synchronized(owed) { owed.addAll(0, all) }
             val now = lost
-            ApplicationManager.getApplication().invokeLater({ all.forEach { it.then(now, waited, tool) } }, project.disposed)
+            ApplicationManager.getApplication().invokeLater({
+                if (e != null) notify(project, "Couldn't load the review again",
+                    "Your account changed, and reading the review failed: ${e.message ?: e.javaClass.simpleName}. It loads again when your next step ends.", NotificationType.WARNING)
+                else all.forEach { it.then(now, waited, tool) }
+            }, project.disposed)
         }
     }
 

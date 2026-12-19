@@ -1004,6 +1004,66 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("ticks on ended=0 writes on ended=0 goes as=null lost=me yours=true", afterReplaced(old))
     }
 
+    /** The review's state file unreadable while [change] owes its load, so that load throws; the file back, and [next] step's end. */
+    private fun loadFailsThen(change: () -> Unit, between: () -> Unit = {}, next: (loads: Int) -> Unit = { loads ->
+        load(ReviewService.Ending.SWITCHING) // a re-scope's: its end runs the owed load again
+        assertTrue(waitUntil { service.busy.ending == null && service.loads > loads + 1 })
+    }): String {
+        val state = git.root.resolve(".git/review-lens/active.json"); val good = java.nio.file.Files.readString(state)
+        java.nio.file.Files.writeString(state, "{not json")
+        val loads = service.loads
+        change()
+        assertTrue("its load failed and said so", waitUntil { "Couldn't load the review again" in said })
+        between()
+        java.nio.file.Files.writeString(state, good)
+        next(loads)
+        pump(500)
+        return "said=${said.count { it == "Couldn't load the review again" }} lost=${service.lost?.login} yours=${service.lost?.byYou}"
+    }
+
+    /** Between the failed load and the next step: a write and a tick, counted on the token pick [old] went on. */
+    private fun nothingOn(old: Int, out: MutableList<String>) {
+        val e0 = edits.size; editDone(); tick(); pump(500)
+        out += "writes on ended=${edits.drop(e0).count { it.substringBefore(':').toInt() <= old }} ticks on ended=${sentOn.count { it <= old }}"
+    }
+
+    fun `test your Sign out whose load failed sends nothing on the removed token and loads again, yours, when the next step ends`() {
+        val old = ownLoaded(); ghHolds = false
+        val heard = java.util.concurrent.CopyOnWriteArrayList<String>(); val between = mutableListOf<String>()
+        val after = loadFailsThen({ ReviewService.signedOut(project, "github.com", "me", { gone += "me"; true }) { _, lost, _ -> heard += "lost=${lost?.login}" } }, between = {
+            nothingOn(old, between); between += "heard=$heard" })
+        assertEquals("between the failure and the next step", listOf("writes on ended=0 ticks on ended=0", "heard=[]"), between)
+        assertEquals("said=1 lost=me yours=true sent on ended=0 heard=[lost=me]", "$after sent on ended=${sentOn.count { it <= old }} heard=$heard")
+    }
+
+    fun `test another account's sign-in whose load failed sends nothing on the replaced token and ends it when the next step ends`() {
+        val old = ownLoaded(); ghHolds = false
+        val between = mutableListOf<String>(); var heard = listOf<String>()
+        val after = loadFailsThen({ heard = otherSignsIn() }, between = { nothingOn(old, between) })
+        assertEquals("between the failure and the next step", listOf("writes on ended=0 ticks on ended=0"), between)
+        assertEquals("said=1 lost=me yours=true sent on ended=0 heard=[me lost=me tool=null]", "$after sent on ended=${sentOn.count { it <= old }} heard=$heard")
+    }
+
+    fun `test your Exit right after a Sign out whose load failed forgets the account once the owed load runs`() {
+        ownLoaded(); ghHolds = false
+        loadFailsThen({ ReviewService.signedOut(project, "github.com", "me", { gone += "me"; true }) { _, _, _ -> } }) {
+            exit() // the next step: its end runs the owed load, the review gone by then
+            assertTrue(waitUntil { io.github.vatsarishabh22.reviewlens.core.AccountFile(git).login("github.com") == null })
+        }
+    }
+
+    fun `test signing in again whose load failed recovers the review when the next step ends`() {
+        loadLost()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val after = loadFailsThen({ working = true; ReviewService.signInChanged("github.com", "me") { _, lost, _ -> heard += "lost=$lost" } })
+        assertEquals("said=1 lost=null yours=null heard=[lost=false]", "$after heard=$heard")
+    }
+
+    fun `test a call's ask to load again that failed recovers the review when the next step ends`() {
+        loadLost()
+        assertEquals("said=1 lost=null yours=null", loadFailsThen({ working = true; service.reloadAccount() }))
+    }
+
     fun `test your Sign out owed together with another load stays yours`() {
         loadWorking()
         val claim = service.busy.claim(ReviewService.Ending.POSTING)!!
