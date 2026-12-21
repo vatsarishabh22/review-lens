@@ -29,6 +29,10 @@ internal fun busyNotice(busy: ReviewService.Ending, step: String) = ReviewNotice
 /** A notice about the review under way ("Can't reach GitHub…", a refused click while busy): stale once the review ends, so Exit expires it. */
 class ReviewNotice(title: String, content: String, type: NotificationType) : Notification(TITLE, title, content, type)
 
+/** Says a [ReviewNotice]: one about the review under way, which Exit expires. */
+fun notifyInReview(project: Project, title: String, content: String, type: NotificationType = NotificationType.INFORMATION): Notification =
+    ReviewNotice(title, content, type).also { it.notify(project) }
+
 fun notify(project: Project, title: String, content: String, type: NotificationType = NotificationType.INFORMATION, vararg actions: AnAction): Notification =
     NotificationGroupManager.getInstance().getNotificationGroup(TITLE).createNotification(title, content, type)
         .apply { actions.forEach(::addAction) }.also { it.notify(project) }

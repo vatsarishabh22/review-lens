@@ -27,7 +27,7 @@ class HostViewed internal constructor(
     constructor(project: Project) : this(
         // one at a time, in click order: a tick and an untick sent close together must reach the host as made
         pool = AppExecutorUtil.createBoundedApplicationPoolExecutor("Review Lens viewed sync", 1).let { serial -> { serial.execute(it) } },
-        warn = { title, text -> ReviewNotice(title, text, NotificationType.WARNING).notify(project) },
+        warn = { title, text -> notifyInReview(project, title, text, NotificationType.WARNING) },
         onRefused = { ReviewService.of(project).reloadAccount() },
     )
 

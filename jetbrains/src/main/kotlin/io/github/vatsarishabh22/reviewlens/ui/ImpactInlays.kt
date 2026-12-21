@@ -275,7 +275,7 @@ class ImpactInlays(private val project: Project) : Disposable {
             } else editor.scrollingModel.scrollTo(LogicalPosition(0, 0), ScrollType.MAKE_VISIBLE)
             return
         }
-        notify(project, "Every place is checked", "Nothing left to check in this file.", NotificationType.INFORMATION)
+        notifyInReview(project, "Every place is checked", "Nothing left to check in this file.", NotificationType.INFORMATION)
     }
 
     private fun codeFont(editor: Editor): Font = editor.colorsScheme.getFont(EditorFontType.PLAIN).deriveFont(JBUI.scaleFontSize(12f).toFloat())

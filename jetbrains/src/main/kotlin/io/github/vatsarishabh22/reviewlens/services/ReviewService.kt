@@ -227,8 +227,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         if (skipped) return
         val now = lost
         ApplicationManager.getApplication().invokeLater({
-            if (e != null) ReviewNotice("Couldn't load the review again",
-                "Your account changed, and reading the review ${if (e is CancellationException) "was cancelled" else "failed: ${e.message ?: e.javaClass.simpleName}"}. It loads again when your next step ends.", NotificationType.WARNING).notify(project)
+            if (e != null) notifyInReview(project, "Couldn't load the review again",
+                "Your account changed, and reading the review ${if (e is CancellationException) "was cancelled" else "failed: ${e.message ?: e.javaClass.simpleName}"}. It loads again when your next step ends.", NotificationType.WARNING)
             else all.forEach { it.then(now, waited, tool) }
         }, project.disposed)
     }

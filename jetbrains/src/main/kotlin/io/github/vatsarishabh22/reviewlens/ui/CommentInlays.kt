@@ -164,7 +164,7 @@ class CommentInlays(private val project: Project) : Disposable {
         val file = FileDocumentManager.getInstance().getFile(editor.document) ?: return open(editor, line)
         val changed = ReviewGutter.of(project).changedLines(file).map { it + 1 }.toSet()
         if (!inOneDiffBlock(changed, lines.first, lines.last)) {
-            notify(project, "Commenting on line $line", "GitHub takes a comment on several lines only inside one block of the diff: changed lines and the 3 around them.")
+            notifyInReview(project, "Commenting on line $line", "GitHub takes a comment on several lines only inside one block of the diff: changed lines and the 3 around them.")
             return open(editor, line)
         }
         open(editor, lines.last, startLine = lines.first)
@@ -193,7 +193,7 @@ class CommentInlays(private val project: Project) : Disposable {
             shown.scrollingModel.scrollTo(LogicalPosition(open.line - 1, 0), ScrollType.CENTER)
             IdeFocusManager.getInstance(project).requestFocus(open.text, true)
         }
-        notify(project, "Finish this comment first", "Add it or cancel it, then start another.")
+        notifyInReview(project, "Finish this comment first", "Add it or cancel it, then start another.")
     }
 
     private fun close() {
@@ -428,7 +428,7 @@ class CommentInlays(private val project: Project) : Disposable {
             .apply { toolTipText = if (resolve) "Resolves the conversation on $host now" else "Reopens the conversation on $host now" }
     }
 
-    private fun refused(error: Throwable, title: String) = notify(project, title, error.message ?: "$host didn't answer", NotificationType.WARNING)
+    private fun refused(error: Throwable, title: String) = notifyInReview(project, title, error.message ?: "$host didn't answer", NotificationType.WARNING)
 
     /** A refused save reopens its box with the text, so nothing typed is lost; as an edit of its draft while [stillEditing]. */
     private fun reopen(was: Box, body: String, stillEditing: Boolean = true) {

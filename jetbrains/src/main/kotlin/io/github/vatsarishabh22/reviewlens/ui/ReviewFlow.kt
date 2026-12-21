@@ -144,8 +144,8 @@ fun switchAccount(project: Project, git: GitClient, login: String, from: String?
         refused to listing
     }, current = { true }, failed = { service.busy.release(claim); done(null) }) { (refused, listing) ->
         service.busy.release(claim)
-        refused?.let { notify(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
-        reloaded?.let { notify(project, "Reviewing as $login", "The review couldn't be loaded again: ${it.message.orEmpty().trimEnd('.')}. Exit and resume it to load it as $login.", NotificationType.WARNING) }
+        refused?.let { notifyInReview(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
+        reloaded?.let { notifyInReview(project, "Reviewing as $login", "The review couldn't be loaded again: ${it.message.orEmpty().trimEnd('.')}. Exit and resume it to load it as $login.", NotificationType.WARNING) }
         done(listing.takeIf { refused == null })
     }
     return true

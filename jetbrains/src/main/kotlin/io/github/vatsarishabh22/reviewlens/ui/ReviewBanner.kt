@@ -69,7 +69,7 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
         val prev = flat("Prev", AllIcons.Actions.Back) { service.previous(change?.path)?.let { openChange(project, it) } }
         val next = flat("Next unviewed", AllIcons.Actions.Forward, iconRight = true) {
             service.nextUnreviewed(change?.path)?.let { openChange(project, it) }
-                ?: notify(project, "Every file is viewed", if (meta.target.reviewable) "Finish the review when you're ready." else "Exit the review when you're done.")
+                ?: notifyInReview(project, "Every file is viewed", if (meta.target.reviewable) "Finish the review when you're ready." else "Exit the review when you're done.")
         }.apply { toolTipText = "Next unviewed file (⌥N)" }
         val finish = finishButton(project)
         val exit = exitButton(project, AllIcons.Actions.Exit).flatLook()
@@ -159,9 +159,9 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
                 }
                 add(ScopeItem("Check ${ReviewService.of(project).hostName} for new commits…", false) { scopeMenu(project, meta, anchor, fetch = true) })
             }
-            if (fetch && loaded.head == head) notify(project, "No new commits", "${meta.target.label} has nothing newer than what you're reviewing.")
+            if (fetch && loaded.head == head) notifyInReview(project, "No new commits", "${meta.target.label} has nothing newer than what you're reviewing.")
             // a stacked PR that can only compare with its base says why: the menu below lists its parent's commits too
-            if (fetch) loaded.note?.let { notify(project, "${meta.target.label} is compared with its base", it, NotificationType.WARNING) }
+            if (fetch) loaded.note?.let { notifyInReview(project, "${meta.target.label} is compared with its base", it, NotificationType.WARNING) }
             JBPopupFactory.getInstance().createPopupChooserBuilder(items)
                 .setRenderer(object : SimpleListCellRenderer<ScopeItem>() {
                     // the factory shortcuts (create) are scheduled for removal in 2026.2; customize is the class's own hook

@@ -41,7 +41,7 @@ class ReviewDrafts(private val project: Project) {
 
     /** Whether [draft] is still pending; once posted or deleted, or its review ended, a change to it would change nothing, so it is refused and said. */
     private fun pending(draft: Draft): Boolean = (!draft.posted && draft in review.meta?.drafts.orEmpty()).also {
-        if (!it) notify(project, "That comment is no longer pending", "It was posted or deleted, or its review ended, so it can't be edited or deleted here.", NotificationType.WARNING)
+        if (!it) notifyInReview(project, "That comment is no longer pending", "It was posted or deleted, or its review ended, so it can't be edited or deleted here.", NotificationType.WARNING)
     }
 
     /**
