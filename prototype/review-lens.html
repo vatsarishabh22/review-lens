@@ -477,7 +477,7 @@ div.cm-row .jump { text-align: left; }
       <option value="push" selected>can push</option><option value="read">can read</option><option value="none">no access</option></select></label>
     <label class="chip-btn" title="The browser that approves the code, or the token you paste, belongs to example-login"><input type="checkbox" id="opt-wrongbrowser"> Sign-in comes back as example-login</label>
     <label class="chip-btn" title="What happens in the browser after Open: approved, Cancel pressed there, or nobody approves before the code runs out">Browser <select id="opt-device">
-      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option></select></label>
+      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option><option value="keychain">approves, keychain slow</option></select></label>
     <label class="chip-btn" title="With 'Review Lens, git's account': its token was revoked on the host, or unused for 6 months, so renewing it was refused"><input type="checkbox" id="opt-ended"> Review Lens sign-in ended</label>
     <button class="chip-btn" id="opt-limited" title="GitLab answers 429: about 30 calls at once hit its per-minute limit">GitLab busy</button>
     <button class="chip-btn" id="opt-webdrafts" title="You wrote 2 comments on GitLab's own page and never submitted them">Drafts from GitLab's page</button>
@@ -1100,6 +1100,9 @@ function signIn() {
   if (S.auth === "code" && S.codeEnd === "denied") return `<div class="detail signin"><div class="card"><b>Sign-in was cancelled on GitHub</b>
       <span class="fineprint">Cancel was pressed on github.com, so Review Lens got no token.</span>
       <div class="btns"><button class="primary" data-act="signin">Sign in again</button><button class="secondary" data-act="token">Use a token</button>${cancel}</div></div></div>`;
+  if (S.auth === "code" && S.codeEnd === "keychain") return `<div class="detail signin"><div class="card"><b>Saving your sign-in</b>
+      <span class="fineprint">GitHub approved it. Your keychain hasn't answered yet: check for a keychain prompt. The sign-in is kept as soon as it does.</span>
+      <div class="wait fineprint"><span class="spin"></span> Waiting for your keychain…</div></div></div>`;
   if (S.auth === "code") return `<div class="detail signin"><div class="card"><b>Enter this code on GitHub</b>
       <div class="devcode">4TSN-3TS0 <button class="secondary" data-act="copy-code">Copy</button></div>
       <div class="btns"><button class="primary" data-act="open-browser">Open github.com/login/device</button>${cancel}</div>
@@ -1618,9 +1621,11 @@ document.getElementById("ide").addEventListener("click", e => {
     case "open-browser": S.approving = true; render();
       // the browser approves; Review Lens polls GitHub and picks up the token
       // then checks who approved: the browser may be signed in to the other account
-      setTimeout(() => { if (S.auth !== "code") return; S.approving = false;
+      const approved = (late) => { if (S.auth !== "code" && !late) return; S.approving = false;
         const end = document.getElementById("opt-device").value;
-        if (end !== "ok") { S.codeEnd = end; render(); return; }
+        // the keychain answers late: the sign-in is kept then, never said as failed
+        if (end === "keychain" && !late) { S.codeEnd = end; render(); setTimeout(() => { S.codeEnd = null; approved(true); }, 3000); return; }
+        if (end !== "ok" && !late) { S.codeEnd = end; render(); return; }
         const asked = S.lostAs || S.goneAs || S.ended || S.expect, got = document.getElementById("opt-wrongbrowser").checked ? (asked === "example-login" ? "vatsarishabh22" : "example-login") : asked || "vatsarishabh22";
         const token = { login: got, via: "Signed in with Review Lens" };
         if (asked && got !== asked) { S.pending = token; S.auth = "mismatch"; S.got = got; S.asked = asked; render(); return; }
@@ -1630,7 +1635,8 @@ document.getElementById("ide").addEventListener("click", e => {
         if (S.goneAs === got) S.goneAs = null;
         decide(S); if (S.auth === "in" && S.account === got && !S.expect) S.why = "new";
         if (S.auth === "in") say(`Signed in to GitHub as ${got}`, "Kept in your IDE's password store.");
-        render(); renderTable(); }, 2200);
+        render(); renderTable(); };
+      setTimeout(approved, 2200);
       return;
     case "token-save": {
       const v = document.getElementById("tok")?.value.trim() || "";

@@ -93,6 +93,13 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
 3. **The token.** Both hosts answer (GitHub every answer, refusals too, with a 200 and an `error`; GitLab with a 400; measured) with an access token and a refresh token: GitHub's lasts 8 h (`expires_in` 28800)
    and its refresh token about 6 months; GitLab's lasts 2 h (all measured with our own apps). `GET /user` then names the
    account. The pair is kept in the IDE's password store under the server and the account, never in the project.
+   It is stored new pair first, then the server's account (the one write that makes the sign-in), and only then is an
+   account signed in before it on the server forgotten (a forget that fails leaves the sign-in made), so a keychain
+   that fails partway never loses the account in use. The account's write is waited for, however long the keychain
+   takes ("Waiting for your keychain…"): once asked, it may land at any moment, so the sign-in ends signed in when
+   it does, said even if Cancel was pressed meanwhile, and never as "couldn't sign in" with the account changing later in silence. Until it lands, that
+   server's other store writes (a renewal, a Sign out) wait behind it. A first account spelled another way (`Octo`
+   for `octo`) keeps the store's spelling.
 4. **Renewal.** A 401 is renewed with the refresh token and the client id alone (200 on
    both, measured). A renewal spends the refresh token: the new pair replaces the old at once, the old access token stops
    working (GitHub: 401 right after, measured), and the old refresh token is refused (GitHub: `incorrect_client_credentials`
@@ -137,7 +144,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    out, as no answer says nothing of the account. With none of these, no row. One rule decides it for the list and a
    review alike.
 6. **The password store** may ask the OS keychain, which can wait on a prompt nobody answers: every read and write
-   stops after 10 s and says "check for a keychain prompt", with no card, and is never taken as "not signed in" (that
+   stops after 10 s (a sign-in's account write aside, step 3) and says "check for a keychain prompt", with no card,
+   and is never taken as "not signed in" (that
    would fall back to gh's or glab's account). The host still lists Review Lens under your
    authorised apps; revoke it there to end the token at once.
 7. **When the account changes** (the account rule; prototype: "When the account changes"). A click is yours and
