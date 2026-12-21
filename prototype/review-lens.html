@@ -1820,7 +1820,7 @@ function said(kind, login, n) {
   return [...({
     // the host's own words, whatever they are (a 404, no token, no answer): nothing moved
     blind: [`Not switched to ${login}`, `GitHub answered 404 for ${login}. Still reviewing as ${acctLogin()}.`],
-    again: [`Signed in to GitHub as ${login}`, n ? `The review goes on: ${plural(n, "tick that waited is", "ticks that waited are")} sent.` : "The review goes on."],
+    again: [`Signed in to GitHub as ${login}`, n ? `The review goes on: ${plural(n, "tick that waited is", "ticks that waited are")} being sent.` : "The review goes on."],
     "signout-review": [`Signed out of Review Lens as ${login}`, gl() ? "The review keeps going; ticks stay on this laptop." : "The review keeps going: ticks wait until you sign in again or pick another account in the account row."],
     signout: [`Signed out of Review Lens as ${login}`, "In every repository. This one picks its account again."],
     handover: [`Review Lens's sign-in for ${login} is gone`, `gh is signed in as ${login} too, so nothing else changes.`],

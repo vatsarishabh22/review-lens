@@ -116,13 +116,16 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    glab's same login when its token works, else as a lost sign-in (step 7); its ticks wait for that load, none going
    out on the removed token once the Sign out is done (one clicked while a slow keychain is still writing, up to 10 s,
    can). A removal that fails partway (the keychain didn't answer) says so and still loads those reviews again, as
-   the pair may be gone. A load after a sign-in change that fails itself (a git read that didn't answer) says so and
-   runs again when your next step ends or the sign-in changes again; until then the review's calls pick again and its
-   ticks wait. A new sign-in as another account on the same server forgets the first account's pair, and ends it as
-   this Sign out does: a review going as it on Review Lens's own token loads again the same way, the loss yours in
-   the window that signed in (no "isn't signed in" warning there); one already lost, or going on gh's or glab's
-   token, is untouched. An account switch under way still reads the old account once for its carry, sending nothing
-   (step 7). Not covered yet, as on `main` with gh alone: a review restored after a restart, or a project closed
+   the pair may be gone. A load after a sign-in change that fails itself (a git read that didn't answer, a
+   cancellation) says so and runs again when your next step ends or the sign-in changes again; until then the review's
+   calls pick again and its ticks wait. A new sign-in as another account on the same server forgets the first
+   account's pair, and ends it as this Sign out does: a review going as it on Review Lens's own token loads again the
+   same way, the loss yours in the window that signed in (no "isn't signed in" warning there); one already lost, or
+   going on gh's or glab's token, is untouched. A pick under way when a Sign out or such a sign-in ends its account
+   (another window listing, a Start) is made again once it returns, so none is kept or used on that pair after it; a
+   switch whose pick was made before writes its account and picks again at the next call. An account switch under way
+   still reads the old account once for its carry, sending nothing (step 7). Not covered yet, as on `main` with gh
+   alone: a review restored after a restart, or a project closed
    meanwhile, picks again and may find another account; an idle window keeps its pick until it lists
    again. The account rule closes both: a repository remembers its account, and a review follows it.
    The row names Review Lens's own account whenever it is the one in use (the repository's account, step 7, or any
