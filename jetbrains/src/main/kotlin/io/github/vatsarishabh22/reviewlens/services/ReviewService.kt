@@ -206,8 +206,9 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         val e = runCatching {
             // one load for all owed: a Sign out among them is carried, never dropped by a load owed without one
             val out = all.lastOrNull { it.signedOut != null }?.signedOut
-            // only calls' asks, and a load since left the review on a working pick (never one lost): nothing is left to recover
-            if (all.all { it.recover } && git?.let { working(it, meta?.target?.key) } != null) { skipped = true; return@runCatching }
+            // nothing owed (another run took it first), or only calls' asks while a load since left the review on a working
+            // pick (never one lost): nothing is left to recover
+            if (!runsLoad(all.size, all.all { it.recover }, git?.let { working(it, meta?.target?.key) } != null)) { skipped = true; return@runCatching }
             // dropped under the claim: nothing more goes out on the token that changed, and this load answers as the new pick
             HostViewed.of(project).drop()
             val handed = reload(claim, fresh = true, signedOut = out)
@@ -507,6 +508,9 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
             val same = before?.takeIf { it.login.equals(account.login, ignoreCase = true) }
             return Lost(account, byYou || same?.byYou == true).let { it to it.takeIf { same == null } }
         }
+
+        /** Whether a run of [owed] loads loads the review: nothing owed runs nothing, nor do only calls' asks ([recoverOnly]) while the held pick is [working]. */
+        internal fun runsLoad(owed: Int, recoverOnly: Boolean, working: Boolean): Boolean = owed > 0 && !(recoverOnly && working)
 
         /** Whether a tick asks if the lost account works again: the review [lost], a tick [sent] that waits for it, no ask in flight. */
         internal fun asksIfBack(lost: Lost?, sent: Map<String, Boolean>, asking: Boolean, refused: Boolean = false): Boolean =

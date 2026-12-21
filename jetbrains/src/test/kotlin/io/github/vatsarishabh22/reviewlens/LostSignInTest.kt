@@ -294,6 +294,15 @@ class LostSignInTest {
         assertEquals("lost=false | ✓ me couldn't check", "lost=${ReviewHosts.lostOf(gl) != null} | ${MenuText.plain(AccountRow.menuItems(gl.inUse(emptyList())!!).first().text)}")
     }
     @Test
+    fun `a run of the owed loads loads the review unless nothing is owed, or only calls asked while the held pick still works`() {
+        // nothing owed: a second claim after another run took both loads; an empty list counts as only calls' asks
+        val rows = mapOf("nothing owed, the pick lost" to Triple(0, true, false), "nothing owed, the pick working" to Triple(0, true, true),
+            "a sign-in change" to Triple(1, false, true), "a call's ask, the pick working" to Triple(1, true, true), "a call's ask, the pick no longer working" to Triple(1, true, false))
+        assertEquals(listOf("nothing owed, the pick lost -> false", "nothing owed, the pick working -> false", "a sign-in change -> true",
+            "a call's ask, the pick working -> false", "a call's ask, the pick no longer working -> true"),
+            rows.map { (k, v) -> "$k -> ${ReviewService.runsLoad(v.first, v.second, v.third)}" })
+    }
+    @Test
     fun `a tick that waits for a lost account asks once whether it works again, never while an ask is out`() {
         val lostMe = ReviewService.Lost(InUse("github.com", "me", "gh", emptyList(), signedIn = false), byYou = false)
         val tick = mapOf("a.kt" to true)
