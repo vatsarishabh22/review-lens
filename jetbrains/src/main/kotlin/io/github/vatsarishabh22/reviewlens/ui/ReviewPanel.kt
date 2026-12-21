@@ -36,9 +36,9 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private val service = ReviewService.of(project)
     private val cards = JPanel(CardLayout())
     private val accountRow = AccountRow(::signOut, ::use, ::signInHere, { service.isActive }) { service.lost != null }
-    private val listCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::signInChanged)
+    private val listCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::storedAs)
     /** The sign-in inside a review whose sign-in is lost (prototype: authCard): the code, never the offer. */
-    private val reviewCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::signInChanged)
+    private val reviewCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::storedAs)
     private val list = PrListView(::openDetail, ::loadList, ::listFrom, listCard)
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this, reviewCard)
@@ -138,15 +138,20 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
      */
     private fun signedIn(server: String, login: String, title: String) {
         // what the load found, never what the click assumed: a Finish may have ended the review while it waited
-        val reviews = signInChanged(server, login) { p, lost, waited -> if (p == project) notify(project, title, signedInLine(ReviewService.of(p).isActive, lost, waited)) }
-        if (project in reviews) return
-        notify(project, title, signedInLine(reviewing = false, lost = false, waited = 0))
-        if (!service.isActive) listAgain()
+        background(project, "Signing in to $server", { signInChanged(server, login) { p, lost, waited -> if (p == project) notify(project, title, signedInLine(ReviewService.of(p).isActive, lost, waited)) } },
+            current = { true }) { reviews ->
+            if (project in reviews) return@background
+            notify(project, title, signedInLine(reviewing = false, lost = false, waited = 0))
+            if (!service.isActive) listAgain()
+        }
     }
+
+    /** The mismatch card's: [login] stored though another was asked for; the other windows' reviews hear it, off EDT. */
+    private fun storedAs(server: String, login: String) = background(project, "Signing in to $server", { signInChanged(server, login) }, current = { true })
 
     /**
      * [login] on [server] signed in, asked for or not (the mismatch card's): its handover may be said again, and the open
-     * reviews going as it load again ([ReviewService.signInChanged]); [then] hears each load.
+     * reviews going as it load again ([ReviewService.signInChanged]); [then] hears each load. Its forgets write account.json: off EDT.
      */
     private fun signInChanged(server: String, login: String, then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
         Handover.ide.clear(server, login)
@@ -324,7 +329,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         internal fun signedInLine(reviewing: Boolean, lost: Boolean, waited: Int): String = when {
             !reviewing || lost -> "Kept in your IDE's password store."
             waited == 0 -> "The review goes on."
-            else -> "The review goes on: $waited ${if (waited == 1) "tick that waited is" else "ticks that waited are"} sent."
+            else -> "The review goes on: $waited ${if (waited == 1) "tick that waited is" else "ticks that waited are"} being sent."
         }
 
         /**

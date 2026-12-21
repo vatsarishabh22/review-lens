@@ -215,8 +215,8 @@ class LostSignInTest {
             listOf(true, false).map(ReviewService::lostLine))
         val inLines = listOf(true, false).flatMap { reviewing -> listOf(false, true).flatMap { lost -> listOf(0, 1, 2).map { w ->
             "${if (reviewing) "review" else "no review"}, ${if (lost) "lost" else "going"}, $w -> ${io.github.vatsarishabh22.reviewlens.ui.ReviewPanel.signedInLine(reviewing, lost, w)}" } } }
-        assertEquals(listOf("review, going, 0 -> The review goes on.", "review, going, 1 -> The review goes on: 1 tick that waited is sent.",
-            "review, going, 2 -> The review goes on: 2 ticks that waited are sent.") + listOf("review, lost", "no review, going", "no review, lost").flatMap { k -> (0..2).map { "$k, $it -> Kept in your IDE's password store." } }, inLines)
+        assertEquals(listOf("review, going, 0 -> The review goes on.", "review, going, 1 -> The review goes on: 1 tick that waited is being sent.",
+            "review, going, 2 -> The review goes on: 2 ticks that waited are being sent.") + listOf("review, lost", "no review, going", "no review, lost").flatMap { k -> (0..2).map { "$k, $it -> Kept in your IDE's password store." } }, inLines)
     }
 
 
