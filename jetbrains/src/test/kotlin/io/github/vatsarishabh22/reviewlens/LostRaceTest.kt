@@ -83,7 +83,7 @@ class LostRaceTest : BasePlatformTestCase() {
     private fun host(n: Int): ReviewHost = object : ReviewHost {
         override fun on(repository: String): ReviewHost = this
         override val refused: Boolean get() {
-            if (cancels && !com.intellij.openapi.application.ApplicationManager.getApplication().isDispatchThread) throw java.util.concurrent.CancellationException("cancelled by blocking code")
+            if (cancels && !com.intellij.openapi.application.ApplicationManager.getApplication().isDispatchThread) throw java.util.concurrent.CancellationException()
             return n in this@LostRaceTest.refused
         }
         override val name = "GitHub"
@@ -872,7 +872,7 @@ class LostRaceTest : BasePlatformTestCase() {
     /** Another window's Sign out of me, as [ReviewService.signedOut] runs it there: the cache forgets me, the review drops its answer. */
     private fun signedOutElsewhere() {
         gone += "me"
-        ReviewHosts.forgetPicksNaming("github.com", "me") { it == git.root }
+        ReviewHosts.forgetPicksNaming("github.com", "me"); ReviewHosts.remember(git, "github.com", "me")
         service.reloadAccount(drop = true)
     }
 
@@ -995,6 +995,39 @@ class LostRaceTest : BasePlatformTestCase() {
         } finally { roots.values.forEach { ReviewHosts.picked.remove(it) } }
     }
 
+    fun `test your Sign out remembers the account for a review that remembered none and whose cached pick another pass forgot`() {
+        ownLoaded()
+        AccountFile(git).forget("github.com", "me")
+        ReviewHosts.picked.remove(git.root) // another window's sign-in as me forgot every pick naming me first
+        ghNameless = true; viewerName = "other" // gh's own active account is other: a nameless pick would go as it
+        val before = asked.size
+        signOutHere()
+        assertTrue(waitUntil { service.busy.ending == null && !service.owing })
+        assertEquals("the checkout's account, and who the load asked gh for", "me [me]", "${AccountFile(git).login("github.com")} ${asked.drop(before).take(1)}")
+    }
+
+    fun `test a pick made while your Sign out removes the pair asks gh for the review's account by name, never whoever gh holds`() {
+        ownLoaded()
+        AccountFile(git).forget("github.com", "me")
+        ghNameless = true; viewerName = "other" // gh's own active account is other: a nameless pick would go as it
+        var inGap: String? = "none made"
+        ReviewService.signedOut(project, "github.com", "me", {
+            gone += "me"; val before = asked.size; ReviewHosts.fresh(git); inGap = asked.drop(before).firstOrNull(); true // a load's pick meanwhile
+        }) { _, _, _ -> }
+        assertTrue(waitUntil { service.busy.ending == null && !service.owing })
+        assertEquals("who the pick made meanwhile asked gh for", "me", inGap)
+    }
+
+    fun `test your Sign out loads again a review whose pick named nobody, writing no account to its checkout`() {
+        forgetAccountFile(); keychain = true; working = true // the keychain didn't answer: a pick naming nobody
+        load()
+        assertTrue("a review the Sign out loads again", service.goesAs("github.com", "me"))
+        val loads = service.loads
+        signOutHere()
+        assertTrue(waitUntil { service.busy.ending == null && !service.owing })
+        assertEquals("loaded again, no account written for it", "true null", "${service.loads > loads} ${AccountFile(git).login("github.com")}")
+    }
+
     /** A checkout with no review whose next pick, made on [pick]'s thread, is held under way while [change] runs: what it kept and gave. */
     private fun pickUnderWay(pick: () -> Pick?, change: () -> Unit): String {
         ownLoaded()
@@ -1035,6 +1068,8 @@ class LostRaceTest : BasePlatformTestCase() {
             service.callHost()
             assertTrue("its load failed and said so", waitUntil { "Couldn't load the review again" in said })
         } finally { cancels = false }
+        assertEquals("said as cancelled, never by its class", "Your account changed, and reading the review was cancelled. It loads again when your next step ends.",
+            notes.last { it.title == "Couldn't load the review again" }.content)
         val freed = "ending=${service.busy.ending}"
         load(ReviewService.Ending.SWITCHING) // a re-scope's: its end runs the owed load again
         assertTrue(waitUntil { service.busy.ending == null && !service.owing })

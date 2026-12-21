@@ -176,11 +176,9 @@ object ReviewHosts {
     /**
      * Forgets every pick naming [login] on [server] (its own token, a stand-in for it, or lost as it): a sign-in of it
      * changed, so the next call picks again. Only the kind's words stay ([unitOf], [nameOf]), so the panel never says pull
-     * requests on GitLab meanwhile. The checkouts that had one. No network. Those [reviewing] remember [login]
-     * when nothing is (spec/gitlab.md, step 7), so their next pick asks gh or glab for it by name, never whoever they hold.
+     * requests on GitLab meanwhile. The checkouts that had one. No network.
      */
-    fun forgetPicksNaming(server: String, login: String, reviewing: (Path) -> Boolean = { false }): Set<Path> =
-        forget { names(it, server, login) }.onEach { root -> if (reviewing(root)) remember(GitClient(root), server, login) }
+    fun forgetPicksNaming(server: String, login: String): Set<Path> = forget { names(it, server, login) }
 
     /**
      * Forgets every pick on Review Lens's own token on [server] of another account than [login]: signing in as [login]

@@ -249,22 +249,18 @@ class LostSignInTest {
         } finally { ReviewHosts.picked.remove(git.root) }
     }
     @Test
-    fun `a Sign out makes a review going as it with nothing remembered remember it, so gh is asked for it by name`() {
+    fun `a remembered account is kept, one written where nothing was, and gh is then asked for it by name`() {
+        // which reviews a Sign out remembers for is ReviewService.signedOut's (LostRaceTest); here what remembering writes
         fun repo(remembered: String? = null) = Files.createTempDirectory("rl-remember").also { d ->
             check(ProcessBuilder("git", "init", "-q").directory(d.toFile()).start().waitFor() == 0)
             remembered?.let { AccountFile(GitClient(d)).remember("github.com", it) } }
-        val rows = mapOf("reviewing, nothing remembered" to repo(), "reviewing, bob remembered" to repo("bob"), "not reviewing" to repo())
-        rows.values.forEach { ReviewHosts.picked[it] = Pick(sameHost, account = "alice", server = "github.com") }
-        val reviewing = setOf(rows.getValue("reviewing, nothing remembered"), rows.getValue("reviewing, bob remembered"))
-        try {
-            ReviewHosts.forgetPicksNaming("github.com", "alice") { it in reviewing }
-            assertEquals(listOf("reviewing, nothing remembered -> alice", "reviewing, bob remembered -> bob", "not reviewing -> null"),
-                rows.map { (k, d) -> "$k -> ${AccountFile(GitClient(d)).login("github.com")}" })
-        } finally { rows.values.forEach { ReviewHosts.picked.remove(it) } }
+        val rows = mapOf("nothing remembered" to repo(), "bob remembered" to repo("bob"))
+        rows.values.forEach { ReviewHosts.remember(GitClient(it), "github.com", "alice") }
+        assertEquals(listOf("nothing remembered -> alice", "bob remembered -> bob"), rows.map { (k, d) -> "$k -> ${AccountFile(GitClient(d)).login("github.com")}" })
         // the pick made next asks gh for alice by name, never for whoever gh holds
         val asked = mutableListOf<String?>()
         val cli = { login: String? -> asked += login; object : TokenSource { override fun token(timeoutMs: Int) = "tok"; override fun renewed(refused: String, timeoutMs: Int) = null } }
-        val git = GitClient(rows.getValue("reviewing, nothing remembered"))
+        val git = GitClient(rows.getValue("nothing remembered"))
         io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(git, "github.com", listOf(Remote("origin", "git@github.com:me/shop.git")), false,
             AccountFile(git).login("github.com"), { null }, cli)
         assertEquals(listOf<String?>("alice"), asked)

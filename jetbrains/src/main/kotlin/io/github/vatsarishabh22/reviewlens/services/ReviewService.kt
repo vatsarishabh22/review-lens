@@ -94,11 +94,12 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
      * Whether the review goes as [login] on [server]: its pick names it, its pick named nobody on that server (a prompt nobody
      * answered), or it is lost as it. A sign-in of it loads the review again (spec/gitlab.md, step 7).
      */
-    fun goesAs(server: String, login: String): Boolean {
-        val p = account
-        val named = p != null && (ReviewHosts.names(p, server, login) || p.host == null && p.server == server && p.inUse(emptyList()) == null)
-        return named || lost?.let { it.account.server == server && it.login.equals(login, ignoreCase = true) } == true
-    }
+    fun goesAs(server: String, login: String): Boolean =
+        namedAs(server, login) || account?.let { it.host == null && it.server == server && it.inUse(emptyList()) == null } == true
+
+    /** Whether the review's own pick names [login] on [server], or it was lost as it: what a Sign out may remember for its checkout. */
+    private fun namedAs(server: String, login: String): Boolean = account?.let { ReviewHosts.names(it, server, login) } == true ||
+        lost?.let { it.account.server == server && it.login.equals(login, ignoreCase = true) } == true
 
     /**
      * The host a review's call goes to (a thread write, Finish's read and post): the load's while still usable (not refused,
@@ -227,7 +228,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         val now = lost
         ApplicationManager.getApplication().invokeLater({
             if (e != null) ReviewNotice("Couldn't load the review again",
-                "Your account changed, and reading the review failed: ${e.message ?: e.javaClass.simpleName}. It loads again when your next step ends.", NotificationType.WARNING).notify(project)
+                "Your account changed, and reading the review ${if (e is CancellationException) "was cancelled" else "failed: ${e.message ?: e.javaClass.simpleName}"}. It loads again when your next step ends.", NotificationType.WARNING).notify(project)
             else all.forEach { it.then(now, waited, tool) }
         }, project.disposed)
     }
@@ -457,13 +458,17 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
          * the reviews going as it. Off EDT.
          */
         fun signedOut(here: Project, server: String, login: String, remove: () -> Boolean, then: (Project, Lost?, String?) -> Unit): Pair<Boolean, List<Project>> {
+            // each review whose own pick named it remembers it when nothing is (spec step 7), from the review, never through the
+            // pick cache, and before the removal: a pick made meanwhile asks gh or glab for it by name, never whoever they hold
+            fun remember(reviews: List<Project>) = reviews.forEach { p -> of(p).takeIf { it.namedAs(server, login) }?.git?.let { ReviewHosts.remember(it, server, login) } }
+            remember(reviewsGoingAs(server, login))
             val removed = runCatching(remove)
             val reviews = reviewsGoingAs(server, login) // after the removal: a review that began going as it meanwhile loads again too
             val done = removed.getOrDefault(true)
-            ReviewHosts.forgetPicksNaming(server, login) { root -> done && reviews.any { of(it).git?.root == root } }
+            ReviewHosts.forgetPicksNaming(server, login)
             // this window's load carries the click, so its loss is yours (no "isn't signed in any more") and its end forgets
             // the account, whatever loads ran between; other windows read the loss as elsewhere's
-            if (done) reviews.forEach { p -> of(p).reloadAccount(signedOut = login.takeIf { p == here }, drop = true) { lost, _, tool -> if (removed.isSuccess) then(p, lost, tool) } }
+            if (done) reviews.also(::remember).forEach { p -> of(p).reloadAccount(signedOut = login.takeIf { p == here }, drop = true) { lost, _, tool -> if (removed.isSuccess) then(p, lost, tool) } }
             removed.getOrThrow()
             return done to reviews
         }
