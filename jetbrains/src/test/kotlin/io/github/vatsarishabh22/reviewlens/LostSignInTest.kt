@@ -301,6 +301,9 @@ class LostSignInTest {
             "lost, nothing sendable (a merge request)" to Triple(lostMe, emptyMap(), false), "signed in" to Triple(null, tick, false))
         assertEquals(listOf("lost, a tick -> true", "lost, an ask out -> false", "lost, nothing sendable (a merge request) -> false", "signed in -> false"),
             rows.map { (k, v) -> "$k -> ${ReviewService.asksIfBack(v.first, v.second, v.third)}" })
+        // a held pick the host refused (a load that ended on a 401) asks the same way, signed in or not
+        assertEquals("refused, a tick -> true, refused, an ask out -> false",
+            "refused, a tick -> ${ReviewService.asksIfBack(null, tick, false, refused = true)}, refused, an ask out -> ${ReviewService.asksIfBack(null, tick, true, refused = true)}")
     }
     @Test
     fun `Exit forgets your signed-out account only while a pick made now finds it lost`() {

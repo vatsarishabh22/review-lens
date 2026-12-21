@@ -271,21 +271,27 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         fun again() = runCatching { ReviewHosts.fresh(git) }.getOrNull()
         val key = read?.target?.takeIf { it.reviewable }?.key
         var pick = key?.let { k -> if (fresh) again() else working(git, k) ?: runCatching { ReviewHosts.now(git) }.getOrNull() }
-        fun answer() = read?.let { it to HostViewed.of(project).answer(git, it, changed, pick) }
+        var reads = 0
+        fun answer() = read?.let { reads++; it to HostViewed.of(project).answer(git, it, changed, pick) }
         var heard = answer()
-        // refused (401): picked again, and a new pick that answers (gh standing in for the same login) is asked once more,
-        // never a third time; refused again, the pick after it says whether the account is lost
-        if (key != null && refused(heard?.second?.second)) {
-            pick = again()
-            if (pick?.host != null) { heard = answer(); if (refused(heard?.second?.second)) pick = again() }
+        // refused (401): picked again and the new pick read, up to 3 such reads a load (the read by name below is one more), so
+        // the load never holds a pick it didn't read; past them, a pick says whether the account is lost, else the refused
+        // pick stays held and a call or a waiting tick picks again (askIfBack). Every answer goes through it
+        fun checked() {
+            while (key != null && refused(heard?.second?.second)) {
+                val next = again()
+                if (next?.host == null || reads >= 3) { if (next?.host == null) pick = next; return }
+                pick = next; heard = answer()
+            }
         }
+        checked()
         // a review going as an account with none remembered remembers it first, gh's by the viewer its Viewed read named
         // (spec step 7): Review Lens's own pick carries what the file names then, so it stays the review's usable pick; a
         // tool's (asked for nobody, or a stand-in) is picked again by name and Viewed read on it, so nothing goes on a
         // nameless token
         pick?.inUse(emptyList(), viewer = heard?.second?.second?.viewer)?.takeIf { pick?.remembered == null && busy.holds(by) }?.let { u ->
             ReviewHosts.remember(git, u.server, u.login)
-            if (pick?.cli == null) pick = pick?.copy(remembered = AccountFile(git).login(u.server)) else { pick = again(); heard = answer() }
+            if (pick?.cli == null) pick = pick?.copy(remembered = AccountFile(git).login(u.server)) else { pick = again(); heard = answer(); checked() }
         }
         val tracked = if (read != null) git.trackedFiles() else emptyList()
         // published under update()'s lock, from the file as it is then, so a tick saved meanwhile stays on screen; what is
@@ -363,12 +369,13 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     private val asking = AtomicBoolean()
 
     /**
-     * A tick that waits because the review is lost asks once, on its own thread, whether the account works again (gh auth
-     * login in a terminal): a pick that answers loads the review again ([pickAgain]), which sends what waited.
+     * A tick that waits because the review is lost, or its held pick was refused (a load that ended on a 401), asks once,
+     * on its own thread, whether the account works again (gh auth login in a terminal): a pick that answers loads the
+     * review again ([pickAgain]), which sends what waited.
      */
     private fun askIfBack(sent: Map<String, Boolean>) {
         val g = git ?: return
-        if (!asksIfBack(lost, sent, asking.get()) || !asking.compareAndSet(false, true)) return
+        if (!asksIfBack(lost, sent, asking.get(), held?.second?.host?.refused == true) || !asking.compareAndSet(false, true)) return
         ApplicationManager.getApplication().executeOnPooledThread { try { runCatching { pickAgain(g) } } finally { asking.set(false) } }
     }
 
@@ -502,7 +509,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         }
 
         /** Whether a tick asks if the lost account works again: the review [lost], a tick [sent] that waits for it, no ask in flight. */
-        internal fun asksIfBack(lost: Lost?, sent: Map<String, Boolean>, asking: Boolean): Boolean = lost != null && sent.isNotEmpty() && !asking
+        internal fun asksIfBack(lost: Lost?, sent: Map<String, Boolean>, asking: Boolean, refused: Boolean = false): Boolean =
+            (lost != null || refused) && sent.isNotEmpty() && !asking
 
         /** What Exit forgets for your Sign out of [out]: the account [pick], made now, finds lost; nothing when another tool holds it or couldn't be asked. */
         internal fun forgets(out: String, pick: Pick?): InUse? = pick?.let(ReviewHosts::lostOf)?.takeIf { it.login.equals(out, ignoreCase = true) }

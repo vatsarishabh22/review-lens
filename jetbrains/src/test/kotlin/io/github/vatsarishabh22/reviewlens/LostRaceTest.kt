@@ -572,6 +572,45 @@ class LostRaceTest : BasePlatformTestCase() {
             "${AccountFile(git).login("github.com")} $asked ${sentOn.lastOrNull()} ${editedOn()}")
     }
 
+    fun `test a review on gh's token with nothing remembered whose read by name is refused picks again, its ticks synced on the pick after`() {
+        refusing += picks.get() + 2 // the pick asking gh for me by name: its token is done, the next one works
+        val last = ghNamelessLoaded("me")
+        assertEquals("synced on the pick after the refused one", "HOST lost=null [null, me, me] ${picks.get()}",
+            "${io.github.vatsarishabh22.reviewlens.services.HostViewed.of(project).status} lost=${service.lost?.login} $asked $last")
+    }
+
+    fun `test a Viewed read refused twice whose next pick works reads it, its ticks sent on it`() {
+        loadWorking()
+        val n = picks.get(); refusing += n; refusing += n + 1 // the held pick and the one after it refused, the third works
+        val r = reads.get(); said.clear()
+        load()
+        sentOn.clear(); tick(); assertTrue(answered.waited())
+        assertEquals("read on the third pick, the tick sent on it, nothing said", "HOST reads=3 sent on=${n + 2} said=false",
+            "${io.github.vatsarishabh22.reviewlens.services.HostViewed.of(project).status} reads=${reads.get() - r} sent on=${sentOn.lastOrNull()} said=${"GitHub didn't take your viewed ticks" in said}")
+    }
+
+    fun `test a Viewed read refused three times holds the last refused pick, says so, and a waiting tick recovers the review`() {
+        loadWorking()
+        val n = picks.get(); refusing += (n..n + 2) // three tokens refused; the pick after them works
+        val r = reads.get(); said.clear()
+        load()
+        val after = "reads=${reads.get() - r} picks=${picks.get() - n} said=${"GitHub didn't take your viewed ticks" in said} lost=${service.lost?.login} usable=${service.account?.let { ReviewHosts.usable(git, it) }}"
+        assertEquals("three reads, a fourth pick only to ask lost, the refused pick held and said", "reads=3 picks=3 said=true lost=null usable=false", after)
+        sentOn.clear(); tick() // a reviewer who only ticks: the waiting tick asks, so the review recovers and sends it
+        assertTrue("the tick sent on the pick after", answered.waited())
+        assertEquals("synced, the tick sent on a pick after the refused ones", "HOST true",
+            "${io.github.vatsarishabh22.reviewlens.services.HostViewed.of(project).status} ${(sentOn.lastOrNull() ?: 0) > n + 2}")
+    }
+
+    fun `test a nameless gh pick answering after two refusals still reads by name, never going on the nameless token`() {
+        forgetAccountFile(); ghNameless = true; viewerName = "me"; working = true; asked.clear()
+        val n = picks.get(); refusing += n + 1; refusing += n + 2 // the first two nameless picks refused, the third answers
+        val r = reads.get()
+        load()
+        assertTrue(waitUntil { service.busy.ending == null })
+        assertEquals("remembered, held by name, reads", "me me reads=4", "${AccountFile(git).login("github.com")} ${service.account?.remembered} reads=${reads.get() - r}")
+    }
+
     fun `test a review on gh's token whose Viewed read named nobody remembers nothing and keeps its pick`() {
         val last = ghNamelessLoaded(null)
         editDone()
