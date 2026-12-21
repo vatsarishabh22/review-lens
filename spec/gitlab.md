@@ -100,8 +100,9 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    it does, said even if Cancel was pressed meanwhile (with its window closed, the other windows' reviews still hear
    it), and never as "couldn't sign in" with the account changing later in silence. The account is read back once
    written, as the keychain may have still been writing another's (a Sign out); one it doesn't keep when asked again
-   is said ("couldn't sign in"). Until it lands, that server's other store writes (a renewal, a Sign out) wait behind
-   it. A first account spelled another way (`Octo` for `octo`) keeps the store's spelling.
+   is said ("couldn't sign in"). Until it lands, only another sign-in to that server waits, its card saying so; a
+   renewal is kept and a Sign out goes ahead (said as step 6 says when the keychain doesn't answer it either). A first
+   account spelled another way (`Octo` for `octo`) keeps the store's spelling.
 4. **Renewal.** A 401 is renewed with the refresh token and the client id alone (200 on
    both, measured). A renewal spends the refresh token: the new pair replaces the old at once, the old access token stops
    working (GitHub: 401 right after, measured), and the old refresh token is refused (GitHub: `incorrect_client_credentials`
