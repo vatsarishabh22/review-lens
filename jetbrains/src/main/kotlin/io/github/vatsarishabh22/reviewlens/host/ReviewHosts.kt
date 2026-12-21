@@ -145,7 +145,26 @@ object ReviewHosts {
     fun now(git: GitClient): Pick = current(git)?.takeIf { it.host != null } ?: fresh(git)
 
     /** [git]'s review pick made again, whatever is cached, and kept for the list, Start and the checks. Picks: off EDT. */
-    fun fresh(git: GitClient): Pick = pick(git, list = false).also { picked[git.root] = it }
+    fun fresh(git: GitClient): Pick = keep(git) { pick(git, list = false) }
+
+    /** How many times picks were forgotten ([forget]); read and bumped under [picked]'s lock. */
+    private var forgets = 0L
+
+    /** The count of forgets so far, taken before a pick that is kept later ([switchTo]). */
+    internal fun since(): Long = synchronized(picked) { forgets }
+
+    /**
+     * [make]'s pick, kept for [git]; made again when picks were forgotten while it was made (a sign-in change, a Sign out),
+     * as it may have read the pair that change ended, so no pick of it is stored, or used, after it. Checked and kept under
+     * the lock [forget] takes. ponytail: picks again while forgets keep coming; each is a sign-in change, so it ends.
+     */
+    private fun keep(git: GitClient, make: () -> Pick): Pick {
+        while (true) {
+            val since = since()
+            val p = make()
+            synchronized(picked) { if (forgets == since) { picked[git.root] = p; return p } }
+        }
+    }
 
     /**
      * [pick]'s account when its review lost its sign-in (spec/gitlab.md, step 7): picked again (a refused token is never
@@ -170,8 +189,10 @@ object ReviewHosts {
     fun forgetReplacedBy(server: String, login: String) = forget { replacedBy(it, server, login) != null }
 
     /** Forgets the picks [which] takes, keeping only the kind's words; the checkouts that had one. */
-    private fun forget(which: (Pick) -> Boolean): Set<Path> =
+    private fun forget(which: (Pick) -> Boolean): Set<Path> = synchronized(picked) {
+        forgets++
         picked.filterValues(which).onEach { (root, p) -> picked[root] = Pick(null, unit = p.unit, name = p.name) }.keys
+    }
 
     /** The account [pick] goes as on Review Lens's own token on [server] (only that names one), when another than [login]. */
     internal fun replacedBy(pick: Pick, server: String, login: String): String? =
@@ -183,17 +204,19 @@ object ReviewHosts {
 
     /**
      * Makes [pick]'s account (made by [pickAs], its list read checked) [git]'s whatever was, on the server that pick
-     * resolved, and keeps the pick: nothing is resolved again. Throws when the pick has no host, so a switch never
-     * reports done without a write.
+     * resolved, and keeps the pick: nothing is resolved again, unless picks were forgotten [since] it was made (a sign-in
+     * change meanwhile): then the next call picks again, as the account written. Throws when the pick has no host, so a
+     * switch never reports done without a write.
      */
-    fun switchTo(git: GitClient, pick: Pick) {
+    fun switchTo(git: GitClient, pick: Pick, since: Long = since()) {
         val server = pick.host?.server ?: throw CliException("No host to switch on")
         AccountFile(git).remember(server, pick.remembered ?: throw CliException("No account to switch to"))
-        picked[git.root] = pick.copy(unchecked = false) // its list read named the account: checked
+        // its list read named the account: checked
+        synchronized(picked) { picked[git.root] = if (forgets == since) pick.copy(unchecked = false) else Pick(null, unit = pick.unit, name = pick.name) }
     }
 
     /** A list load's pick, whole: the host naming the repository to list, origin's fork and why there is no host. */
-    fun forList(git: GitClient): Pick = pick(git, list = true).also { picked[git.root] = it }
+    fun forList(git: GitClient): Pick = keep(git) { pick(git, list = true) }
 
     /**
      * Where [repo] is fetched from (spec/README.md, Forks): the remote on origin's host that names it, with its own URL and

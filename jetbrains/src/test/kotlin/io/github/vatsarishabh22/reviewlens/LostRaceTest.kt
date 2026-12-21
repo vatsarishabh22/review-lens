@@ -28,6 +28,7 @@ class LostRaceTest : BasePlatformTestCase() {
     private val entered = java.util.concurrent.CountDownLatch(1)
     private val answered = java.util.concurrent.CountDownLatch(1)
     private val said = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val notes = java.util.concurrent.CopyOnWriteArrayList<com.intellij.notification.Notification>()
     /** Writes HostThreads refused before they went out (one still on its way for the same comment). */
     private val refusedWrites = java.util.concurrent.CopyOnWriteArrayList<String>()
 
@@ -48,6 +49,8 @@ class LostRaceTest : BasePlatformTestCase() {
     @Volatile private var asOther = false
     /** Review Lens holds the remembered login's own pair (until [gone]), as a real review loaded on it does; gh holds it too while [ghHolds]. */
     @Volatile private var ownHolds = false
+    /** Off EDT, the host's refused check throws a cancellation, as blocking code can (a ProcessCanceledException). */
+    @Volatile private var cancels = false
     @Volatile private var ghHolds = true
     /** A lost own pick keeps its account (the pair gone, the account kept: a refused renewal), else names none (signed out, replaced). */
     @Volatile private var accountKept = false
@@ -72,14 +75,17 @@ class LostRaceTest : BasePlatformTestCase() {
     /** A load's Viewed read held until [readGate] opens; [readEntered] once it waits. */
     @Volatile private var readGate: java.util.concurrent.CountDownLatch? = null
     private val readEntered = java.util.concurrent.CountDownLatch(1)
-    /** The next pick held, with gh's answer read already, until it opens; [pickEntered] once it waits. One pick only. */
+    /** The next pick held, with gh's answer and the own pair read already, until it opens; [pickEntered] once it waits. One pick only. */
     @Volatile private var pickGate: java.util.concurrent.CountDownLatch? = null
     private val pickEntered = java.util.concurrent.CountDownLatch(1)
 
     /** The host pick [n] made: each pick its own token, so a call says which it went on. */
     private fun host(n: Int): ReviewHost = object : ReviewHost {
         override fun on(repository: String): ReviewHost = this
-        override val refused get() = n in this@LostRaceTest.refused
+        override val refused: Boolean get() {
+            if (cancels && !com.intellij.openapi.application.ApplicationManager.getApplication().isDispatchThread) throw java.util.concurrent.CancellationException("cancelled by blocking code")
+            return n in this@LostRaceTest.refused
+        }
         override val name = "GitHub"
         override fun openPullRequests() = OpenReviews(emptyList())
         override fun headRef(number: Int) = ""
@@ -130,10 +136,10 @@ class LostRaceTest : BasePlatformTestCase() {
         override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?) = picks.incrementAndGet().let {
             // gone: the account's token, or with ownHolds its own pair only (gh's then answers by ghHolds)
             val (keychain, working) = keychain to (working && (ownHolds || (remembered ?: "me") !in gone))
-            pickGate?.let { g -> pickGate = null; pickEntered.countDown(); g.waited() }
-            asked += "$remembered"
             // with nothing remembered, Review Lens's own account is the one in use: me, or other once signed in as it
             val own = if (remembered == null) "me" else remembered.takeIf { ownHolds && it !in gone }
+            pickGate?.let { g -> pickGate = null; pickEntered.countDown(); g.waited() }
+            asked += "$remembered"
             when {
                 keychain -> Pick(null, "The keychain didn't answer")
                 standInStuck -> Pick(null, "gh didn't answer in 10 s; check for a keychain prompt", remembered = remembered, standsIn = "me", unanswered = true)
@@ -164,7 +170,7 @@ class LostRaceTest : BasePlatformTestCase() {
         ReviewHosts.picked.clear()
         ReviewService.of(project).git = git
         project.messageBus.connect(testRootDisposable).subscribe(com.intellij.notification.Notifications.TOPIC,
-            object : com.intellij.notification.Notifications { override fun notify(n: com.intellij.notification.Notification) { said += n.title } })
+            object : com.intellij.notification.Notifications { override fun notify(n: com.intellij.notification.Notification) { said += n.title; notes += n } })
     }
 
     override fun tearDown() {
@@ -718,6 +724,21 @@ class LostRaceTest : BasePlatformTestCase() {
             listOf("a tick during the step: 0", "the step's own load: 0"), rows)
     }
 
+    fun `test your Sign out while a step holds the review redraws the sync line at once, never still saying synced`() {
+        loadWorking()
+        val viewed = io.github.vatsarishabh22.reviewlens.services.HostViewed.of(project)
+        val redrawn = java.util.concurrent.atomic.AtomicInteger()
+        service.onChanged(testRootDisposable) { redrawn.incrementAndGet() }
+        val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+        try {
+            val before = "${viewed.status.text("GitHub")}"
+            pump(300); val drawn = redrawn.get()
+            signOutHere(); pump(300)
+            assertEquals("the line before, and redrawn while the step holds the review", "Synced with GitHub -> true Viewed kept on this laptop",
+                "$before -> ${redrawn.get() > drawn} ${viewed.status.text("GitHub")}")
+        } finally { service.busy.release(claim) }
+    }
+
     fun `test your Sign out while a step holds the review keeps the tick for gh's same login, sent once by its load`() {
         loadWorking()
         sent.clear()
@@ -950,6 +971,16 @@ class LostRaceTest : BasePlatformTestCase() {
             "${AccountFile(git).login("github.com")} ${asked.drop(before).take(1)}")
     }
 
+    fun `test another account's sign-in remembers the replaced account for a review whose cached pick another window's pass forgot`() {
+        ownLoaded()
+        AccountFile(git).forget("github.com", "me")
+        ReviewHosts.picked.remove(git.root) // another window's review went as me too: its pass forgot every pick naming me first
+        val before = asked.size
+        val heard = otherSignsIn()
+        assertTrue(waitUntil { service.busy.ending == null && heard.isNotEmpty() })
+        assertEquals("the checkout's account, and who the load asked gh for", "me [me]", "${AccountFile(git).login("github.com")} ${asked.drop(before).take(1)}")
+    }
+
     fun `test another account's sign-in leaves picks on gh's token and on another server alone`() {
         loadWorking(); ownHolds = false
         val gh = kind.connect(git, "github.com", emptyList(), false, "me")
@@ -962,6 +993,67 @@ class LostRaceTest : BasePlatformTestCase() {
             assertEquals("own forgotten, gh and another server kept", "own=false gh=true gitlab=true",
                 roots.entries.joinToString(" ") { (k, r) -> "$k=${ReviewHosts.picked[r]?.host != null}" })
         } finally { roots.values.forEach { ReviewHosts.picked.remove(it) } }
+    }
+
+    /** A checkout with no review whose next pick, made on [pick]'s thread, is held under way while [change] runs: what it kept and gave. */
+    private fun pickUnderWay(pick: () -> Pick?, change: () -> Unit): String {
+        ownLoaded()
+        runCatching { ReviewLifecycle(git).exit() }
+        load()
+        ReviewHosts.picked.remove(git.root)
+        val gate = java.util.concurrent.CountDownLatch(1); pickGate = gate
+        val made = com.intellij.util.concurrency.AppExecutorUtil.getAppExecutorService().submit<Pick?> { pick() }
+        try { assertTrue("the pick is under way", pickEntered.waited()); change() } finally { gate.countDown() }
+        val p = made.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        val kept = ReviewHosts.picked[git.root]
+        return "gave=${p?.account ?: p?.cli} kept=${kept?.account ?: kept?.cli} same=${p === kept}"
+    }
+
+    fun `test a pick under way while another account signs in is made again, never kept or given on the replaced own token`() {
+        assertEquals("gave=gh kept=gh same=true", pickUnderWay({ ReviewHosts.now(git) }) { otherSignsIn() })
+    }
+
+    fun `test a list's pick under way while you sign out is made again, never kept or given on the removed own token`() {
+        assertEquals("gave=gh kept=gh same=true", pickUnderWay({ ReviewHosts.forList(git) }) {
+            ReviewService.signedOut(project, "github.com", "me", { gone += "me"; true }) { _, _, _ -> } })
+    }
+
+    fun `test a switch whose pick was made before a sign-in change writes the account and keeps no pick, so the next call picks again`() {
+        loadWorking(); ownHolds = false
+        val own = Pick(kind.connect(git, "github.com", emptyList(), false, "me").host, account = "me", remembered = "me")
+        val since = ReviewHosts.since()
+        otherSignsIn(); pump(300)
+        ReviewHosts.switchTo(git, own, since)
+        assertEquals("the account written, the pick kept", "me null", "${AccountFile(git).login("github.com")} ${ReviewHosts.picked[git.root]?.host}")
+    }
+
+    fun `test a cancellation thrown by blocking code in an owed load frees the review, which loads again when the next step ends`() {
+        loadWorking()
+        refused += picks.get() // the held pick refused: a call picks again and owes the load that recovers the review
+        cancels = true
+        try {
+            service.callHost()
+            assertTrue("its load failed and said so", waitUntil { "Couldn't load the review again" in said })
+        } finally { cancels = false }
+        val freed = "ending=${service.busy.ending}"
+        load(ReviewService.Ending.SWITCHING) // a re-scope's: its end runs the owed load again
+        assertTrue(waitUntil { service.busy.ending == null && !service.owing })
+        assertEquals("freed, then loaded", "ending=null owing=false", "$freed owing=${service.owing}")
+    }
+
+    fun `test a failed sign-in load's warning is about the review, so the review's end expires it`() {
+        loadFailsThen({ service.reloadAccount() })
+        assertTrue(io.github.vatsarishabh22.reviewlens.ui.endsWithReview(notes.last { it.title == "Couldn't load the review again" }))
+    }
+
+    fun `test the re-scope menu opens while nothing or a sign-in's load holds the review, never under Finish, Exit or another step`() {
+        loadWorking()
+        val rows = listOf(null, ReviewService.Ending.SIGN_IN, ReviewService.Ending.POSTING, ReviewService.Ending.EXITING, ReviewService.Ending.SWITCHING, ReviewService.Ending.ACCOUNT).map { e ->
+            val c = e?.let { service.busy.claim(it)!! }
+            try { "$e=${service.rescopes(target.key)}" } finally { c?.let(service.busy::release) }
+        }
+        assertEquals("null=true SIGN_IN=true POSTING=false EXITING=false SWITCHING=false ACCOUNT=false another=false",
+            rows.joinToString(" ") + " another=${service.rescopes("not-this-review")}")
     }
 
     /** A review left as [setUp] made it, then other signs in: whether it loaded again, what it went as, its loss. */

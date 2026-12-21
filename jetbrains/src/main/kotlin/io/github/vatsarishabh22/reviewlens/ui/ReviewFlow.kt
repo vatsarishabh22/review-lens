@@ -132,12 +132,13 @@ fun switchAccount(project: Project, git: GitClient, login: String, from: String?
     background(project, "Switching to $login", {
         var pick: Pick? = null
         var listing: Listing? = null
+        val since = ReviewHosts.since()
         val refused = switchSteps(
             // picked on each load: a 401 on Review Lens's own token loads once more on a fresh pick, which tells gone from renewed
             { ReviewTargets(git, { ReviewHosts.pickAs(git, login).also { pick = it } }, remember = { _, _ -> }).list().also { listing = it }.refusal(login)
                 ?: service.meta?.takeIf { reviewing }?.let { meta -> pick?.host?.let { seesReview(git, it, meta.target, listing?.listed, login) } } },
             { service.carry(claim, git, listing!!.heads) },
-            { ReviewHosts.switchTo(git, pick!!) },
+            { ReviewHosts.switchTo(git, pick!!, since) },
             // switched once written: a load that fails after it is said on its own, the review going on as the new account
             { if (reviewing) runCatching { service.reload(claim) }.onFailure { reloaded = it } })
         refused to listing

@@ -54,6 +54,9 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
 
     val ending get() = busy.ending
 
+    /** Whether the re-scope menu of [key] opens: still this review, and nothing but a sign-in's load holds it (a pick then says what does). */
+    fun rescopes(key: String): Boolean = meta?.target?.key == key && ending.let { it == null || it == Ending.SIGN_IN }
+
     /** The reviewer's own tabs (file URLs), which a tick never closes. */
     var openBefore: Set<String> = emptySet(); private set
 
@@ -172,6 +175,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
 
     private fun owe(load: Owed) {
         synchronized(this) { if (load.drop) HostViewed.of(project).drop(); synchronized(owed) { owed += load } }
+        // the answer went: its sync line says so now, even while another step holds the review and no load publishes
+        if (load.drop) fireChanged()
         busy.claim(Ending.SIGN_IN)?.let(lane::trySend)
     }
 
@@ -211,7 +216,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
             // what the load handed the host, after its list (a tick on a file without a Viewed box there waited for
             // nothing); its Viewed read failed (offline): nothing went out, so the notice names none sent
             waited = sentAfter(handed, HostViewed.of(project).status)
-        }.onFailure { if (it is CancellationException) throw it; thisLogger().warn("Review not loaded again after its sign-in changed", it) }.exceptionOrNull()
+        // a cancellation too (blocking code's, a ProcessCanceledException): rethrown, it would hold the review for good
+        }.onFailure { if (it !is CancellationException) thisLogger().warn("Review not loaded again after its sign-in changed", it) }.exceptionOrNull()
         // failed: owed again before the release, so no call or load ever finds nothing owed, the Sign out's carry kept
         // and its calls still picking again; parked unless a load was owed meanwhile, so its own end runs nothing: the
         // next step's end or a load owed since runs it; said each time, its words once it loads
@@ -220,8 +226,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         if (skipped) return
         val now = lost
         ApplicationManager.getApplication().invokeLater({
-            if (e != null) notify(project, "Couldn't load the review again",
-                "Your account changed, and reading the review failed: ${e.message ?: e.javaClass.simpleName}. It loads again when your next step ends.", NotificationType.WARNING)
+            if (e != null) ReviewNotice("Couldn't load the review again",
+                "Your account changed, and reading the review failed: ${e.message ?: e.javaClass.simpleName}. It loads again when your next step ends.", NotificationType.WARNING).notify(project)
             else all.forEach { it.then(now, waited, tool) }
         }, project.disposed)
     }
@@ -474,11 +480,12 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         fun signInChanged(server: String, login: String, here: Project? = null, ended: (Project, String, Lost?, String?) -> Unit = { _, _, _, _ -> },
                           then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
             ReviewHosts.forgetPicksNaming(server, login)
-            openProjects().forEach { p -> of(p).takeIf { it.isActive }?.account?.let { ReviewHosts.replacedBy(it, server, login) }?.let { out ->
-                ReviewHosts.forgetPicksNaming(server, out) { root -> of(p).git?.root == root }
-                of(p).reloadAccount(signedOut = out.takeIf { p == here }, drop = true) { lost, _, tool -> ended(p, out, lost, tool) }
-            } }
-            // after the reviews' own forgets, which remember the account for their checkouts: the rest pick again too
+            openProjects().forEach { p -> of(p).takeIf { it.isActive }?.let { r -> r.account?.let { ReviewHosts.replacedBy(it, server, login) }?.let { out ->
+                // remembered by the review's own checkout, never found through the pick cache: another window's pass forgot it already
+                r.git?.let { ReviewHosts.remember(it, server, out) }
+                r.reloadAccount(signedOut = out.takeIf { p == here }, drop = true) { lost, _, tool -> ended(p, out, lost, tool) }
+            } } }
+            // every pick on the replaced account's own token picks again, a checkout with no review included
             ReviewHosts.forgetReplacedBy(server, login)
             return reviewsGoingAs(server, login).onEach { p -> of(p).reloadAccount { lost, waited, _ -> then(p, lost != null, waited) } }
         }
