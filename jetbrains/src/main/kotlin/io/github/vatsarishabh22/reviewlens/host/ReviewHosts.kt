@@ -161,8 +161,21 @@ object ReviewHosts {
      * when nothing is (spec/gitlab.md, step 7), so their next pick asks gh or glab for it by name, never whoever they hold.
      */
     fun forgetPicksNaming(server: String, login: String, reviewing: (Path) -> Boolean = { false }): Set<Path> =
-        picked.filterValues { names(it, server, login) }.onEach { (root, p) -> picked[root] = Pick(null, unit = p.unit, name = p.name)
-            if (reviewing(root)) remember(GitClient(root), server, login) }.keys
+        forget { names(it, server, login) }.onEach { root -> if (reviewing(root)) remember(GitClient(root), server, login) }
+
+    /**
+     * Forgets every pick on Review Lens's own token on [server] of another account than [login]: signing in as [login]
+     * forgot that account's pair (spec/gitlab.md, step 5), so a checkout with no review on it picks again too.
+     */
+    fun forgetReplacedBy(server: String, login: String) = forget { replacedBy(it, server, login) != null }
+
+    /** Forgets the picks [which] takes, keeping only the kind's words; the checkouts that had one. */
+    private fun forget(which: (Pick) -> Boolean): Set<Path> =
+        picked.filterValues(which).onEach { (root, p) -> picked[root] = Pick(null, unit = p.unit, name = p.name) }.keys
+
+    /** The account [pick] goes as on Review Lens's own token on [server] (only that names one), when another than [login]. */
+    internal fun replacedBy(pick: Pick, server: String, login: String): String? =
+        pick.account?.takeIf { pick.host?.server == server && !it.equals(login, ignoreCase = true) }
 
     /** Whether [pick] goes as [login] on [server], as the row names it ([Pick.inUse]). */
     internal fun names(pick: Pick, server: String, login: String): Boolean =

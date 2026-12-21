@@ -928,6 +928,42 @@ class LostRaceTest : BasePlatformTestCase() {
         } finally { ReviewHosts.picked.remove(elsewhere) }
     }
 
+    fun `test another account's sign-in makes a checkout with no review pick again, never on the replaced own token`() {
+        ownLoaded()
+        val own = service.account!!
+        runCatching { ReviewLifecycle(git).exit() }
+        service.busy.claim(ReviewService.Ending.LOADING)?.let { service.reload(it); service.busy.release(it) }
+        ReviewHosts.picked[git.root] = own
+        assertSame("the list's cached pick, before", own, ReviewHosts.current(git))
+        otherSignsIn(); pump(300)
+        val start = ReviewHosts.of(git)
+        assertEquals("Start's host after other signed in: picked again, not me's own token", "false gh", "${start === own.host} ${ReviewHosts.picked[git.root]?.cli}")
+    }
+
+    fun `test another account's sign-in remembers the replaced account for a review that remembered none, so its load asks for it by name`() {
+        ownLoaded()
+        AccountFile(git).forget("github.com", "me")
+        val before = asked.size
+        val heard = otherSignsIn()
+        assertTrue(waitUntil { service.busy.ending == null && heard.isNotEmpty() })
+        assertEquals("the checkout's account, and who the load asked gh for", "me [me]",
+            "${AccountFile(git).login("github.com")} ${asked.drop(before).take(1)}")
+    }
+
+    fun `test another account's sign-in leaves picks on gh's token and on another server alone`() {
+        loadWorking(); ownHolds = false
+        val gh = kind.connect(git, "github.com", emptyList(), false, "me")
+        val own = Pick(gh.host, account = "me", remembered = "me")
+        val gitlab = Pick(object : ReviewHost by gh.host!! { override val server = "gitlab.com" }, account = "me")
+        val roots = listOf("own", "gh", "gitlab").associateWith { repo.resolveSibling("$it-${target.key}") }
+        try {
+            ReviewHosts.picked[roots.getValue("own")] = own; ReviewHosts.picked[roots.getValue("gh")] = gh; ReviewHosts.picked[roots.getValue("gitlab")] = gitlab
+            otherSignsIn(); pump(300)
+            assertEquals("own forgotten, gh and another server kept", "own=false gh=true gitlab=true",
+                roots.entries.joinToString(" ") { (k, r) -> "$k=${ReviewHosts.picked[r]?.host != null}" })
+        } finally { roots.values.forEach { ReviewHosts.picked.remove(it) } }
+    }
+
     /** A review left as [setUp] made it, then other signs in: whether it loaded again, what it went as, its loss. */
     private fun untouchedBy(signIn: () -> Unit, setUp: () -> Unit): String {
         setUp()

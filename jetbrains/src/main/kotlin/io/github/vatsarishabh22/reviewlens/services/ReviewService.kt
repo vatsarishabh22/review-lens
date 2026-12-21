@@ -97,10 +97,6 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         return named || lost?.let { it.account.server == server && it.login.equals(login, ignoreCase = true) } == true
     }
 
-    /** The account this review goes as on Review Lens's own token on [server] (only that names one), when another than [login]: a sign-in as [login] ended it. */
-    private fun replacedOn(server: String, login: String): String? =
-        account?.takeIf { it.host?.server == server }?.account?.takeUnless { it.equals(login, ignoreCase = true) }
-
     /**
      * The host a review's call goes to (a thread write, Finish's read and post): the load's while still usable (not refused,
      * the remembered account, no sign-in change waiting to load), else picked again for this call; one that answers loads
@@ -478,10 +474,12 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         fun signInChanged(server: String, login: String, here: Project? = null, ended: (Project, String, Lost?, String?) -> Unit = { _, _, _, _ -> },
                           then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
             ReviewHosts.forgetPicksNaming(server, login)
-            openProjects().forEach { p -> of(p).takeIf { it.isActive }?.replacedOn(server, login)?.let { out ->
+            openProjects().forEach { p -> of(p).takeIf { it.isActive }?.account?.let { ReviewHosts.replacedBy(it, server, login) }?.let { out ->
                 ReviewHosts.forgetPicksNaming(server, out) { root -> of(p).git?.root == root }
                 of(p).reloadAccount(signedOut = out.takeIf { p == here }, drop = true) { lost, _, tool -> ended(p, out, lost, tool) }
             } }
+            // after the reviews' own forgets, which remember the account for their checkouts: the rest pick again too
+            ReviewHosts.forgetReplacedBy(server, login)
             return reviewsGoingAs(server, login).onEach { p -> of(p).reloadAccount { lost, waited, _ -> then(p, lost != null, waited) } }
         }
 
