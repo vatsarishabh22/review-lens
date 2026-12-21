@@ -397,6 +397,20 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("loads after the step let go", 1, service.loads - loads)
     }
 
+    fun `test a sign-in change owed after a call's ask while a load runs still loads once that load ends`() {
+        loadWorking()
+        val loads = service.loads
+        readGate = java.util.concurrent.CountDownLatch(1)
+        ReviewService.signInChanged("github.com", "me") // its load runs, held at its Viewed read
+        assertTrue("the load is reading", readEntered.waited())
+        editDone() // a call's ask, owed while nothing else is
+        ReviewService.signInChanged("github.com", "me") // a second sign-in change, owed after it
+        readGate!!.countDown()
+        assertTrue(waitUntil { service.busy.ending == null && !service.owing })
+        pump()
+        assertEquals("the running load, then the sign-in change owed beside the call's ask", 2, service.loads - loads)
+    }
+
     fun `test a write while a sign-in's load runs asks for no second load`() {
         loadWorking()
         val loads = service.loads
@@ -1260,6 +1274,49 @@ class LostRaceTest : BasePlatformTestCase() {
         })
         assertEquals("loads=0 said=1 owed=true", meanwhile)
         assertEquals("said=1 lost=null yours=null", after)
+    }
+
+    fun `test calls while a failed sign-in load waits only pick again, and it runs once when the next step ends`() {
+        loadWorking()
+        var meanwhile = ""
+        val after = loadFailsThen({ service.reloadAccount() }, between = {
+            val loads = service.loads; val warned = said.count { it == "Couldn't load the review again" }
+            repeat(2) { runCatching { service.callHost() }; pump(1_000) }
+            meanwhile = "loads=${service.loads - loads} said again=${said.count { it == "Couldn't load the review again" } - warned} owed=${service.owing}"
+        })
+        assertEquals("two calls meanwhile", "loads=0 said again=0 owed=true", meanwhile)
+        assertEquals("said=1 lost=null yours=null", after)
+    }
+
+    fun `test a call while a sign-in load fails leaves it waiting for the next step, never running again at once`() {
+        loadWorking()
+        val index = git.root.resolve(".git/index"); val good = java.nio.file.Files.readAllBytes(index)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        var meanwhile = ""
+        working = true; pickGate = gate
+        try {
+            val loads = service.loads
+            service.reloadAccount() // its load picks and waits
+            assertTrue("the load picked", pickEntered.waited())
+            java.nio.file.Files.write(index, "not an index".toByteArray()) // its list of files fails after the pick
+            runCatching { service.callHost() } // a call's ask while that load runs
+            gate.countDown()
+            assertTrue("the load failed and said so", waitUntil { "Couldn't load the review again" in said })
+            pump(1_500)
+            meanwhile = "loads=${service.loads - loads} said=${said.count { it == "Couldn't load the review again" }} owed=${service.owing}"
+        } finally { pickGate = null; gate.countDown(); java.nio.file.Files.write(index, good) }
+        assertEquals("loads=0 said=1 owed=true", meanwhile)
+        load(ReviewService.Ending.SWITCHING) // the next step's end runs it
+        assertTrue(waitUntil { service.busy.ending == null && !service.owing })
+    }
+
+    fun `test after a failed sign-in load ran again, a call on a pick that stopped working still loads the review`() {
+        loadWorking()
+        loadFailsThen({ service.reloadAccount() })
+        val loads = service.loads
+        refused += picks.get() // the held pick the step's load made is refused now
+        runCatching { service.callHost() }
+        assertTrue("the call's ask loaded the review", waitUntil { service.busy.ending == null && service.loads > loads })
     }
 
     fun `test your Sign out whose load failed sends nothing on the removed token and loads again, yours, when the next step ends`() {

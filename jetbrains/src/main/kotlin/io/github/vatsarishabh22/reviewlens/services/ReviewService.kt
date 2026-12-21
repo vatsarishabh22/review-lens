@@ -148,7 +148,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
 
     /**
      * A failed load's claim and how many loads it left owed: its own end runs nothing, so it waits for the next step's
-     * end or a load owed since, never running again at once (guarded by [owed]).
+     * end or a sign-in change owed since (a call's ask joins nothing), never running again at once (guarded by [owed]).
      */
     private var parked: Pair<Busy.Claim, Int>? = null
 
@@ -175,7 +175,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     fun reloadAccount(signedOut: String? = null, drop: Boolean = false, then: (Lost?, Int, String?) -> Unit = { _, _, _ -> }) = owe(Owed(signedOut, then, drop = drop))
 
     private fun owe(load: Owed) {
-        synchronized(this) { if (load.drop) HostViewed.of(project).drop(); synchronized(owed) { owed += load } }
+        // a call's ask joins nothing already owed: the load waiting answers it, a failed one's at the next step's end (spec step 7)
+        synchronized(this) { if (load.drop) HostViewed.of(project).drop(); synchronized(owed) { if (load.recover && owed.isNotEmpty()) return; owed += load } }
         // the answer went: its sync line says so now, even while another step holds the review and no load publishes
         if (load.drop) fireChanged()
         busy.claim(Ending.SIGN_IN)?.let(lane::trySend)
@@ -221,9 +222,9 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         // a cancellation too (blocking code's, a ProcessCanceledException): rethrown, it would hold the review for good
         }.onFailure { if (it !is CancellationException) thisLogger().warn("Review not loaded again after its sign-in changed", it) }.exceptionOrNull()
         // failed: owed again before the release, so no call or load ever finds nothing owed, the Sign out's carry kept
-        // and its calls still picking again; parked unless a load was owed meanwhile, so its own end runs nothing: the
-        // next step's end or a load owed since runs it; said each time, its words once it loads
-        if (e != null) synchronized(owed) { parked = (claim to owed.size + all.size).takeIf { owed.isEmpty() }; owed.addAll(0, all) }
+        // and its calls still picking again; parked unless a sign-in change was owed meanwhile (a call's ask is none), so its
+        // own end runs nothing: the next step's end or a sign-in change owed since runs it; said each time, its words once it loads
+        if (e != null) synchronized(owed) { parked = (claim to owed.size + all.size).takeIf { owed.all { it.recover } }; owed.addAll(0, all) }
         busy.release(claim)
         if (skipped) return
         val now = lost
