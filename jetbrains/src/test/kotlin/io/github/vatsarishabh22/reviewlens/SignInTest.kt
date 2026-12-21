@@ -366,6 +366,84 @@ class SignInTest {
         assertEquals(false, call(403).refused)
     }
 
+    private val bearer = object : io.github.vatsarishabh22.reviewlens.host.http.HostDialect {
+        override val name = "GitHub"
+        override fun headers(token: String) = listOf("Authorization" to "Bearer $token")
+        override fun refusal(body: String): String? = null
+    }
+
+    @Test
+    fun `a transport refused once is no longer refused when a later call is answered, a success or another no`() {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        s.createContext("/") { ex ->
+            val status = if (ex.requestHeaders.getFirst("Authorization") != "Bearer b") 401 else if (ex.requestURI.path == "/gone") 404 else 200
+            val body = "{}".toByteArray(); ex.sendResponseHeaders(status, if (status == 200) body.size.toLong() else -1); if (status == 200) ex.responseBody.write(body); ex.close()
+        }
+        s.start(); servers += s
+        // the first 401 finds no replacement; by the next call another tool's sign-in renewed it, and the host reads it
+        fun after(path: String): List<Pair<Boolean, Boolean>> {
+            var renewals = 0
+            val later = object : TokenSource { override fun token(timeoutMs: Int) = "a"; override fun renewed(refused: String, timeoutMs: Int) = if (renewals++ == 0) null else "b" }
+            val http = io.github.vatsarishabh22.reviewlens.host.http.HostHttp("127.0.0.1", "a", bearer, later, HttpClient.newHttpClient())
+            fun call(p: String) = runCatching { http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:${s.address.port}$p")), 5_000) }.isSuccess to http.refused
+            return listOf(call("/"), call(path))
+        }
+        assertEquals("refused, then through or answered 404, and no longer refused",
+            listOf(listOf(false to true, true to false), listOf(false to true, false to false)), listOf(after("/"), after("/gone")))
+    }
+
+    @Test
+    fun `a 401 that came with no time left to ask for a renewal is no refusal, and keeps a refusal already marked`() {
+        // a client whose 401 arrives 300 ms on: past a 200 ms call's whole time (a slow host answering at the deadline), in time for a 5 s one
+        val late = object : HttpClient() {
+            override fun cookieHandler() = java.util.Optional.empty<java.net.CookieHandler>()
+            override fun connectTimeout() = java.util.Optional.empty<java.time.Duration>()
+            override fun followRedirects() = HttpClient.Redirect.NEVER
+            override fun proxy() = java.util.Optional.empty<java.net.ProxySelector>()
+            override fun sslContext(): javax.net.ssl.SSLContext = javax.net.ssl.SSLContext.getDefault()
+            override fun sslParameters() = javax.net.ssl.SSLParameters()
+            override fun authenticator() = java.util.Optional.empty<java.net.Authenticator>()
+            override fun version() = HttpClient.Version.HTTP_1_1
+            override fun executor() = java.util.Optional.empty<java.util.concurrent.Executor>()
+            override fun <T> send(r: java.net.http.HttpRequest, h: java.net.http.HttpResponse.BodyHandler<T>): java.net.http.HttpResponse<T> = throw UnsupportedOperationException()
+            override fun <T> sendAsync(r: java.net.http.HttpRequest, h: java.net.http.HttpResponse.BodyHandler<T>, p: java.net.http.HttpResponse.PushPromiseHandler<T>?) = sendAsync(r, h)
+            @Suppress("UNCHECKED_CAST")
+            override fun <T> sendAsync(r: java.net.http.HttpRequest, h: java.net.http.HttpResponse.BodyHandler<T>): java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<T>> {
+                Thread.sleep(300)
+                val response = object : java.net.http.HttpResponse<String> {
+                    override fun statusCode() = 401; override fun request() = r; override fun previousResponse() = java.util.Optional.empty<java.net.http.HttpResponse<String>>()
+                    override fun headers() = java.net.http.HttpHeaders.of(emptyMap()) { _, _ -> true }; override fun body() = ""
+                    override fun sslSession() = java.util.Optional.empty<javax.net.ssl.SSLSession>(); override fun uri() = r.uri(); override fun version() = HttpClient.Version.HTTP_1_1
+                }
+                return java.util.concurrent.CompletableFuture.completedFuture(response as java.net.http.HttpResponse<T>)
+            }
+        }
+        val asked = mutableListOf<String>()
+        val renewing = object : TokenSource { override fun token(timeoutMs: Int) = "a"; override fun renewed(refused: String, timeoutMs: Int) = null.also { asked += refused } }
+        val http = io.github.vatsarishabh22.reviewlens.host.http.HostHttp("127.0.0.1", "a", bearer, renewing, late)
+        fun call(ms: Int) = org.junit.Assert.assertThrows(CliException::class.java) { http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:1/")), ms) }.refused to http.refused
+        val first = call(200); val askedFirst = "$asked"
+        val refused = call(5_000)
+        val again = call(200)
+        assertEquals("late: never asked, no refusal; in time: asked, refused; late again: no refusal, the mark kept",
+            listOf<Any>("[]", false to false, true to true, false to true, "[a]"), listOf(askedFirst, first, refused, again, "$asked"))
+    }
+
+    @Test
+    fun `a refused transport whose token a renewal replaced with no time left to send again is no longer refused`() {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        s.createContext("/") { ex -> ex.sendResponseHeaders(401, -1); ex.close() }
+        s.start(); servers += s
+        // the first 401 finds no replacement; the next one's renewal answers a new token after the call's whole second is spent
+        var renewals = 0
+        val slow = object : TokenSource { override fun token(timeoutMs: Int) = "a"; override fun renewed(refused: String, timeoutMs: Int) = if (renewals++ == 0) null else "b".also { Thread.sleep(1_500) } }
+        val http = io.github.vatsarishabh22.reviewlens.host.http.HostHttp("127.0.0.1", "a", bearer, slow, HttpClient.newHttpClient())
+        fun call() = org.junit.Assert.assertThrows(CliException::class.java) {
+            http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:${s.address.port}/")), 1_000)
+        }.refused to http.refused
+        assertEquals("refused, then replaced too late to send again: the next call goes with the new token", listOf(true to true, false to false), listOf(call(), call()))
+    }
+
     @Test
     fun `a 401 whose token was renewed with no time left to send again is no refusal`() {
         val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
