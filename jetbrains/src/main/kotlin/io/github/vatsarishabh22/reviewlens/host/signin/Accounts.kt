@@ -77,26 +77,37 @@ class Accounts(private val vault: Vault) {
     /**
      * A sign-in: [login] becomes the server's account, and an account signed in before it on this server is forgotten, last,
      * so a keychain failing partway never loses the account in use (spec/gitlab.md, Signing in, step 3). The account's write
-     * is waited for, [waiting] told at each timeout: once asked it may land at any moment, so a timeout never ends it; a
-     * keychain that doesn't keep it, or any other failure, is said.
+     * is waited for, [waiting] told while another sign-in holds the server and at each timeout: once asked it may land at any
+     * moment, so a timeout never ends it; a keychain that doesn't keep it, or any other failure, is said.
      */
-    fun save(server: String, login: String, tokens: Tokens, waiting: () -> Unit = {}): Unit = synchronized(lockOf(server)) {
-        val before = account(server)
-        // the store's own spelling for the same account, whatever case the host gave: one pair per account
-        val kept = before?.takeIf { it.equals(login, ignoreCase = true) } ?: login
-        write(server, kept, tokens)
-        // a timed-out write keeps going, and asking again waits on it (BoundedVault); read back, as the call joined may be
-        // another's (a Sign out still writing); any other failure is said
-        var again = false
-        while (true) try {
-            vault.set("account $server", kept)
-            if (vault.get("account $server") == kept) break
-            // asked again after a read-back that didn't match: a second is a keychain that doesn't keep it, said
-            if (again) throw CliException("Your keychain didn't keep the sign-in")
-            again = true
-        } catch (e: CliException) { if (!e.timedOut) throw e; waiting() }
-        // a forget that fails leaves the sign-in made
-        before?.takeIf { it != kept }?.let { runCatching { drop(server, it) }.onFailure { e -> logger<Accounts>().info("the account before not forgotten", e) } }
+    fun save(server: String, login: String, tokens: Tokens, waiting: () -> Unit = {}) {
+        // one sign-in at a time on a server, across its keychain wait; another waits here, told so. The store's lock is only
+        // held for a check and its write, so no renewal or Sign out waits on the keychain behind a sign-in.
+        // ponytail: a prompt nobody ever answers holds this thread and the server's gate until the IDE closes; a Cancel that
+        // gives up waiting (saying the sign-in may still land) if that ever matters
+        val gate = gateOf(server)
+        if (!gate.tryLock()) { waiting(); while (!gate.tryLock(10, java.util.concurrent.TimeUnit.SECONDS)) waiting() }
+        try {
+            val (before, kept) = synchronized(lockOf(server)) {
+                val before = account(server)
+                // the store's own spelling for the same account, whatever case the host gave: one pair per account
+                (before to (before?.takeIf { it.equals(login, ignoreCase = true) } ?: login)).also { write(server, it.second, tokens) }
+            }
+            var again = false
+            while (true) try {
+                // a timed-out write keeps going, and asking again waits on it (BoundedVault); read back, as the call joined may
+                // be another's (a Sign out still writing); any other failure is said
+                vault.set("account $server", kept)
+                if (account(server) == kept) {
+                    // a forget that fails leaves the sign-in made
+                    before?.takeIf { it != kept }?.let { runCatching { drop(server, it) }.onFailure { e -> logger<Accounts>().info("the account before not forgotten", e) } }
+                    return
+                }
+                // asked again after a read-back that didn't match: a second is a keychain that doesn't keep it, said
+                if (again) throw CliException("Your keychain didn't keep the sign-in")
+                again = true
+            } catch (e: CliException) { if (!e.timedOut) throw e; waiting() }
+        } finally { gate.unlock() }
     }
 
     /**
@@ -127,10 +138,13 @@ class Accounts(private val vault: Vault) {
     companion object {
         val ide by lazy { Accounts(BoundedVault(IdeVault)) }
         /**
-         * Every store write on a server, one at a time: a check and its write never straddle a Sign out. Per server, so a
-         * sign-in waiting on the keychain holds no other server's renewals or Sign outs.
+         * Every store write on a server, one at a time: a check and its write never straddle a Sign out. Never held across a
+         * sign-in's keychain wait (its gate is); per server, so one server's slow keychain write holds no other's.
          */
         private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
         private fun lockOf(server: String) = locks.computeIfAbsent(server) { Any() }
+        /** One sign-in per server at a time, held across its keychain wait (spec/gitlab.md, Signing in, step 3). */
+        private val gates = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.locks.ReentrantLock>()
+        private fun gateOf(server: String) = gates.computeIfAbsent(server) { java.util.concurrent.locks.ReentrantLock() }
     }
 }
