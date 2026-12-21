@@ -595,4 +595,101 @@ class SignInTest {
         assertNull(ownAccount("github.com", Accounts(vault)))
         assertEquals(emptyMap<String, String>(), vault.map)
     }
+
+    /**
+     * A keychain whose writes to [stuck] wait until released, then land: a prompt answered late. Each test below uses a
+     * server of its own and releases in `finally`, as the store's lock is per server and app-wide: a write left waiting
+     * would hold it for every later test.
+     */
+    private class LateVault(private val stuck: String, private val drops: Boolean = false) : Vault {
+        val map = HashMap<String, String>()
+        val release = CountDownLatch(1)
+        override fun get(key: String) = synchronized(map) { map[key] }
+        override fun set(key: String, value: String?) {
+            if (key == stuck) { if (drops) return; release.await() }
+            synchronized(map) { if (value == null) map.remove(key) else map[key] = value }
+        }
+    }
+
+    private fun late(vault: Vault) = Accounts(BoundedVault(vault, timeoutMs = 200) { Thread(it).start() })
+
+    @Test(timeout = 20_000)
+    fun `a sign-in whose keychain fails partway never loses the account in use, and its account write is waited for until it lands`() {
+        val rows = listOf("token", "account", "forget").map { step ->
+            val server = "partway-$step.test"
+            val inner = LateVault(when (step) { "token" -> "token $server other"; "account" -> "account $server"; else -> "token $server me" })
+                .apply { map["account $server"] = "me"; map["token $server me"] = """{"access":"m","refresh":"rm"}""" }
+            try {
+                val waits = AtomicInteger()
+                val ended = java.util.concurrent.CompletableFuture<String>()
+                Thread { ended.complete(runCatching { late(inner).save(server, "other", Tokens("o", "ro")) { waits.incrementAndGet() } }.fold({ "signed in" }, { "failed" })) }.start()
+                // a second past the 200 ms bound: a write still waited for has not ended
+                val early = runCatching { ended.get(1, TimeUnit.SECONDS) }.getOrElse { "waiting" }
+                val then = synchronized(inner.map) { "account ${inner.map["account $server"]}, me's pair ${if (inner.map.containsKey("token $server me")) "kept" else "gone"}" }
+                inner.release.countDown()
+                "$step stuck: $early ($then, told waiting ${if (waits.get() > 0) "yes" else "no"}), then ${ended.get(5, TimeUnit.SECONDS)}"
+            } finally { inner.release.countDown() }
+        }
+        assertEquals(listOf(
+            "token stuck: failed (account me, me's pair kept, told waiting no), then failed",
+            "account stuck: waiting (account me, me's pair kept, told waiting yes), then signed in",
+            "forget stuck: signed in (account other, me's pair kept, told waiting no), then signed in",
+        ).joinToString("\n"), rows.joinToString("\n"))
+    }
+
+    @Test
+    fun `a sign-in as the same account spelled another way keeps the store's spelling, one pair`() {
+        val vault = MapVault().also { Accounts(it).save("github.com", "Octo", Tokens("a1", "r1")) }
+        Accounts(vault).save("github.com", "octo", Tokens("a2", "r2"))
+        assertEquals("account Octo, pairs [token github.com Octo]", "account ${vault.map["account github.com"]}, pairs ${vault.map.keys.filter { it.startsWith("token") }}")
+    }
+
+    @Test(timeout = 20_000)
+    fun `a sign-in waiting on the keychain for one server holds no other server's store writes`() {
+        val inner = LateVault("account lock-a.test").apply { map["account lock-b.test"] = "lab"; map["token lock-b.test lab"] = """{"access":"l","refresh":"rl"}""" }
+        val accounts = late(inner)
+        try {
+            Thread { runCatching { accounts.save("lock-a.test", "octo", Tokens("o", "ro")) } }.start()
+            Thread.sleep(300) // the account write has timed out once and is waited for again, under lock-a's lock
+            val renewal = java.util.concurrent.CompletableFuture.supplyAsync { accounts.renewed("lock-b.test", "lab", Tokens("l2", "rl2")) }
+            assertEquals("lock-b's renewal kept while lock-a's sign-in waits", true, runCatching { renewal.get(1, TimeUnit.SECONDS) }.getOrNull())
+        } finally { inner.release.countDown() }
+    }
+
+    @Test(timeout = 20_000)
+    fun `an approved sign-in tells the card while the keychain keeps it waiting, then ends signed in, Cancel pressed meanwhile`() {
+        val root = server(200 to """{"access_token":"gho_a","refresh_token":"ghr_a","expires_in":28800}""")
+        val inner = LateVault("account github.com")
+        try {
+            val flow = DeviceFlow(SignInApp.GITHUB, late(inner), HttpClient.newHttpClient(), root, root, sleep = {})
+            val told = CountDownLatch(1)
+            val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+            // Cancel pressed once the card says it waits: the write was asked, so it is never taken back
+            val end = java.util.concurrent.CompletableFuture.supplyAsync { flow.await(code(), { cancelled.set(true); told.countDown() }) { cancelled.get() } }
+            assertEquals("told saving", true, told.await(5, TimeUnit.SECONDS))
+            inner.release.countDown()
+            assertEquals(SignInEnd.SignedIn("octo"), end.get(5, TimeUnit.SECONDS))
+        } finally { inner.release.countDown() }
+    }
+
+    @Test(timeout = 20_000)
+    fun `a sign-in after a Sign out whose keychain write still hangs ends with its own account stored`() {
+        val inner = LateVault("account join.test").apply { map["account join.test"] = "me"; map["token join.test me"] = """{"access":"m","refresh":"rm"}""" }
+        try {
+            val accounts = late(inner)
+            // the Sign out's forget of the account timed out and is still on its way
+            assertEquals(true, runCatching { accounts.signOut("join.test", "me") }.isFailure)
+            val signedIn = java.util.concurrent.CompletableFuture.supplyAsync { accounts.save("join.test", "other", Tokens("o", "ro")) }
+            Thread.sleep(300); inner.release.countDown()
+            signedIn.get(5, TimeUnit.SECONDS)
+            assertEquals("account other", "account ${inner.map["account join.test"]}")
+        } finally { inner.release.countDown() }
+    }
+
+    @Test(timeout = 20_000)
+    fun `a keychain that never keeps the account ends the sign-in failed, said, never asked forever`() {
+        val inner = LateVault("account drop.test", drops = true)
+        val e = java.util.concurrent.CompletableFuture.supplyAsync { runCatching { late(inner).save("drop.test", "octo", Tokens("o", "ro")) }.exceptionOrNull() }.get(5, TimeUnit.SECONDS)
+        assertEquals("Your keychain didn't keep the sign-in", e?.message)
+    }
 }

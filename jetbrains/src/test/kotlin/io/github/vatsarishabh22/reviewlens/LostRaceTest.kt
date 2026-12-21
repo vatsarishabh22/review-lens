@@ -303,6 +303,25 @@ class LostRaceTest : BasePlatformTestCase() {
     /** The EDT's queued events, one at a time until [end]: a load that keeps posting can never hold the test past its deadline. */
     private fun dispatchUntil(end: Long) { while (System.currentTimeMillis() < end && PlatformTestUtil.dispatchNextEventIfAny() != null) Unit }
 
+    fun `test a sign-in stored after its window closed is still heard by the other windows, off the UI thread`() {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val gone = java.util.concurrent.atomic.AtomicBoolean()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<String>()
+        // never Review Lens's real store: the sign-in is a fake that ends signed in once released
+        val fake = object : SignIn {
+            override val hostName = "GitHub"
+            override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
+            override fun await(code: DeviceCode, saving: () -> Unit, stopped: () -> Boolean): SignInEnd { release.await(); return SignInEnd.SignedIn("other") }
+        }
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ gone.get() }, { _, l, _ -> heard += "panel $l" }, { _, _ -> }, {}, { _, l -> heard += "panel stored $l" },
+            signIn = { fake }, heard = { s, l -> heard += "heard $s $l on ${if (com.intellij.openapi.application.ApplicationManager.getApplication().isDispatchThread) "EDT" else "pool"}" })
+        card.offer("github.com", null, ReviewUnit.PR)
+        card.javaClass.getDeclaredMethod("begin").apply { isAccessible = true }.invoke(card)
+        pump(500) // the code is shown, the wait under way
+        gone.set(true); release.countDown(); pump(1500)
+        assertEquals(listOf("heard github.com other on pool"), heard)
+    }
+
     fun `test A2 - signing in again after a keychain prompt loads the lost review again`() {
         loadLost()
         keychain = true

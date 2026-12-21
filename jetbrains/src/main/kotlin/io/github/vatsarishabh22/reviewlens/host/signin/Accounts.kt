@@ -6,6 +6,7 @@ import com.intellij.credentialStore.CredentialAttributes
 import com.intellij.credentialStore.Credentials
 import com.intellij.credentialStore.generateServiceName
 import com.intellij.ide.passwordSafe.PasswordSafe
+import com.intellij.openapi.diagnostic.logger
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import io.github.vatsarishabh22.reviewlens.core.waited
 
@@ -73,32 +74,50 @@ class Accounts(private val vault: Vault) {
         }
     }
 
-    /** A sign-in: [login] becomes the server's account, and an account signed in before it on this server is forgotten. */
-    fun save(server: String, login: String, tokens: Tokens) = synchronized(lock) {
-        account(server)?.takeIf { it != login }?.let { drop(server, it) }
-        write(server, login, tokens)
-        vault.set("account $server", login)
+    /**
+     * A sign-in: [login] becomes the server's account, and an account signed in before it on this server is forgotten, last,
+     * so a keychain failing partway never loses the account in use (spec/gitlab.md, Signing in, step 3). The account's write
+     * is waited for, [waiting] told at each timeout: once asked it may land at any moment, so a timeout never ends it; a
+     * keychain that doesn't keep it, or any other failure, is said.
+     */
+    fun save(server: String, login: String, tokens: Tokens, waiting: () -> Unit = {}): Unit = synchronized(lockOf(server)) {
+        val before = account(server)
+        // the store's own spelling for the same account, whatever case the host gave: one pair per account
+        val kept = before?.takeIf { it.equals(login, ignoreCase = true) } ?: login
+        write(server, kept, tokens)
+        // a timed-out write keeps going, and asking again waits on it (BoundedVault); read back, as the call joined may be
+        // another's (a Sign out still writing); any other failure is said
+        var again = false
+        while (true) try {
+            vault.set("account $server", kept)
+            if (vault.get("account $server") == kept) break
+            // asked again after a read-back that didn't match: a second is a keychain that doesn't keep it, said
+            if (again) throw CliException("Your keychain didn't keep the sign-in")
+            again = true
+        } catch (e: CliException) { if (!e.timedOut) throw e; waiting() }
+        // a forget that fails leaves the sign-in made
+        before?.takeIf { it != kept }?.let { runCatching { drop(server, it) }.onFailure { e -> logger<Accounts>().info("the account before not forgotten", e) } }
     }
 
     /**
      * A renewal's new pair, kept only while [login] is still the server's account: a Sign out, or another account's sign-in,
      * while the renewal was on its way wins. False when it was not kept.
      */
-    fun renewed(server: String, login: String, tokens: Tokens): Boolean = synchronized(lock) {
+    fun renewed(server: String, login: String, tokens: Tokens): Boolean = synchronized(lockOf(server)) {
         // the store's own spelling, whatever case the caller had: one pair per account
         account(server)?.takeIf { it.equals(login, ignoreCase = true) }?.also { write(server, it, tokens) } != null
     }
 
     /** The pair is gone (a refused renewal); the account stays, so the card names it. */
-    fun drop(server: String, login: String) = synchronized(lock) { vault.set("token $server $login", null) }
+    fun drop(server: String, login: String) = synchronized(lockOf(server)) { vault.set("token $server $login", null) }
 
     /** [drop], only while the pair is still [expected]: one saved meanwhile (another window's sign-in) is kept. True when dropped. */
-    fun dropIf(server: String, login: String, expected: Tokens): Boolean = synchronized(lock) {
+    fun dropIf(server: String, login: String, expected: Tokens): Boolean = synchronized(lockOf(server)) {
         (tokens(server, login) == expected).also { if (it) drop(server, login) }
     }
 
     /** Forgets [login] on [server], only while it is still the server's account: a stale menu never signs out another. */
-    fun signOut(server: String, login: String): Boolean = synchronized(lock) {
+    fun signOut(server: String, login: String): Boolean = synchronized(lockOf(server)) {
         account(server)?.takeIf { it.equals(login, ignoreCase = true) }?.also { drop(server, it); vault.set("account $server", null) } != null
     }
 
@@ -107,7 +126,11 @@ class Accounts(private val vault: Vault) {
 
     companion object {
         val ide by lazy { Accounts(BoundedVault(IdeVault)) }
-        /** Every store write in this IDE, one at a time: a check and its write never straddle a Sign out. */
-        private val lock = Any()
+        /**
+         * Every store write on a server, one at a time: a check and its write never straddle a Sign out. Per server, so a
+         * sign-in waiting on the keychain holds no other server's renewals or Sign outs.
+         */
+        private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+        private fun lockOf(server: String) = locks.computeIfAbsent(server) { Any() }
     }
 }

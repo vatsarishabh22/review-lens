@@ -57,7 +57,7 @@ class DeviceFlow(
             maxOf(1, text("interval")?.toIntOrNull() ?: 5), required("expires_in").toIntOrNull() ?: throw CliException("${app.hostName} gave no sign-in code"))
     }
 
-    override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd {
+    override fun await(code: DeviceCode, saving: () -> Unit, stopped: () -> Boolean): SignInEnd {
         var interval = code.intervalS
         val deadline = System.nanoTime() + code.expiresInS * 1_000_000_000L
         while (true) {
@@ -74,7 +74,7 @@ class DeviceFlow(
                     val login = runCatching { login(tokens.access) }.getOrElse { login(tokens.access) }
                     // Cancel pressed while this last answer was on its way: nothing kept
                     if (stopped()) return SignInEnd.Stopped
-                    accounts.save(app.server, login, tokens)
+                    accounts.save(app.server, login, tokens, saving)
                     return SignInEnd.SignedIn(login)
                 }
                 "authorization_pending" -> {}

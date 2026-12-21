@@ -12,6 +12,7 @@ import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
+import io.github.vatsarishabh22.reviewlens.services.ReviewService
 import java.awt.BorderLayout
 import java.awt.Font
 import java.awt.datatransfer.StringSelection
@@ -35,6 +36,10 @@ class SignInCard(
     private val onUse: (String) -> Unit,
     /** Signed in as another account than asked (the mismatch card): stored, so the other windows' reviews going as it hear it; this card stays. */
     private val onStoredAs: (server: String, login: String) -> Unit,
+    /** The server's own sign-in, if Review Lens has one there. */
+    private val signIn: (String) -> SignIn? = ReviewHosts::signIn,
+    /** A sign-in stored after the project closed: the other windows' reviews hear it, as the panel would have told them. */
+    private val heard: (server: String, login: String) -> Unit = { s, l -> ReviewService.signInChanged(s, l) },
 ) : JPanel(BorderLayout()) {
     private var server: String? = null
     private var account: String? = null
@@ -78,7 +83,7 @@ class SignInCard(
         begin()
     }
 
-    private val flow get() = server?.let(ReviewHosts::signIn)
+    private val flow get() = server?.let(signIn)
     private val hostName get() = flow?.hostName ?: "the host"
 
     private fun showOffer() {
@@ -126,11 +131,14 @@ class SignInCard(
         show(card(bold("Enter this code on $hostName"), vgap(6), row(codeLine, copy), vgap(8), row(open, cancel), vgap(6), wait),
             below = "Review Lens asks for the ${if (flow.hostName == "GitLab") "api" else "repo"} scope: to list ${unit.short}s and post your review${if (unit.viewedOnHost) " and sync Viewed" else ""}. The token is kept in your IDE's password store.")
         ApplicationManager.getApplication().executeOnPooledThread {
-            val end = runCatching { flow.await(code) { waiting.get() !== mine || gone() } }
-            later {
+            val end = runCatching { flow.await(code, { later { if (waiting.get() === mine) saving() } }) { waiting.get() !== mine || gone() } }
+            landed {
+                val got = end.getOrNull() as? SignInEnd.SignedIn
+                // the window closed meanwhile: no card or balloon, but the other windows' reviews hear the change, off EDT
+                if (gone()) { got?.let { ApplicationManager.getApplication().executeOnPooledThread { heard(at, it.login) } }; return@landed }
                 // a sign-in that was stored is always said, even when the card has moved on meanwhile: a balloon only, never
                 // a card over the newer one on screen
-                if (waiting.get() !== mine) { (end.getOrNull() as? SignInEnd.SignedIn)?.let { onSignedIn(at, it.login, title(it.login, asked)) }; return@later }
+                if (waiting.get() !== mine) { got?.let { onSignedIn(at, it.login, title(it.login, asked)) }; return@landed }
                 waiting.set(null)
                 end.fold({ ended(it, code) }, { failed(it.message ?: "$hostName refused the sign-in") })
             }
@@ -162,6 +170,11 @@ class SignInCard(
         fine("The browser was signed in to $got. You review ${repository ?: "this repository"} as $wanted. Sign in again as $wanted, or use $got on purpose."),
         vgap(8), row(primary("Sign in again as $wanted") { begin() }),
         vgap(6), row(JButton("Use $got here").apply { isOpaque = false; addActionListener { onUse(got) } })))
+
+    /** The host approved, and the keychain is still asked to keep it (spec step 3): no Cancel, as nothing stops the write now. */
+    private fun saving() = show(card(bold("Saving your sign-in"),
+        fine("$hostName approved it. Your keychain hasn't answered yet: check for a keychain prompt. The sign-in is kept as soon as it does."),
+        vgap(6), line("Waiting for your keychain…").apply { icon = AnimatedIcon.Default() }))
 
     private fun failed(reason: String) {
         waiting.set(null)
@@ -196,4 +209,7 @@ class SignInCard(
     }
 
     private fun later(run: () -> Unit) = ApplicationManager.getApplication().invokeLater(run, ModalityState.any()) { gone() }
+
+    /** Like [later], never dropped: a stored sign-in is heard even when the project closed meanwhile (spec step 3). */
+    private fun landed(run: () -> Unit) = ApplicationManager.getApplication().invokeLater(run, ModalityState.any())
 }
