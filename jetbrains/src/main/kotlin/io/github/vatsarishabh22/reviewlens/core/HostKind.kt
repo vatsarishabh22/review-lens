@@ -112,9 +112,9 @@ interface TokenSource {
     /**
      * Another token than [refused], which the server just answered 401 to (revoked, expired, a new sign-in meanwhile);
      * null when there is none. The transport treats a throw, or the refused token handed back, as no replacement, except
-     * [UncheckedAccount] with time left to ask: the call then fails with its words, not marked refused. A
-     * source whose renewal spends something single-use (a refresh token) renews once for however many calls were refused
-     * with the same token.
+     * [UncheckedAccount] with time left to ask: the call then fails with its words, not marked refused. An [OtherAccount]
+     * leaves the call refused, in its words. A source whose renewal spends something single-use (a refresh token) renews
+     * once for however many calls were refused with the same token.
      */
     fun renewed(refused: String, timeoutMs: Int): String?
 }

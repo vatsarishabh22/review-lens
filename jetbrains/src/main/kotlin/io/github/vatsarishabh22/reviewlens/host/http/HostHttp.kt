@@ -6,6 +6,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.util.EnvironmentUtil
 import com.intellij.util.net.ssl.CertificateManager
 import io.github.vatsarishabh22.reviewlens.core.CliException
+import io.github.vatsarishabh22.reviewlens.core.OtherAccount
 import io.github.vatsarishabh22.reviewlens.core.TokenSource
 import io.github.vatsarishabh22.reviewlens.core.UncheckedAccount
 import io.github.vatsarishabh22.reviewlens.core.waited
@@ -101,8 +102,9 @@ class HostHttp(
         // so the call stays a refusal, never a may-have-landed; one that couldn't tell whose its token is says so, unmarked
         fun left() = ((deadline - System.nanoTime()) / 1_000_000).toInt()
         val reading = left()
+        var other: String? = null
         if (response.statusCode() == 401 && !again && reading > 0) synchronized(renewing) {
-            token.takeIf { it != sent } ?: renewal(sent, reading)?.takeIf { it != sent }?.also { token = it }
+            token.takeIf { it != sent } ?: renewal(sent, reading) { other = it }?.takeIf { it != sent }?.also { token = it }
         }?.let {
             left().let { resend -> if (resend > 0) return attempt(request, timeoutMs, resend, again = true) } // else never sent again: nothing happened
         }
@@ -112,15 +114,17 @@ class HostHttp(
         // is one with no time left to ask for a replacement, as one might have answered
         val refusal = response.statusCode() == 401 && token == sent && (again || reading > 0)
         refused = refusal || refused && response.statusCode() == 401 && token == sent
-        if (response.statusCode() !in 200..299) throw CliException(dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body, refused = refusal)
+        if (response.statusCode() !in 200..299) throw CliException(other ?: dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body, refused = refusal)
         return runCatching { JsonParser.parseString(body) }.getOrNull()?.takeUnless { it.isJsonNull } ?: throw unread()
     }
 
     /**
      * [tokens]' replacement for [refused]; any throw is none, but an [UncheckedAccount] is the call's failure: said, no card,
-     * unless no time was left to ask, which is no replacement: the call stays the refusal it was.
+     * unless no time was left to ask, which is no replacement: the call stays the refusal it was. An [OtherAccount] leaves it
+     * a refusal too, [said] in its words (spec/gitlab.md, Signing in, step 7).
      */
-    private fun renewal(refused: String, ms: Int): String? = try { tokens?.renewed(refused, ms) }
+    private fun renewal(refused: String, ms: Int, said: (String?) -> Unit): String? = try { tokens?.renewed(refused, ms) }
+        catch (e: OtherAccount) { said(e.message); null }
         catch (e: UncheckedAccount) { if (e.timedOut) null else throw CliException(e.message.orEmpty()) } catch (e: Exception) { null }
 
     /** A failure after the call may have reached the host. */

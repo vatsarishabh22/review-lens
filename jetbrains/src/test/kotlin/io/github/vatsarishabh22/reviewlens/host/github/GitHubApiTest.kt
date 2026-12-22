@@ -368,14 +368,15 @@ class GitHubApiTest {
         assertEquals(1, auth.size)
     }
 
-    /** A 401 whose renewal is another account's token: no replacement for this one, so the call stays refused and the review is lost. */
+    /** A 401 whose renewal is another account's token: no replacement for this one, so the call stays refused and the review is lost, said by who the tool holds. */
     @Test
-    fun `a 401 whose renewal is another account's token stays a refusal, so the card shows`() {
+    fun `a 401 whose renewal is another account's token stays a refusal naming who the tool holds, so the card shows`() {
         serve(401 to """{"message":"Bad credentials"}""")
         val root = "http://127.0.0.1:${server.address.port}"
         val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(),
             tokens = gh { _ -> throw io.github.vatsarishabh22.reviewlens.core.OtherAccount("glab", "bob", "alice") })
         val e = fails { api.graphql("{}", 5_000) }
+        assertEquals("glab is signed in as bob, not alice: sign in as alice with glab auth login", e.message)
         assertEquals(listOf(true, 1), listOf(e.refused, auth.size))
     }
 
