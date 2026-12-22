@@ -797,4 +797,32 @@ class SignInTest {
         val e = java.util.concurrent.CompletableFuture.supplyAsync { runCatching { late(inner).save("drop.test", "octo", Tokens("o", "ro")) }.exceptionOrNull() }.get(5, TimeUnit.SECONDS)
         assertEquals("Your keychain didn't keep the sign-in", e?.message)
     }
+
+    @Test(timeout = 20_000)
+    fun `a sign-in the keychain fails takes back the pair it stored, never another's or the account in use`() {
+        class Row(val name: String, val before: String?, val raced: Boolean = false, val stuckPair: Boolean = false, val refuses: Boolean = false)
+        val rows = listOf(Row("nobody before", null), Row("another before", "me"), Row("the same before, the write refused", "octo", refuses = true), Row("nobody before, the write refused", null, refuses = true),
+            Row("another IDE saved its own pair meanwhile", null, raced = true), Row("the pair can't be taken back", null, stuckPair = true)).map { row ->
+            val map = mutableMapOf<String, String>()
+            row.before?.let { map["account s.test"] = it; map["token s.test $it"] = "old" }
+            // the account's write is lost, or refused
+            val vault = object : Vault {
+                override fun get(key: String) = map[key]
+                override fun set(key: String, value: String?) {
+                    if (key.startsWith("account")) {
+                        if (row.raced) map["token s.test octo"] = """{"access":"theirs"}"""
+                        if (row.refuses) throw IllegalStateException("the keychain refused")
+                    } else if (value != null) map[key] = value
+                    else { if (row.stuckPair) throw IllegalStateException("locked"); map.remove(key) }
+                }
+            }
+            val said = runCatching { Accounts(vault).save("s.test", "octo", Tokens("o", "ro")) }.exceptionOrNull()?.message
+            val pairs = map.filterKeys { it.startsWith("token") }.map { (k, v) -> "${k.substringAfterLast(' ')} ${if (v == "old") "old" else if ("theirs" in v) "theirs" else "new"}" }
+            "${row.name}: $said; account ${map["account s.test"]}, pairs $pairs"
+        }
+        val lost = "Your keychain didn't keep the sign-in"
+        assertEquals(listOf("nobody before: $lost; account null, pairs []", "another before: $lost; account me, pairs [me old]",
+            "the same before, the write refused: the keychain refused; account octo, pairs [octo new]", "nobody before, the write refused: the keychain refused; account null, pairs []",
+            "another IDE saved its own pair meanwhile: $lost; account null, pairs [octo theirs]", "the pair can't be taken back: $lost; account null, pairs [octo new]").joinToString("\n"), rows.joinToString("\n"))
+    }
 }

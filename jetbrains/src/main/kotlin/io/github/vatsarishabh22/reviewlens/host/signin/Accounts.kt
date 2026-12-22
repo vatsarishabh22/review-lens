@@ -87,12 +87,14 @@ class Accounts(private val vault: Vault) {
         // gives up waiting (saying the sign-in may still land) if that ever matters
         val gate = gateOf(server)
         if (!gate.tryLock()) { waiting(); while (!gate.tryLock(10, java.util.concurrent.TimeUnit.SECONDS)) waiting() }
+        var added: String? = null // the account whose pair only this sign-in put there: one in use keeps its new pair, as it works
         try {
             val (before, kept) = synchronized(lockOf(server)) {
                 val before = account(server)
                 // the store's own spelling for the same account, whatever case the host gave: one pair per account
                 (before to (before?.takeIf { it.equals(login, ignoreCase = true) } ?: login)).also { write(server, it.second, tokens) }
             }
+            added = kept.takeIf { it != before }
             var again = false
             while (true) try {
                 // a timed-out write keeps going, and asking again waits on it (BoundedVault); read back, as the call joined may
@@ -113,6 +115,10 @@ class Accounts(private val vault: Vault) {
                 if (again) throw CliException("Your keychain didn't keep the sign-in")
                 again = true
             } catch (e: CliException) { if (!e.timedOut) throw e; waiting() }
+        } catch (e: Throwable) {
+            // its own pair only: another IDE on this keychain may have saved one meanwhile; a failure here never hides the first
+            added?.let { login -> runCatching { dropIf(server, login, tokens) }.onFailure { logger<Accounts>().info("the failed sign-in's pair not taken back", it) } }
+            throw e
         } finally { gate.unlock() }
     }
 
