@@ -1616,21 +1616,35 @@ document.getElementById("ide").addEventListener("click", e => {
     case "use-other": S.got = t.dataset.login; // falls through: reviewing as another account on purpose
     case "anyway": if (S.pending?.login === S.got && !S.tokens.some(t => t.login === S.got)) S.tokens.push(S.pending); S.pending = null; S.asked = null; S.goneAs = null; S.ended = null; REMEMBERED[S.origin] = S.got; decide(S);
       if (S.mode === "review") { const n = viewedCount(); S.revAs = S.got; S.lostAs = null; S.lostBy = null; S.waiting = null; S.auth = "in"; carry(S.got, n); break; } if (S.account !== S.got) break; say(`Reviewing as ${S.got}`, "Remembered for this repository. Change it any time from \"Reviewing as\"."); break;
-    case "signin": S.pop = null; S.pending = null; S.authFrom = S.auth === "code" ? S.authFrom : S.auth; S.auth = "code"; S.approving = false; S.codeEnd = null; break;
+    case "signin": S.signin = (S.signin || 0) + 1; S.pop = null; S.pending = null; S.authFrom = S.auth === "code" ? S.authFrom : S.auth; S.auth = "code"; S.approving = false; S.codeEnd = null; break;
     case "token": S.pop = null; S.authFrom = S.auth; S.auth = "token"; S.tokenErr = null; break;
     case "token-kind": S.tokenKind = t.dataset.v; break;
     case "ended-signout": say(`Signed out of ${S.ended}`, "Its token is removed from your IDE's password store."); S.ended = null; decide(S); break;
-    case "signin-cancel": S.pending = null; S.codeEnd = null; S.asked = null; S.auth = ["in", "pick", "blind", "gone"].includes(S.authFrom) ? S.authFrom : "out"; S.approving = false; break;
+    case "signin-cancel": S.signin = (S.signin || 0) + 1; S.pending = null; S.codeEnd = null; S.asked = null; S.auth = ["in", "pick", "blind", "gone"].includes(S.authFrom) ? S.authFrom : "out"; S.approving = false; break;
     case "copy-code": say("Code copied", "Paste it on github.com/login/device."); break;
     case "open-browser": S.approving = true; render();
       // the browser approves; Review Lens polls GitHub and picks up the token
       // then checks who approved: the browser may be signed in to the other account
-      const approved = (late) => { if (S.auth !== "code" && !late) return; S.approving = false;
-        const end = document.getElementById("opt-device").value;
+      // whom this sign-in asks for, fixed when it starts, as the plugin's does
+      const mine = S.signin, asked = S.lostAs || S.goneAs || S.ended || S.expect;
+      const end = document.getElementById("opt-device").value;
+      const got = document.getElementById("opt-wrongbrowser").checked ? (asked === "example-login" ? "vatsarishabh22" : "example-login") : asked || "vatsarishabh22";
+      const approved = (late) => { if (S.signin !== mine) return; // Cancel, or a new sign-in on the card, ended this one
+        // the card moved on (here: Exit review while the code waits, in a lost review): the sign-in goes on, said in a
+        // balloon when it lands (spec step 2); the plugin also goes on when a review starts, which this page can't do with a code up
+        if (S.auth !== "code") {
+          if (end === "keychain" && !late) { setTimeout(() => approved(true), 3000); return; } // said once the keychain answers
+          if (end === "failed") return say("Couldn't sign in to GitHub", "GitHub didn't say who signed in (502), so nothing was kept.");
+          if (end === "signedout") return say("Couldn't sign in to GitHub", "Signed out while this sign-in was being saved, so nothing was kept.");
+          if (end !== "ok" && end !== "keychain") return; // ran out, or cancelled on GitHub: nothing to say
+          if (!S.tokens.some(t => t.login === got)) S.tokens.push({ login: got, via: "Signed in with Review Lens" });
+          decide(S);
+          say(`Signed in to GitHub as ${got}${asked && got !== asked ? `, not ${asked}` : ""}`, "Kept in your IDE's password store."); render(); renderTable(); return;
+        }
+        S.approving = false;
         // the keychain answers late: the sign-in is kept then, never said as failed
         if (end === "keychain" && !late) { S.codeEnd = end; render(); setTimeout(() => { S.codeEnd = null; approved(true); }, 3000); return; }
         if (end !== "ok" && !late) { S.codeEnd = end; render(); return; }
-        const asked = S.lostAs || S.goneAs || S.ended || S.expect, got = document.getElementById("opt-wrongbrowser").checked ? (asked === "example-login" ? "vatsarishabh22" : "example-login") : asked || "vatsarishabh22";
         const token = { login: got, via: "Signed in with Review Lens" };
         if (asked && got !== asked) { S.pending = token; S.auth = "mismatch"; S.got = got; S.asked = asked; render(); return; }
         S.ended = null; S.asked = null;

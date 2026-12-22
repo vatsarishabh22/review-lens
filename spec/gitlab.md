@@ -89,7 +89,11 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    answer waits longer and shows nothing (GitHub names the new interval, 10 then 15 s; GitLab names none, so 5 s more; measured). A code nobody approves runs out (GitHub 899 s, GitLab 300 s, measured; GitLab then
    answers `invalid_grant`, not `expired_token`, measured): "The code ran out", with "Get a new code". Cancel pressed on GitHub's page (`access_denied`): "Sign-in was cancelled on
    GitHub", with "Sign in again" (GitLab's page offers only Authorize, seen, so a GitLab code just runs out). The wait runs in the background and claims no review's busy state;
-   Cancel stops it.
+   only Cancel, a new sign-in on that card or the IDE closing stops it. A review starting, the list changing or the
+   window closing leaves it going: once approved, the sign-in is kept, and said in a balloon when its window shows no card
+   for it (signed in, or "Couldn't sign in" whenever asking for the token failed; a code that ran out or was cancelled on
+   the host says nothing). A closed window's says nothing; its sign-in is heard by the other windows. The IDE closing is
+   its final "can exit?" passed: an exit cancelled at its confirmation leaves the sign-in going.
 3. **The token.** Both hosts answer (GitHub every answer, refusals too, with a 200 and an `error`; GitLab with a 400; measured) with an access token and a refresh token: GitHub's lasts 8 h (`expires_in` 28800)
    and its refresh token about 6 months; GitLab's lasts 2 h (all measured with our own apps). `GET /user` then names the
    account. The pair is kept in the IDE's password store under the server and the account, never in the project.
