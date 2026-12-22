@@ -37,8 +37,9 @@ import javax.swing.Timer
  * and [failed] lets the caller put its UI back. Neither runs once [current] says what the work was for is gone (the
  * reviewer moved to another PR or review meanwhile), so an answer never lands on what is on screen now. Every caller
  * says what its work belongs to: `{ true }` only for work that must finish whatever happens (posting, exiting).
+ * [inReview]: the work is about the review under way, so its failure is a [ReviewNotice] and Exit expires it.
  */
-fun <T> background(project: Project, title: String, work: () -> T, current: () -> Boolean, failed: () -> Unit = {}, then: (T) -> Unit = {}) {
+fun <T> background(project: Project, title: String, work: () -> T, current: () -> Boolean, failed: () -> Unit = {}, inReview: Boolean = false, then: (T) -> Unit = {}) {
     // not cancellable: no work here checks the indicator, so a cancel would only drop a result that still happened
     object : Task.Backgroundable(project, title, false) {
         private var result: Result<T>? = null
@@ -47,7 +48,11 @@ fun <T> background(project: Project, title: String, work: () -> T, current: () -
         }
         override fun onSuccess() {
             if (!current()) return
-            result!!.onSuccess(then).onFailure { notify(project, "$title failed", it.message.orEmpty(), NotificationType.ERROR); failed() }
+            result!!.onSuccess(then).onFailure {
+                if (inReview) notifyInReview(project, "$title failed", it.message.orEmpty(), NotificationType.ERROR)
+                else notify(project, "$title failed", it.message.orEmpty(), NotificationType.ERROR)
+                failed()
+            }
         }
     }.queue()
 }
@@ -74,7 +79,7 @@ fun beginReview(
     // always current: nothing else can run on the review until it releases its claim
     background(project, "Starting review of ${loaded.target.label}", {
         session.begin(loaded, range, label, onEdt).also { afterCheckout(project, session.git, claim) }
-    }, current = { true }, failed = { service.busy.release(claim); failed() }) { review ->
+    }, current = { true }, failed = { service.busy.release(claim); failed() }, inReview = wasActive) { review -> // a re-scope's failure is the review's
         service.busy.release(claim)
         refreshViews(project)
         ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate(null)
@@ -142,7 +147,7 @@ fun switchAccount(project: Project, git: GitClient, login: String, from: String?
             // switched once written: a load that fails after it is said on its own, the review going on as the new account
             { if (reviewing) runCatching { service.reload(claim) }.onFailure { reloaded = it } })
         refused to listing
-    }, current = { true }, failed = { service.busy.release(claim); done(null) }) { (refused, listing) ->
+    }, current = { true }, failed = { service.busy.release(claim); done(null) }, inReview = reviewing) { (refused, listing) -> // in a review, said as its refusals are
         service.busy.release(claim)
         refused?.let { notifyInReview(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
         reloaded?.let { notifyInReview(project, "Reviewing as $login", "The review couldn't be loaded again: ${it.message.orEmpty().trimEnd('.')}. Exit and resume it to load it as $login.", NotificationType.WARNING) }
@@ -261,8 +266,8 @@ private fun afterCheckout(project: Project, git: GitClient, claim: Busy.Claim) {
 
 /**
  * Whether [n] goes when the review ends: it offers Exit or Finish review ("Reviewing…", "All files viewed"), steps the ended
- * review no longer has, or is about the review under way ([ReviewNotice]: "Can't reach…", a busy refusal); every other
- * notice (a sign-in, a Sign out, a handover) stays.
+ * review no longer has, or is about the review under way ([ReviewNotice]: "Can't reach…", a busy refusal, a step of the
+ * review that failed); every other notice (a sign-in, a Sign out, a handover) stays.
  */
 internal fun endsWithReview(n: Notification) = n is ReviewNotice || n.groupId == TITLE && n.actions.any { it is ExitReviewAction || it is FinishReviewAction }
 

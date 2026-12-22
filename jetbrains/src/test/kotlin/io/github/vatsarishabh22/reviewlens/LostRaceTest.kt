@@ -1256,6 +1256,22 @@ class LostRaceTest : BasePlatformTestCase() {
         assertTrue(io.github.vatsarishabh22.reviewlens.ui.endsWithReview(notes.last { it.title == "Couldn't load the review again" }))
     }
 
+    fun `test a background step's failure about the review goes with Exit, one about anything else stays`() {
+        loadWorking()
+        fun failed(title: String) = notes.lastOrNull { it.title == "$title failed" }
+        // the review's own step, failing for real: a re-scope onto another review
+        val other = ReviewTarget.forPr(next.incrementAndGet(), "o", "pr", "main", unit = ReviewUnit.PR)
+        io.github.vatsarishabh22.reviewlens.ui.beginReview(project, io.github.vatsarishabh22.reviewlens.services.ReviewSession(git),
+            io.github.vatsarishabh22.reviewlens.services.LoadedTarget(other, head, head, emptyList()), ScopeRange(head, head), "All")
+        // a step about something else (a Sign out, a list), whatever runs meanwhile
+        io.github.vatsarishabh22.reviewlens.ui.background(project, "Signing out of github.com", { throw CliException("no keychain") }, current = { true })
+        assertTrue("both said: ${notes.map { it.title }}", waitUntil { failed("Starting review of ${other.label}") != null && failed("Signing out of github.com") != null })
+        val said = listOf("Starting review of ${other.label}", "Signing out of github.com").map { t -> failed(t)!! }
+        exit()
+        assertEquals(listOf("Starting review of ${other.label} failed ERROR expires", "Signing out of github.com failed ERROR stays"),
+            said.map { "${it.title} ${it.type} ${if (it.isExpired) "expires" else "stays"}" })
+    }
+
     fun `test the re-scope menu opens while nothing or a sign-in's load holds the review, never under Finish, Exit or another step`() {
         loadWorking()
         val rows = listOf(null, ReviewService.Ending.SIGN_IN, ReviewService.Ending.POSTING, ReviewService.Ending.EXITING, ReviewService.Ending.SWITCHING, ReviewService.Ending.ACCOUNT).map { e ->

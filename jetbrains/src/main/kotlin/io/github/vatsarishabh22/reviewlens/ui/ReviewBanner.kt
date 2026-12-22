@@ -144,7 +144,7 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
         // review (beginReview's claim); a Finish or an Exit begun meanwhile is said instead, so the click never vanishes without a word
         background(project, if (fetch) "Checking ${service.hostName} for new commits" else "Listing commits", {
             if (fetch) session.current(meta.target).let { (target, parent) -> session.load(target, parent) } else session.local(meta.target, head, meta.parentHead)
-        }, current = { service.meta?.target?.key == meta.target.key }) { loaded ->
+        }, current = { service.meta?.target?.key == meta.target.key }, inReview = true) { loaded ->
             if (!service.rescopes(meta.target.key)) { service.ending?.let { sayBusy(project, it, "Re-scope") }; return@background }
             fun scope(range: ScopeRange, label: String) = beginReview(project, session, loaded, range, label)
             val all = scopeLabel(loaded.commits, emptyList())
