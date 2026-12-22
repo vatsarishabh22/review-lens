@@ -477,8 +477,9 @@ div.cm-row .jump { text-align: left; }
       <option value="push" selected>can push</option><option value="read">can read</option><option value="none">no access</option></select></label>
     <label class="chip-btn" title="The browser that approves the code, or the token you paste, belongs to example-login"><input type="checkbox" id="opt-wrongbrowser"> Sign-in comes back as example-login</label>
     <label class="chip-btn" title="What happens in the browser after Open: approved, Cancel pressed there, or nobody approves before the code runs out">Browser <select id="opt-device">
-      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option><option value="keychain">approves, keychain slow</option><option value="signedout">approves, Sign out meanwhile</option></select></label>
+      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option><option value="keychain">approves, keychain slow</option><option value="signedout">approves, Sign out meanwhile</option><option value="notkept">approves, keychain doesn't keep it</option><option value="nocode">never opens: GitHub gives no code</option></select></label>
     <label class="chip-btn" title="With 'Review Lens, git's account': its token was revoked on the host, or unused for 6 months, so renewing it was refused"><input type="checkbox" id="opt-ended"> Review Lens sign-in ended</label>
+    <button class="chip-btn" id="opt-reload" title="The account changed during the review, and loading the review again failed">Review doesn't load again</button>
     <button class="chip-btn" id="opt-limited" title="GitLab answers 429: about 30 calls at once hit its per-minute limit">GitLab busy</button>
     <button class="chip-btn" id="opt-webdrafts" title="You wrote 2 comments on GitLab's own page and never submitted them">Drafts from GitLab's page</button>
     <button class="chip-btn" id="opt-held" title="Your last Finish timed out while publishing: 3 drafts are still on the MR">Couldn't tell: drafts</button>
@@ -1098,6 +1099,14 @@ function signIn() {
   if (S.auth === "code" && S.codeEnd === "signedout") return `<div class="detail signin"><div class="card"><b>Couldn't sign in to GitHub</b>
       <span class="fineprint">Signed out while this sign-in was being saved, so nothing was kept. Approving again takes a new code.</span>
       <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
+  // the keychain didn't have the account when read back, twice (spec/gitlab.md, Signing in, step 3)
+  if (S.auth === "code" && S.codeEnd === "notkept") return `<div class="detail signin"><div class="card"><b>Couldn't sign in to GitHub</b>
+      <span class="fineprint">Your keychain didn't keep the sign-in, so nothing was kept. Approving again takes a new code.</span>
+      <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
+  // the ask for a code failed; with the card gone (a review started) the plugin says it in a balloon (step 2)
+  if (S.auth === "code" && S.codeEnd === "nocode") return `<div class="detail signin"><div class="card"><b>Couldn't sign in to GitHub</b>
+      <span class="fineprint">Can't reach github.com, so nothing was kept. Approving again takes a new code.</span>
+      <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
   if (S.auth === "code" && S.codeEnd === "expired") return `<div class="detail signin"><div class="card"><b>The code ran out</b>
       <span class="fineprint">Nobody approved it on github.com in 15 minutes. A new code starts the sign-in again.</span>
       <div class="btns"><button class="primary" data-act="signin">Get a new code</button>${cancel}</div></div></div>`;
@@ -1617,7 +1626,7 @@ document.getElementById("ide").addEventListener("click", e => {
     case "use-other": S.got = t.dataset.login; // falls through: reviewing as another account on purpose
     case "anyway": if (S.pending?.login === S.got && !S.tokens.some(t => t.login === S.got)) S.tokens.push(S.pending); S.pending = null; S.asked = null; S.goneAs = null; S.ended = null; REMEMBERED[S.origin] = S.got; decide(S);
       if (S.mode === "review") { const n = viewedCount(); S.revAs = S.got; S.lostAs = null; S.lostBy = null; S.waiting = null; S.auth = "in"; carry(S.got, n); break; } if (S.account !== S.got) break; say(`Reviewing as ${S.got}`, "Remembered for this repository. Change it any time from \"Reviewing as\"."); break;
-    case "signin": S.signin = (S.signin || 0) + 1; S.pop = null; S.pending = null; S.authFrom = S.auth === "code" ? S.authFrom : S.auth; S.auth = "code"; S.approving = false; S.codeEnd = null; break;
+    case "signin": S.signin = (S.signin || 0) + 1; S.pop = null; S.pending = null; S.authFrom = S.auth === "code" ? S.authFrom : S.auth; S.auth = "code"; S.approving = false; S.codeEnd = document.getElementById("opt-device").value === "nocode" ? "nocode" : null; break;
     case "token": S.pop = null; S.authFrom = S.auth; S.auth = "token"; S.tokenErr = null; break;
     case "token-kind": S.tokenKind = t.dataset.v; break;
     case "ended-signout": say(`Signed out of ${S.ended}`, "Its token is removed from your IDE's password store."); S.ended = null; decide(S); break;
@@ -1637,6 +1646,7 @@ document.getElementById("ide").addEventListener("click", e => {
           if (end === "keychain" && !late) { setTimeout(() => approved(true), 3000); return; } // said once the keychain answers
           if (end === "failed") return say("Couldn't sign in to GitHub", "GitHub didn't say who signed in (502), so nothing was kept.");
           if (end === "signedout") return say("Couldn't sign in to GitHub", "Signed out while this sign-in was being saved, so nothing was kept.");
+          if (end === "notkept") return say("Couldn't sign in to GitHub", "Your keychain didn't keep the sign-in, so nothing was kept.");
           if (end !== "ok" && end !== "keychain") return; // ran out, or cancelled on GitHub: nothing to say
           if (!S.tokens.some(t => t.login === got)) S.tokens.push({ login: got, via: "Signed in with Review Lens" });
           decide(S);
@@ -1890,6 +1900,7 @@ document.getElementById("opt-gone").addEventListener("click", () => {
   render(); renderTable();
 });
 document.getElementById("opt-fork").addEventListener("change", pickOrigin);
+document.getElementById("opt-reload").addEventListener("click", () => { if (S.mode === "review") say("Couldn't load the review again", "Your account changed, and reading the review failed: git didn't answer in 30 s. It loads again when your next step ends.", null, "err"); else say("Start the review of #148 first", "This happens when the account changes during one."); render(); });
 document.getElementById("opt-limited").addEventListener("click", () => { glOn(); S.limited = true; if (S.mode !== "review") S.tool = "review"; render(); setTimeout(() => { S.limited = false; render(); }, 3500); });
 const toFinish = () => { if (S.mode === "review") { S.pop = "submit"; S.popAt = S.tabs.length ? "bar" : "panel"; if (S.popAt === "panel") S.tool = "review"; } else say("Start the review of !148 first", "Then open Finish review."); };
 document.getElementById("opt-webdrafts").addEventListener("click", () => { glOn(); S.webDrafts = true; toFinish(); render(); });

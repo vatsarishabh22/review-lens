@@ -91,8 +91,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    GitHub", with "Sign in again" (GitLab's page offers only Authorize, seen, so a GitLab code just runs out). The wait runs in the background and claims no review's busy state;
    only Cancel, a new sign-in on that card or the IDE closing stops it. A review starting, the list changing or the
    window closing leaves it going: once approved, the sign-in is kept, and said in a balloon when its window shows no card
-   for it (signed in, or "Couldn't sign in" whenever asking for the token failed; a code that ran out or was cancelled on
-   the host says nothing). A closed window's says nothing; its sign-in is heard by the other windows. The IDE closing is
+   for it (signed in, or "Couldn't sign in" whenever asking for the code or the token failed; a code that ran out or was cancelled on
+   the host says nothing, nor does one that comes only after its card moved on: it was never shown, so nobody can approve it). A closed window's says nothing; its sign-in is heard by the other windows. The IDE closing is
    its final "can exit?" passed: an exit cancelled at its confirmation leaves the sign-in going.
 3. **The token.** Both hosts answer (GitHub every answer, refusals too, with a 200 and an `error`; GitLab with a 400; measured) with an access token and a refresh token: GitHub's lasts 8 h (`expires_in` 28800)
    and its refresh token about 6 months; GitLab's lasts 2 h (all measured with our own apps). `GET /user` then names the
@@ -104,7 +104,7 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    it does, said even if Cancel was pressed meanwhile (with its window closed, the other windows' reviews still hear
    it), and never as "couldn't sign in" with the account changing later in silence. The account is read back once
    written, as the keychain may have still been writing another's (a Sign out); one it doesn't keep when asked again
-   is said ("couldn't sign in"). Until it lands, only another sign-in to that server waits, its card saying so; a
+   is said ("Couldn't sign in to GitHub": "Your keychain didn't keep the sign-in, so nothing was kept."): a sign-in that fails takes back the pair it stored, unless its account was the server's already. Until it lands, only another sign-in to that server waits, its card saying so; a
    renewal is kept and a Sign out goes ahead (said as step 6 says when the keychain doesn't answer it either). A Sign
    out of the same account meanwhile wins: the sign-in finds its pair gone, forgets the account too and says "Signed out
    while this sign-in was being saved" ("couldn't sign in"), and the Sign out reads its forget back, as it may have
@@ -134,7 +134,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    out on the removed token once the Sign out is done (one clicked while a slow keychain is still writing, up to 10 s,
    can). A removal that fails partway (the keychain didn't answer) says so and still loads those reviews again, as
    the pair may be gone. A load after a sign-in change that fails itself (a git read that didn't answer, a
-   cancellation) says so and runs again when your next step ends or the sign-in changes again; until then the review's
+   cancellation) says so ("Couldn't load the review again", with the reason and "It loads again when your next step
+   ends.") and runs again when your next step ends or the sign-in changes again; until then the review's
    calls pick again and its ticks wait. A new sign-in as another account on the same server forgets the first
    account's pair, and ends it as this Sign out does: a review going as it on Review Lens's own token loads again the
    same way, the loss yours in the window that signed in (no "isn't signed in" warning there); one already lost, or
