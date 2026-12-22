@@ -132,8 +132,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    included: one reviewing as it loads again, after the step under way (a Finish posting) ends, going on as gh's or
    glab's same login when its token works, else as a lost sign-in (step 7); its ticks wait for that load, none going
    out on the removed token once the Sign out is done (one clicked while a slow keychain is still writing, up to 10 s,
-   can). A removal that fails partway (the keychain didn't answer) says so and still loads those reviews again, as
-   the pair may be gone. A load after a sign-in change that fails itself (a git read that didn't answer, a
+   can). A removal that never began, as the keychain couldn't be read, says so and leaves those reviews as they are; one
+   that fails partway says so and still loads them again, as the pair may be gone. A load after a sign-in change that fails itself (a git read that didn't answer, a
    cancellation) says so ("Couldn't load the review again", with the reason and "It loads again when your next step
    ends.") and runs again when your next step ends or the sign-in changes again; until then the review's
    calls pick again and its ticks wait. A new sign-in as another account on the same server forgets the first
@@ -158,7 +158,16 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
 6. **The password store** may ask the OS keychain, which can wait on a prompt nobody answers: every read and write
    stops after 10 s (a sign-in's account write aside, step 3) and says "check for a keychain prompt", with no card,
    and is never taken as "not signed in" (that
-   would fall back to gh's or glab's account). The host still lists Review Lens under your
+   would fall back to gh's or glab's account). The repository's remembered account is still asked of gh or glab, by its
+   name (glab's token checked to be its), so another account's sign-in that can't be read never stops it; said when they
+   don't hold it. On a Mac, a keychain that refuses (Deny on its prompt, or left locked) gives an
+   entry with no password, which Review Lens never stores: said the same way, "Your keychain didn't let Review Lens read its sign-in; wait a minute, then refresh to be asked again"
+   (the IDE keeps a refusal for a minute from the last read, measured; Review Lens reads nothing more for that minute, so
+   refreshing or ticking doesn't put off the next prompt). On Linux the IDE
+   gives the same empty entry when a slow lookup found nothing, so there it counts as nothing stored; Windows keeps
+   passwords in the IDE's own encrypted file, with no prompt to refuse. A pair that can't be read before a token is
+   renewed is said as that call's failure, not as the account signed out. A review loaded meanwhile sends nothing: a tick
+   that waits asks again, as for a lost sign-in (step 7). The host still lists Review Lens under your
    authorised apps; revoke it there to end the token at once.
 7. **When the account changes** (the account rule; prototype: "When the account changes"). A click is yours and
    switches; nothing else changes the account in silence. Built so far: the row names the account (step 5), and a

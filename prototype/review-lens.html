@@ -479,6 +479,7 @@ div.cm-row .jump { text-align: left; }
     <label class="chip-btn" title="What happens in the browser after Open: approved, Cancel pressed there, or nobody approves before the code runs out">Browser <select id="opt-device">
       <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option><option value="keychain">approves, keychain slow</option><option value="signedout">approves, Sign out meanwhile</option><option value="notkept">approves, keychain doesn't keep it</option><option value="nocode">never opens: GitHub gives no code</option></select></label>
     <label class="chip-btn" title="With 'Review Lens, git's account': its token was revoked on the host, or unused for 6 months, so renewing it was refused"><input type="checkbox" id="opt-ended"> Review Lens sign-in ended</label>
+    <label class="chip-btn" title="On a Mac, with 'Review Lens, git's account': Deny was clicked on the keychain's prompt, or the keychain is locked, and gh doesn't hold the account. Nothing is signed out"><input type="checkbox" id="opt-refused"> Keychain refuses Review Lens</label>
     <button class="chip-btn" id="opt-reload" title="The account changed during the review, and loading the review again failed">Review doesn't load again</button>
     <button class="chip-btn" id="opt-limited" title="GitLab answers 429: about 30 calls at once hit its per-minute limit">GitLab busy</button>
     <button class="chip-btn" id="opt-webdrafts" title="You wrote 2 comments on GitLab's own page and never submitted them">Drafts from GitLab's page</button>
@@ -1085,8 +1086,11 @@ function repoPop() {
     : item("parent", PARENT_REPO, S.fork === "gone" ? "The fork's parent can't be read" : "The repository this fork was made from", S.fork === "gone") + item("origin", FORK_REPO, "This fork (origin)");
   return `<div class="pop acct-pop" style="width:300px"><div class="pop-label">Pull requests from</div>${rows}${gh}</div>`;
 }
+// Review Lens's own sign-in can't be read (spec/gitlab.md, Signing in, step 6): said, with no card and no other tool asked
+const keychainRefused = () => S.mode !== "review" && S.signed === "rl" && document.getElementById("opt-refused").checked;
 // what the panel shows instead of the PR list until an account is picked
 function signIn() {
+  if (keychainRefused()) return `<div class="detail signin"><p class="fineprint">Your keychain didn't let Review Lens read its sign-in; wait a minute, then refresh to be asked again · showing branches</p></div>`;
   const cancel = `<button class="secondary" data-act="signin-cancel">Cancel</button>`;
   if (S.auth === "gone") return `<div class="detail signin">${lostCard(S.goneAs, S.account, "It was signed out in another window, or its sign-in ended.")}
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
@@ -1181,7 +1185,7 @@ function tool() {
     ${S.mode === "review" ? '<p class="fineprint">Nothing to commit. Review mode is read-only; your parked changes come back when you exit.</p>' : S.dirty ? `<p class="fineprint">Changes on feat/my-work</p>${DIRTY.map(d => `<div class="row" style="padding-left:4px;font:12px var(--mono)">${esc(d)}</div>`).join("")}` : '<p class="fineprint">No changes.</p>'}</div></aside>`;
   if (S.tool === "project") return `<aside class="tool"><div class="tool-head">Project</div><div class="tool-body">${projectTree(S.mode === "review")}</div></aside>`;
   const title = S.mode === "review" ? "Review" : S.panel === "list" ? "Pull requests" : "Pull request";
-  const out = S.mode !== "review" && S.auth !== "in";
+  const out = S.mode !== "review" && S.auth !== "in" || keychainRefused();
   const body = out ? signIn() : (S.mode === "review" ? reviewFiles() : S.panel === "list" ? prList() : prDetail());
   const limit = S.limited ? '<div class="limit fineprint"><span class="spin"></span> GitLab is busy (too many calls this minute): trying again in 12 s</div>' : "";
   return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
@@ -1820,6 +1824,7 @@ document.addEventListener("keydown", e => {
 });
 document.getElementById("opt-dirty").addEventListener("change", e => { S.dirty = e.target.checked; render(); });
 document.getElementById("opt-stuck").addEventListener("change", () => render());
+document.getElementById("opt-refused").addEventListener("change", () => render());
 document.getElementById("opt-reset").addEventListener("click", () => { for (const k in REMEMBERED) delete REMEMBERED[k]; for (const k in SERVER_KIND) delete SERVER_KIND[k]; for (const k in LISTED) delete LISTED[k]; S = resolve(blank()); render(); });
 document.querySelectorAll('input[name="stack"]').forEach(r => r.addEventListener("change", () => { S.stack = stackMode(); stackFresh = true; if (S.scope !== "since") { S.scope = "all"; S.picked = new Set(); } render(); }));
 // the GitLab chips turn the GitLab repository on, as they only happen there
