@@ -34,6 +34,14 @@ class PreviousIndexTest {
         assertEquals("#7 Add CSV export", pr.label)
         assertEquals(null, ReviewTarget.forBranch("origin/feat", "origin/main").ref)
     }
+
+    // the screens say these: a branch was once "the PR" on its own page and in its review
+    @Test fun `a review is called what it is`() {
+        fun words(t: ReviewTarget) = t.called to t.heading
+        assertEquals("PR" to "Pull request", words(ReviewTarget.forPr(7, "t", "h", "origin/main", unit = ReviewUnit.PR)))
+        assertEquals("MR" to "Merge request", words(ReviewTarget.forPr(5, "t", "h", "origin/main", unit = ReviewUnit.MR)))
+        assertEquals("branch" to "Branch", words(ReviewTarget.forBranch("origin/pr-7", "origin/main")))
+    }
 }
 
 class ReviewUnitTest {

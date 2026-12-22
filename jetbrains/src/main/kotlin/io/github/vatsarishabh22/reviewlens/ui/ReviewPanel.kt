@@ -307,7 +307,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun show(card: String) {
         this.card = card
         (cards.layout as CardLayout).show(cards, card)
-        toolWindow.stripeTitle = when (card) { LIST -> "${unit().heading}s"; DETAIL -> unit().heading; else -> "Review" }
+        toolWindow.stripeTitle = when (card) { LIST -> "${unit().heading}s"; DETAIL -> detail.heading; else -> "Review" }
     }
 
     override fun dispose() = Unit
