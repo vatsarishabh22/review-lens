@@ -1235,7 +1235,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test a switch whose pick was made before a sign-in change writes the account and keeps no pick, so the next call picks again`() {
         loadWorking(); ownHolds = false
         val own = Pick(kind.connect(git, "github.com", emptyList(), false, "me").host, account = "me", remembered = "me")
-        val since = ReviewHosts.since()
+        val since = ReviewHosts.forgetCount()
         otherSignsIn(); pump(300)
         ReviewHosts.switchTo(git, own, since)
         assertEquals("the account written, the pick kept", "me null", "${AccountFile(git).login("github.com")} ${ReviewHosts.picked[git.root]?.host}")

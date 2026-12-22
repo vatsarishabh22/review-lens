@@ -137,7 +137,7 @@ fun switchAccount(project: Project, git: GitClient, login: String, from: String?
     background(project, "Switching to $login", {
         var pick: Pick? = null
         var listing: Listing? = null
-        val since = ReviewHosts.since()
+        val since = ReviewHosts.forgetCount()
         val refused = switchSteps(
             // picked on each load: a 401 on Review Lens's own token loads once more on a fresh pick, which tells gone from renewed
             { ReviewTargets(git, { ReviewHosts.pickAs(git, login).also { pick = it } }, remember = { _, _ -> }).list().also { listing = it }.refusal(login)

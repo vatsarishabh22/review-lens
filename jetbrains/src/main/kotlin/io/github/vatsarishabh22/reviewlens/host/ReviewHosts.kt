@@ -151,7 +151,7 @@ object ReviewHosts {
     private var forgets = 0L
 
     /** The count of forgets so far, taken before a pick that is kept later ([switchTo]). */
-    internal fun since(): Long = synchronized(picked) { forgets }
+    internal fun forgetCount(): Long = synchronized(picked) { forgets }
 
     /**
      * [make]'s pick, kept for [git]; made again when picks were forgotten while it was made (a sign-in change, a Sign out),
@@ -160,7 +160,7 @@ object ReviewHosts {
      */
     private fun keep(git: GitClient, make: () -> Pick): Pick {
         while (true) {
-            val since = since()
+            val since = forgetCount()
             val p = make()
             synchronized(picked) { if (forgets == since) { picked[git.root] = p; return p } }
         }
@@ -206,7 +206,7 @@ object ReviewHosts {
      * change meanwhile): then the next call picks again, as the account written. Throws when the pick has no host, so a
      * switch never reports done without a write.
      */
-    fun switchTo(git: GitClient, pick: Pick, since: Long = since()) {
+    fun switchTo(git: GitClient, pick: Pick, since: Long = forgetCount()) {
         val server = pick.host?.server ?: throw CliException("No host to switch on")
         AccountFile(git).remember(server, pick.remembered ?: throw CliException("No account to switch to"))
         // its list read named the account: checked
