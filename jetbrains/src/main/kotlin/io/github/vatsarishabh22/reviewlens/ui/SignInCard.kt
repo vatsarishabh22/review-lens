@@ -43,7 +43,7 @@ class SignInCard(
     private val signIn: (String) -> SignIn? = ReviewHosts::signIn,
     /** A sign-in stored after the project closed: the other windows' reviews hear it, as the panel would have told them. */
     private val heard: (server: String, login: String) -> Unit = { s, l -> ReviewPanel.signInChanged(s, l) },
-    /** A sign-in no card shows any more whose ask for the token failed: the balloon's title and its words. */
+    /** A sign-in no card shows any more whose ask for the code or the token failed: the balloon's title and its words. */
     private val onFailed: (title: String, text: String) -> Unit,
 ) : JPanel(BorderLayout()) {
     private var server: String? = null
@@ -56,13 +56,16 @@ class SignInCard(
     private var atOffer = false
     /** Opened straight at the code ([signInAs], in a review): Cancel hides it, as there is no offer behind it. */
     private var direct = false
-    /** What the card shows: the ask for a code (dropped when the card moves on), or a [Wait]; null for neither. */
+    /** What the card shows: the ask for a code (its code is dropped when the card moves on), or a [Wait]; null for neither. */
     private val waiting = AtomicReference<Any?>(null)
     /** This card's latest sign-in, shown or not: a new one, or Cancel, ends it. EDT only. */
-    private var latest: Wait? = null
+    private var latest: Ask? = null
+
+    /** A sign-in under way, shown or not, until Cancel or a new one on this card ends it. */
+    private open class Ask { @Volatile var cancelled = false }
 
     /** One sign-in from its code to its end, apart from what the card shows: where, how and as whom it was asked. */
-    private class Wait(val server: String, val flow: SignIn, val asked: String?) { @Volatile var cancelled = false }
+    private class Wait(val server: String, val flow: SignIn, val asked: String?) : Ask()
 
     init { isOpaque = false; border = JBUI.Borders.empty(8, 10, 4, 10); isVisible = false }
 
@@ -117,11 +120,15 @@ class SignInCard(
     private fun begin() {
         val flow = flow ?: return
         atOffer = false
-        val mine = Any().also { stop(); waiting.set(it) }
+        val mine = Ask().also { stop(); latest = it; waiting.set(it) }
+        val noCode = "${flow.hostName} gave no sign-in code"
         show(card(line("Asking $hostName for a code…").apply { icon = AnimatedIcon.Default() }))
         ApplicationManager.getApplication().executeOnPooledThread {
             val code = runCatching { flow.code() }
-            later { if (waiting.get() === mine) code.fold({ showCode(flow, it, mine) }, { failed(it.message ?: "$hostName gave no sign-in code") }) }
+            later {
+                if (waiting.get() === mine) code.fold({ showCode(flow, it, mine) }, { failed(it.message ?: noCode) })
+                else if (!mine.cancelled) code.onFailure { onFailed("Couldn't sign in to ${flow.hostName}", "${it.message ?: noCode}, so nothing was kept.") }
+            }
         }
     }
 

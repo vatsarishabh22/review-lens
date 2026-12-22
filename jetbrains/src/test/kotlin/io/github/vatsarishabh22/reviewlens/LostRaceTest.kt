@@ -340,6 +340,14 @@ class LostRaceTest : BasePlatformTestCase() {
             Row("Cancel pressed") { c, _ -> click(c, "Cancel") },
             Row("window closed") { _, g -> g.set(true) },
             Row("a second sign-in on the card") { c, _ -> begin.invoke(c) },
+            // the ask for the code itself fails: the card's own while it shows, else a balloon, once and with its own host
+            Row("the offer changes, the code comes after", ends = "late code") { c, _ -> c.offer("github.com", "me", ReviewUnit.PR) },
+            Row("no code: nothing", ends = "no code") { _, _ -> },
+            Row("no code: a review starts", ends = "no code") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
+            Row("no code: the offer changes", ends = "no code") { c, _ -> c.offer("github.com", "me", ReviewUnit.PR) },
+            Row("no code: window closed", ends = "no code") { c, g -> c.offer(null, null, ReviewUnit.PR); g.set(true) },
+            Row("a second sign-in on the card, no code", ends = "no code") { c, _ -> begin.invoke(c) },
+            Row("GitLab: a review starts, no code", ends = "no code", host = "GitLab") { c, _ -> c.offer(null, null, ReviewUnit.MR) },
             Row("a review starts, approved as another", asked = "alice") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
             Row("a review starts, fails after approval", ends = "fails") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
             Row("a review starts, the code runs out", ends = "runs out") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
@@ -357,7 +365,13 @@ class LostRaceTest : BasePlatformTestCase() {
             // never Review Lens's real store: a fake that ends as the real flow does once the host answers
             val fake = object : SignIn {
                 override val hostName = row.host
-                override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
+                override fun code(): DeviceCode {
+                    val code = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
+                    if (row.ends != "no code" && row.ends != "late code") return code
+                    calls.incrementAndGet(); answer.await(); returned.incrementAndGet()
+                    if (row.ends == "late code") return code
+                    throw CliException("Can't reach ${row.host}")
+                }
                 override fun await(code: DeviceCode, saving: () -> Unit, stopped: () -> Boolean): SignInEnd {
                     val n = calls.incrementAndGet(); answer.await()
                     try {
@@ -372,13 +386,14 @@ class LostRaceTest : BasePlatformTestCase() {
                 card.offer(if (row.host == "GitLab") "gitlab.com" else "github.com", null, if (row.host == "GitLab") ReviewUnit.MR else ReviewUnit.PR, remembered = row.asked)
                 begin.invoke(card)
                 assertTrue("${row.event}: the wait began", waitUntil { calls.get() == 1 })
-                val waits = if (row.event == "a second sign-in on the card") 2 else 1
+                val waits = if (row.event.startsWith("a second sign-in on the card")) 2 else 1
                 row.act(card, gone)
                 assertTrue("${row.event}: every wait began", waitUntil { calls.get() == waits })
                 answer.countDown()
                 // every wait ended, then its landing (queued on the EDT, or a pool thread for a closed window) ran
                 assertTrue("${row.event}: every wait ended", waitUntil { returned.get() == waits })
                 pump(300)
+                assertEquals("${row.event}: a wait began for a code nobody saw", waits, calls.get())
             } finally { io.github.vatsarishabh22.reviewlens.ui.SignInCard.closing = false }
             "${row.event}: ${heard.ifEmpty { listOf("nothing said") }.joinToString()}"
         }
@@ -389,6 +404,13 @@ class LostRaceTest : BasePlatformTestCase() {
             "Cancel pressed: nothing said",
             "window closed: other windows hear other",
             "a second sign-in on the card: said: Signed in to GitHub as second",
+            "the offer changes, the code comes after: nothing said",
+            "no code: nothing: nothing said",
+            "no code: a review starts: said: Couldn't sign in to GitHub: Can't reach GitHub, so nothing was kept.",
+            "no code: the offer changes: said: Couldn't sign in to GitHub: Can't reach GitHub, so nothing was kept.",
+            "no code: window closed: nothing said",
+            "a second sign-in on the card, no code: nothing said",
+            "GitLab: a review starts, no code: said: Couldn't sign in to GitLab: Can't reach GitLab, so nothing was kept.",
             "a review starts, approved as another: said: Signed in to GitHub as other, not alice",
             "a review starts, fails after approval: said: Couldn't sign in to GitHub: GitHub didn't say who signed in (502), so nothing was kept.",
             "a review starts, the code runs out: nothing said",
