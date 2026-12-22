@@ -11,9 +11,11 @@ import com.intellij.ui.RoundedLineBorder
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.WrapLayout
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
 import java.awt.BorderLayout
+import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.datatransfer.StringSelection
 import java.util.concurrent.atomic.AtomicReference
@@ -105,10 +107,9 @@ class SignInCard(
         if (login != null) return show(card(bold("$login isn't signed in"),
             fine("You review ${repository ?: "this repository"} as $login. " + if (ended != null) "$hostName no longer takes Review Lens's token for it: revoked on $server, or unused for 6 months."
                 else "It was signed out in another window, or its sign-in ended."),
-            // one above the other: two buttons naming accounts don't fit side by side (seen in the sandbox)
-            vgap(8), row(primary("Sign in again as $login") { begin() }),
-            *(if (ended != null) arrayOf(vgap(6), row(JButton("Sign out of $ended").apply { isOpaque = false; addActionListener { onSignOut(server!!, ended) } })) else
-                other?.let { o -> arrayOf(vgap(6), row(JButton("Use $o here").apply { isOpaque = false; addActionListener { onUse(o) } })) }.orEmpty())), below)
+            vgap(5), buttons(primary("Sign in again as $login") { begin() },
+                if (ended != null) JButton("Sign out of $ended").apply { isOpaque = false; addActionListener { onSignOut(server!!, ended) } }
+                else other?.let { o -> JButton("Use $o here").apply { isOpaque = false; addActionListener { onUse(o) } } })), below)
         val why = "This repository's origin is on $server. Signed in, Review Lens lists the ${unit.short}s waiting on you and posts your review as you${if (unit.viewedOnHost) ", and syncs Viewed" else ""}."
         show(card(bold("Sign in to $hostName to see ${unit.noun}s"), fine(why), vgap(8), row(primary("Sign in with $hostName") { begin() })), below)
     }
@@ -185,8 +186,7 @@ class SignInCard(
     /** "You signed in as <got>, not <wanted>": sign in again as [wanted], or use [got] on purpose (the switch). */
     private fun mismatch(wanted: String, got: String) = show(card(bold("You signed in as $got, not $wanted"),
         fine("The browser was signed in to $got. You review ${repository ?: "this repository"} as $wanted. Sign in again as $wanted, or use $got on purpose."),
-        vgap(8), row(primary("Sign in again as $wanted") { begin() }),
-        vgap(6), row(JButton("Use $got here").apply { isOpaque = false; addActionListener { onUse(got) } })))
+        vgap(5), buttons(primary("Sign in again as $wanted") { begin() }, JButton("Use $got here").apply { isOpaque = false; addActionListener { onUse(got) } })))
 
     /** The host approved, and the keychain is still asked to keep it (spec step 3): no Cancel, as nothing stops the write now. */
     private fun saving() = show(card(bold("Saving your sign-in"),
@@ -225,6 +225,13 @@ class SignInCard(
 
     companion object {
         @Volatile internal var closing = false
+
+        /** Buttons side by side, the next line taking what the panel is too narrow for (prototype: .btns): two naming accounts often don't fit. */
+        internal fun buttons(vararg all: JButton?) = JPanel(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
+            isOpaque = false
+            // the gaps are each button's own: the layout's would indent the first from the card's text
+            all.filterNotNull().forEach { b -> add(JPanel(BorderLayout()).apply { isOpaque = false; border = JBUI.Borders.empty(3, 0, 3, 8); add(b) }) }
+        }
 
         /** The account the card asked for when the browser approved [got] instead (case aside); null when it asked for none or got it. */
         internal fun mismatched(wanted: String?, got: String): String? = wanted?.takeUnless { it.equals(got, ignoreCase = true) }

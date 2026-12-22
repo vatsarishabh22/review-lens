@@ -139,6 +139,21 @@ class SwitchTest {
     }
 
     @Test
+    fun `a card's two buttons share a line where they fit, and wrap whole where they don't`() {
+        fun button() = javax.swing.JButton("b").apply { preferredSize = java.awt.Dimension(150, 28) }
+        val row = io.github.vatsarishabh22.reviewlens.ui.SignInCard.buttons(button(), null, button())
+        val card = javax.swing.JPanel(java.awt.BorderLayout()).apply { add(row, java.awt.BorderLayout.NORTH) }
+        fun layAll(c: java.awt.Container) { c.doLayout(); c.components.filterIsInstance<java.awt.Container>().forEach(::layAll) }
+        // the panel dragged narrower, then wide again: the second line is given its height, so no button is cut
+        val seen = listOf(400, 250, 400).map { width ->
+            repeat(2) { card.setSize(width, 200); row.invalidate(); layAll(card) }
+            val (first, second) = row.components.toList()
+            listOf(first.x, first.y == second.y, second.x + second.width <= width && second.y + second.height <= row.height)
+        }
+        assertEquals(listOf(listOf(0, true, true), listOf(0, false, true), listOf(0, true, true)), seen)
+    }
+
+    @Test
     fun `the row names the account in use, says when it switches, and hides with none`() {
         val row = AccountRow({ _, _ -> }, {}, {}, { false }) { false }
         row.show(InUse("github.com", "me", null, emptyList()))
