@@ -97,6 +97,7 @@ Tests
 Calls made dynamically may not show
 ```
 
+- The heading names what is under review: `Outside this PR`, `Outside this MR`, or `Outside this branch`.
 - Each place: path and line, then **the reference line and the line after it**, the reference highlighted.
 - `↗` opens the place in the editor (read-only, it's the review checkout), with the reference selected.
 - The last line appears **once per review**, in the first peek unfolded on a file in a language where the IDE can

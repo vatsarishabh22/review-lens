@@ -397,7 +397,7 @@ div.cm-row .jump { text-align: left; }
 .rules table.events td { font-size: 12px; }
 .acct-btn.lost { color: var(--warn, #b26a00); background: color-mix(in srgb, #f0a020 14%, transparent); }
 .acct-btn.just { background: color-mix(in srgb, var(--accent) 18%, transparent); transition: background 1s; }
-.rb:disabled { opacity: .5; cursor: default; }
+.rb:disabled, .scope-btn:disabled { opacity: .5; cursor: default; }
 .paused-signin .detail.signin { padding: 0 10px; }
 .acct-pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 .signin { padding-top: 10px; }
@@ -1178,11 +1178,12 @@ function tool() {
   return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
 }
 // Finish review and Exit, as the review bar and the Review panel both show them
+const underWay = () => ({ posting: "Posting…", exiting: "Exiting…" })[S.busy]; // why a greyed button is greyed, on hover
 function endButtons(at) {
   const pend = pendingCount(), bar = at === "bar";
-  const finish = `<button class="${bar ? "rb strong" : "primary"}" data-act="pop" data-pop="submit" data-at="${at}" ${S.busy ? "disabled" : ""}>Finish review ${pend ? `<span class="count-pill">${pend}</span>` : ""}</button>`;
+  const finish = `<button class="${bar ? "rb strong" : "primary"}" data-act="pop" data-pop="submit" data-at="${at}" ${S.busy ? `disabled title="${underWay()}"` : ""}>Finish review ${pend ? `<span class="count-pill">${pend}</span>` : ""}</button>`;
   const exit = S.busy === "exiting" ? `<button class="${bar ? "rb" : "secondary"} busy" disabled><span class="spin"></span> Exiting…</button>`
-    : `<button class="${bar ? "rb" : "secondary"}" data-act="exit" title="Back to feat/my-work" ${S.busy ? "disabled" : ""}>${bar ? I.exit + " " : ""}Exit</button>`;
+    : `<button class="${bar ? "rb" : "secondary"}" data-act="exit" title="${underWay() || "Back to feat/my-work"}" ${S.busy ? "disabled" : ""}>${bar ? I.exit + " " : ""}Exit</button>`;
   return finish + exit;
 }
 function reviewbar() {
@@ -1190,7 +1191,7 @@ function reviewbar() {
   if (S.mode !== "review" || !S.tabs.length) return "";
   return `<div class="reviewbar ${S.flash ? "flash" : ""}" id="reviewbar">
     <span class="what">Reviewing #148</span>
-    <button class="scope-btn" data-act="pop" data-pop="scope">${scopeLabel()} ${I.down}</button>
+    <button class="scope-btn" data-act="pop" data-pop="scope" ${S.busy ? `disabled title="${underWay()}"` : ""}>${scopeLabel()} ${I.down}</button>
     <span class="readonly">${I.lock} ${S.flash ? "Read-only while reviewing. Exit review to edit." : "Read-only"}</span>
     <span class="grow"></span>
     <button class="rb" data-act="prev">${I.back} Prev</button>
