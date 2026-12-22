@@ -134,18 +134,19 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         val v = verdict()
         val slot = threads.slot
         val idle = service.ending == null
+        val busy = greyedBy(service.ending, "Finish review")
         val posting = service.ending == ReviewService.Ending.POSTING
         // a review started on the host's website is adopted, and a held one is said in place of "will be posted"
         val said = finishWords(v, outbox, slot?.started ?: 0, slot?.held(outbox, scopeEnd), waiting, viewed, service.changes.size, host)
         choices.forEach { (c, radio) ->
-            radio.toolTipText = choiceLock(c, markLocked, slot) // why it is greyed, on hover
-            radio.isEnabled = radio.toolTipText == null && idle
+            radio.toolTipText = choiceLock(c, markLocked, slot) ?: busy // why it is greyed, on hover
+            radio.isEnabled = radio.toolTipText == null
         }
         // the review's sign-in is lost: Submit asks for it (prototype: submitPop); Mark as reviewed posts nothing, so goes on
         val signIn = service.lost?.takeIf { v != null }
         val blocker = submitBlocker(v, markLocked, slot, checked, summary.text, outbox, scopeEnd, host).takeIf { signIn == null }
         submit.isEnabled = blocker == null && idle
-        submit.toolTipText = blocker // a greyed-out Submit says why on hover
+        submit.toolTipText = blocker ?: busy // a greyed-out Submit says why on hover
         submit.text = if (posting) ReviewService.Ending.POSTING.busy else signIn?.let { "Sign in as ${it.login} to submit" } ?: said.submit
         submit.icon = if (posting) AnimatedIcon.Default.INSTANCE else null
         cancel.isEnabled = !posting

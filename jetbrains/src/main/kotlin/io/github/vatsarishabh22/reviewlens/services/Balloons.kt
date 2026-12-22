@@ -26,6 +26,11 @@ internal fun sayBusy(project: Project, busy: ReviewService.Ending, step: String)
 /** The refused click's notice: about the review's busy step, so it goes when the review ends. */
 internal fun busyNotice(busy: ReviewService.Ending, step: String) = ReviewNotice(busy.busy, "$step is back once that's done.", NotificationType.INFORMATION)
 
+/** Why [step]'s button is greyed, on hover; null when nothing holds the review. Posting and exiting end it, so nothing is "back" after them. */
+fun greyedBy(busy: ReviewService.Ending?, step: String): String? = busy?.let {
+    if (it == ReviewService.Ending.POSTING || it == ReviewService.Ending.EXITING) it.busy else "${it.busy} $step is back once that's done."
+}
+
 /** A notice about the review under way ("Can't reach GitHub…", a refused click while busy): stale once the review ends, so Exit expires it. */
 class ReviewNotice(title: String, content: String, type: NotificationType) : Notification(TITLE, title, content, type)
 

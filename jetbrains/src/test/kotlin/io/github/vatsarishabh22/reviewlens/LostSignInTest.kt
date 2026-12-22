@@ -237,6 +237,10 @@ class LostSignInTest {
         assertEquals(listOf("Reviewing… (Exit) -> expires", "All files viewed (Finish) -> expires", "Signed out / handover / signed in -> stays",
             "Review next (other action) -> stays", "another plugin's Exit -> stays", "Checking your sign-in… (a refused click) -> expires", "Can't reach GitHub -> expires"), rows)
     }
+
+    @Test fun `a greyed button says what holds the review`() = assertEquals(listOf(null, "Loading… Exit is back once that's done.", "Switching… Exit is back once that's done.",
+        "Posting…", "Exiting…", "Switching account… Exit is back once that's done.", "Checking your sign-in… Exit is back once that's done."),
+        (listOf(null) + ReviewService.Ending.entries).map { io.github.vatsarishabh22.reviewlens.services.greyedBy(it, "Exit") })
     @Test
     fun `a forgotten GitLab pick keeps its words, so the panel never says pull requests while it picks again`() {
         val git = GitClient(Files.createTempDirectory("rl-words"))

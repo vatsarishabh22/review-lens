@@ -63,7 +63,8 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
         val what = JBLabel("Reviewing ${meta.target.ref ?: meta.target.label}").apply {
             font = JBFont.label().asBold(); foreground = ReviewColors.reviewFg
         }
-        val scope = flat(meta.scopeLabel, AllIcons.General.ArrowDown, iconRight = true) { scopeMenu(project, meta, it) }.apply { isEnabled = service.ending == null }
+        val scope = flat(meta.scopeLabel, AllIcons.General.ArrowDown, iconRight = true) { scopeMenu(project, meta, it) }
+            .apply { isEnabled = service.ending == null; toolTipText = greyedBy(service.ending, "Re-scope") }
         val lock = JBLabel(if (ReadOnlyFlash.of(project).on) "Read-only while reviewing. Exit review to edit." else "Read-only", AllIcons.Diff.Lock, SwingConstants.LEFT)
             .apply { font = JBFont.small(); foreground = ReviewColors.reviewFg }
         val prev = flat("Prev", AllIcons.Actions.Back) { service.previous(change?.path)?.let { openChange(project, it) } }

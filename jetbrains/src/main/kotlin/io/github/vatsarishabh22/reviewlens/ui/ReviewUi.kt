@@ -380,6 +380,7 @@ fun finishButton(project: Project): JButton? {
         isOpaque = false; isFocusable = false
         horizontalTextPosition = SwingConstants.LEFT
         isEnabled = service.ending == null
+        toolTipText = greyedBy(service.ending, "Finish review")
         addActionListener { showFinishReview(project, this) }
     }
 }
@@ -389,7 +390,7 @@ fun exitButton(project: Project, icon: Icon? = null): JButton {
     val service = ReviewService.of(project)
     val exiting = service.ending == ReviewService.Ending.EXITING
     return JButton(if (exiting) ReviewService.Ending.EXITING.busy else "Exit", if (exiting) AnimatedIcon.Default.INSTANCE else icon).apply {
-        toolTipText = "Back to ${service.active?.originalRef}"
+        toolTipText = greyedBy(service.ending, "Exit") ?: "Back to ${service.active?.originalRef}"
         isEnabled = service.ending == null
         addActionListener { exitReview(project) }
     }
