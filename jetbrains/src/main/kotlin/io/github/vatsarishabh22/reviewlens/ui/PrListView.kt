@@ -52,9 +52,9 @@ class PrListView(
     private var counts: Map<String, Int> = emptyMap()
     /** Each stack card's scroll, by its bottom PR, kept while the same listing is drawn again (search, counts arriving). */
     private var scrolled: Map<Int, Int> = emptyMap()
-    /** Branches stand in when the host could not list PRs (no account for it, offline, not a GitHub repo): say so. */
-    private val fallbackNote = mutedLabel("").apply {
-        border = JBUI.Borders.empty(0, 12, 4, 12); isVisible = false
+    /** Branches stand in when the host could not list PRs (no account for it, offline, not a GitHub repo): say so, whole, as it ends with what to do. */
+    private val fallbackNote = wrappingText("", JBFont.small()).apply {
+        foreground = ReviewColors.muted; border = JBUI.Borders.empty(0, 12, 4, 12); isVisible = false
     }
     /** In a fork: which repository is listed, and its switch (spec/README.md, Forks). */
     private val repoWhat = mutedLabel()
@@ -128,7 +128,6 @@ class PrListView(
         // the card says why branches stand in; a reason it doesn't carry (an old gh) still shows
         fallbackNote.isVisible = listing.branchesOnly && (listing.signIn == null || listing.why != null)
         fallbackNote.text = "${listing.why ?: "Couldn't get ${unit.noun}s from ${listing.hostName}"} · showing branches"
-        fallbackNote.toolTipText = fallbackNote.text // GitHub's reason can be longer than the panel is wide
         empty.text = if (listing.branchesOnly) "No branches to review" else "No open ${unit.noun}s"
         rebuild()
     }
