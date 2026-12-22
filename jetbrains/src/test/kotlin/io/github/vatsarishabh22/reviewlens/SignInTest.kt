@@ -766,6 +766,31 @@ class SignInTest {
         } finally { inner.release.countDown() }
     }
 
+    @Test(timeout = 30_000)
+    fun `a Sign out while a sign-in again as the same account waits on the keychain wins, both said, nothing left half`() {
+        val rows = listOf(true, false).map { inTime ->
+            val s = "again-$inTime.test"
+            val inner = LateVault("account $s").apply { map["account $s"] = "me"; map["token $s me"] = """{"access":"m","refresh":"rm"}""" }
+            val a = late(inner)
+            try {
+                val signIn = java.util.concurrent.CompletableFuture.supplyAsync { runCatching { a.save(s, "me", Tokens("m2", "rm2")) }.fold({ "signed in" }, { it.message }) }
+                Thread.sleep(300) // the sign-in's account write is waited for
+                val out = java.util.concurrent.CompletableFuture.supplyAsync { runCatching { a.signOut(s, "me") }.fold({ "signed out $it, account then ${synchronized(inner.map) { inner.map["account $s"] }}" }, { "failed" }) }
+                // the keychain answers while the Sign out still waits on it, or after it gave up
+                // once the Sign out dropped the pair it holds the store's lock and waits on the keychain
+                if (inTime) { while (synchronized(inner.map) { inner.map.containsKey("token $s me") }) Thread.sleep(5); inner.release.countDown() } else Thread.sleep(400)
+                inner.release.countDown()
+                val said = "Sign out ${out.get(5, TimeUnit.SECONDS)}, sign-in ${signIn.get(5, TimeUnit.SECONDS)}"
+                "${if (inTime) "in time" else "late"}: $said; account ${synchronized(inner.map) { inner.map["account $s"] }}, pairs ${synchronized(inner.map) { inner.map.keys.filter { it.startsWith("token") }.size }}"
+            } finally { inner.release.countDown() }
+        }
+        val lost = "Signed out while this sign-in was being saved"
+        assertEquals(listOf(
+            "in time: Sign out signed out true, account then null, sign-in $lost; account null, pairs 0",
+            "late: Sign out failed, sign-in $lost; account null, pairs 0",
+        ).joinToString("\n"), rows.joinToString("\n"))
+    }
+
     @Test(timeout = 20_000)
     fun `a keychain that never keeps the account ends the sign-in failed, said, never asked forever`() {
         val inner = LateVault("account drop.test", drops = true)

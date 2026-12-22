@@ -98,7 +98,13 @@ class Accounts(private val vault: Vault) {
                 // a timed-out write keeps going, and asking again waits on it (BoundedVault); read back, as the call joined may
                 // be another's (a Sign out still writing); any other failure is said
                 vault.set("account $server", kept)
-                if (account(server) == kept) {
+                val made = synchronized(lockOf(server)) {
+                    // a Sign out that dropped this pair meanwhile wins (its forget of the account may have joined this write):
+                    // finished here, said
+                    if (tokens(server, kept) == null) { vault.set("account $server", null); throw CliException("Signed out while this sign-in was being saved") }
+                    account(server) == kept
+                }
+                if (made) {
                     // a forget that fails leaves the sign-in made
                     before?.takeIf { it != kept }?.let { runCatching { drop(server, it) }.onFailure { e -> logger<Accounts>().info("the account before not forgotten", e) } }
                     return
@@ -129,7 +135,11 @@ class Accounts(private val vault: Vault) {
 
     /** Forgets [login] on [server], only while it is still the server's account: a stale menu never signs out another. */
     fun signOut(server: String, login: String): Boolean = synchronized(lockOf(server)) {
-        account(server)?.takeIf { it.equals(login, ignoreCase = true) }?.also { drop(server, it); vault.set("account $server", null) } != null
+        account(server)?.takeIf { it.equals(login, ignoreCase = true) }?.also {
+            drop(server, it); vault.set("account $server", null)
+            // the forget may have joined a sign-in's write of the same account still on its way (BoundedVault): asked again
+            if (account(server) == it) vault.set("account $server", null)
+        } != null
     }
 
     private fun write(server: String, login: String, tokens: Tokens) =
