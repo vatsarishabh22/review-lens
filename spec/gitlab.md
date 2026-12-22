@@ -209,7 +209,10 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
      token --user <login>`; exact case, measured), so `gh auth switch` changes nothing.
    - **A lost sign-in never stops reading.** The account in use loses its sign-in when the host refuses its token (401)
      and no renewal replaces it, mid-review too: the next call picks the account again rather than reusing the refused
-     one. When another tool holds the same login (gh asked by that login, never its active account; glab's when its
+     one. When gh or glab still hands back the refused token, the host is asked once more whose it is (its `user` read):
+     refused there too, the token is dead and never picked again while the IDE runs; one the host still names, or couldn't be
+     asked about, may be picked again, as a 401 can be the host's mistake, or refuse the call and not the token.
+     When another tool holds the same login (gh asked by that login, never its active account; glab's when its
      `user` read names it), that one goes on, said once per server and account in the IDE, and again only after that
      account signs in again. When nothing holds it, reading, ticking and drafting go on; ticks wait (said once, until signed in again or the review ends;
      on a merge request they stay on the laptop, as always, and the notice says so); a tool that couldn't be asked (a prompt nobody
