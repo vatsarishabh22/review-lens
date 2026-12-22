@@ -32,9 +32,6 @@ class TokenAccount(private val tool: String, private val hostName: String, priva
     /** Whether the host answered [token] 401 when asked whose it is: a pick made again never takes it (spec step 7). */
     fun dead(token: String) = "$tool $host ${keyOf(token)}" in dead
 
-    /** Marks [token] dead with no read: GitHub answers 401 only for a token it doesn't take, never to refuse a call. */
-    fun refuse(token: String) { dead += "$tool $host ${keyOf(token)}" }
-
     companion object {
         /** Each tool and host's last token checked (by [keyOf], never the token) and its account: one pair, kept until another is checked. */
         private val checked = ConcurrentHashMap<String, Pair<String, String>>()

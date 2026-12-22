@@ -168,10 +168,13 @@ class GhToken(git: GitClient, private val host: String, private val login: Strin
     override fun token(timeoutMs: Int): String? = read(timeoutMs, refused = null)
 
     /**
-     * gh's token now: a new sign-in meanwhile replaces the refused one (the transport drops it when it's the same). With
-     * none, the refused one is dead, so a pick made again never takes it (spec step 7); GitHub isn't asked again.
+     * gh's token now: a new sign-in meanwhile replaces the refused one. With none, GitHub is asked once whose the refused
+     * one is, in the time left: only one it refuses there too is dead, never taken by a pick made again (spec step 7).
      */
-    override fun renewed(refused: String, timeoutMs: Int): String? = read(timeoutMs, refused) ?: null.also { account.refuse(refused) }
+    override fun renewed(refused: String, timeoutMs: Int): String? {
+        val until = now() + minOf(timeoutMs, 10_000)
+        return read(timeoutMs, refused) ?: null.also { runCatching { account.of(refused, (until - now()).toInt(), fresh = true) } }
+    }
 
     private fun read(timeoutMs: Int, refused: String?): String? {
         val ms = minOf(timeoutMs, 10_000)

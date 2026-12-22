@@ -133,17 +133,29 @@ class ReviewHostTest {
     }
 
     @Test
-    fun `a token GitHub refused with no replacement is never picked again, by name or plain`() {
+    fun `gh's token refused once is dead only when GitHub, asked whose it is, refuses that too, by name or plain`() {
         val git = GitClient(Files.createTempDirectory("review-lens-dead"))
-        var checks = 0
-        fun gh(named: String, plain: String) = GhToken(git, "github.com", "Vats", { args, _ -> if ("--user" in args) named else plain }, { _, _ -> checks++; "Vats" })
-        assertEquals("gh still holds the refused token: no replacement", null, gh("tok-gone", "tok-gone").renewed("tok-gone", 30_000))
-        assertEquals("the pick made again: gh's by-name token is the dead one, so none (the card), GitHub not asked", listOf(null, 0),
-            listOf(gh("tok-gone", "tok-gone").token(30_000), checks))
-        assertEquals("a new sign-in in gh since: its token", "tok-new", gh("tok-new", "tok-new").token(30_000))
-        // nothing remembered, no own sign-in: gh's token asked with no login to check it by is dead all the same
-        val plain = { GhToken(git, "github.com", null, { _, _ -> "tok-plain-gone" }, { _, _ -> checks++; "Vats" }) }
-        assertEquals(listOf(null, null), listOf(plain().renewed("tok-plain-gone", 30_000), plain().token(30_000)))
+        val alive = { "Vats" }
+        val revoked = { throw CliException("Bad credentials", refused = true) }
+        val unsure = { throw CliException("API rate limit exceeded") }
+        // a call answered 401 while gh still holds the same token, then the pick made again: its token, and how often GitHub was asked
+        fun after401(login: String?, whose: () -> String?, ms: Int = 30_000, ghMs: Long = 0): Pair<String?, Int> {
+            val host = "github${System.nanoTime()}.example.com"
+            var asks = 0
+            fun gh() = GhToken(git, host, login, { _, _ -> Thread.sleep(ghMs); "tok" }, { _, _ -> asks++; whose() })
+            assertNull("the same token is no replacement", gh().renewed("tok", ms))
+            return gh().token(30_000) to asks
+        }
+        for (login in listOf("Vats", null)) assertEquals("$login: a 401 by mistake, revoked, GitHub couldn't say", listOf("tok" to 1, null to 1, "tok" to 1),
+            listOf(after401(login, alive), after401(login, revoked), after401(login, unsure)))
+        assertEquals("no time left to ask: not dead", "tok" to 0, after401(null, revoked, ms = 20, ghMs = 60))
+        // a plain token checked and kept, then revoked: GitHub is asked again, never answered from what was kept
+        val host = "github${System.nanoTime()}.example.com"
+        var asks = 0
+        fun kept(token: String = "tok") = GhToken(git, host, "Vats", { args, _ -> if ("--user" in args) throw CliException("unknown flag: --user") else token }, { t, _ -> if (t == "tok" && asks++ > 0) revoked() else "Vats" })
+        assertEquals(listOf("tok", null, null), listOf(kept().token(30_000), kept().renewed("tok", 30_000), kept().token(30_000)))
+        assertEquals("asked when checked, and once after the 401", 2, asks)
+        assertEquals("a new sign-in in gh since: its token", "tok-new", kept("tok-new").token(30_000))
     }
 
     @Test
@@ -246,9 +258,9 @@ class ReviewHostTest {
         assertEquals("renewal: gh's by-name token is the refused one, so the plain token, checked",
             "tok-h", gh("Vats", named = "tok-dead", plain = "tok-h", whose = { "Vats" }).renewed("tok-dead", 30_000))
         checks = 0
-        assertNull("renewal: the plain token is the refused one too, so none, GitHub not asked",
+        assertNull("renewal: the plain token is the refused one too, so none, GitHub asked once whose it is",
             gh("Vats", "unknown flag: --user", plain = "tok-dead2", whose = { "Vats" }).renewed("tok-dead2", 30_000))
-        assertEquals(0, checks)
+        assertEquals(1, checks)
         asked.clear()
         assertEquals("no login: gh's active account, as before", "tok-i", gh(null, plain = "tok-i").token(30_000))
         assertEquals("its whole limit, no rounding", listOf("auth", "token", "--hostname", "github.com") to 10_000, asked.single())
