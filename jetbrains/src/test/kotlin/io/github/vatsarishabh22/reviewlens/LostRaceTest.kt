@@ -4,6 +4,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
+import io.github.vatsarishabh22.reviewlens.services.Busy
 import io.github.vatsarishabh22.reviewlens.services.ReviewService
 import io.github.vatsarishabh22.reviewlens.ui.exitReview
 import java.nio.file.Files
@@ -177,6 +178,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val threads = io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project)
         var drained = false
         try {
+            holds.forEach(service.busy::release) // one left held would fail every test after it; one already freed is left alone
             // the light project's services outlive the test: owed loads and writes run out, then the review ends, so the next starts clean
             drained = waitUntil { service.busy.ending == null && !service.owing && threads.pending.isEmpty() }
             runCatching { ReviewLifecycle(git).exit() }
@@ -194,8 +196,12 @@ class LostRaceTest : BasePlatformTestCase() {
 
     private val service get() = ReviewService.of(project)
 
+    /** The busy state claimed by the test: [tearDown] frees what a test that failed midway still holds. */
+    private fun hold(ending: ReviewService.Ending) = service.busy.claim(ending)!!.also { holds += it }
+    private val holds = java.util.concurrent.CopyOnWriteArrayList<Busy.Claim>()
+
     /** A load as [ending] claims it, run whole. */
-    private fun load(ending: ReviewService.Ending = ReviewService.Ending.LOADING) = service.busy.claim(ending)!!.let { service.reload(it); service.busy.release(it) }
+    private fun load(ending: ReviewService.Ending = ReviewService.Ending.LOADING) = hold(ending).let { service.reload(it); service.busy.release(it) }
 
     /** The review loaded with the account signed out: lost as me. */
     private fun loadLost() {
@@ -226,7 +232,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test A1 - a pick that finds the account working while a step holds the review still recovers it once released`() {
         loadLost()
-        val claim = service.busy.claim(ReviewService.Ending.LOADING)!!
+        val claim = hold(ReviewService.Ending.LOADING)
         working = true
         ReviewHosts.now(git) // a call made under the step (the load's own threads read): it picks, and finds me working
         service.busy.release(claim)
@@ -463,7 +469,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test A1 - a tick that finds the account working while a step holds the review recovers it once released`() {
         loadLost()
-        val claim = service.busy.claim(ReviewService.Ending.LOADING)!!
+        val claim = hold(ReviewService.Ending.LOADING)
         working = true
         picks.set(0)
         tick() // its ask finds me working while the step still holds the review; nothing else happens after
@@ -494,7 +500,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test a write after a sign-in changed while a step holds the review goes on the new sign-in`() {
         loadWorking()
         val loaded = picks.get()
-        val claim = service.busy.claim(ReviewService.Ending.LOADING)!!
+        val claim = hold(ReviewService.Ending.LOADING)
         ReviewService.signInChanged("github.com", "me") // signed in again: its load is owed behind the step
         edit()
         service.busy.release(claim)
@@ -511,7 +517,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test a write while a sign-in's load is owed asks for no second load`() {
         loadWorking()
         val loads = service.loads
-        val claim = service.busy.claim(ReviewService.Ending.LOADING)!!
+        val claim = hold(ReviewService.Ending.LOADING)
         ReviewService.signInChanged("github.com", "me") // its load owed behind the step
         editDone() // picks again for itself: the owed load is the one that loads
         service.busy.release(claim)
@@ -788,7 +794,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test A6 - a sign-out elsewhere while a step holds the review leaves its host's name`() {
         loadWorking()
-        val claim = service.busy.claim(ReviewService.Ending.POSTING)!!
+        val claim = hold(ReviewService.Ending.POSTING)
         try {
             ReviewHosts.picked.remove(git.root) // the cache holds no pick (another window signed out, nothing listed since): it names no host
             assertEquals("GitHub", service.hostName)
@@ -820,7 +826,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test A3 - your Sign out during a load that picked before it stays yours`() {
         loadWorking()
         readGate = java.util.concurrent.CountDownLatch(1)
-        val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+        val claim = hold(ReviewService.Ending.SWITCHING)
         val load = com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread { service.reload(claim) } // a re-scope's load
         assertTrue("the load's read is out", readEntered.waited())
         working = false // signed out: the token is gone, and gh holds no other sign-in of me
@@ -885,7 +891,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val rows = listOf("a tick during the step", "the step's own load").map { row ->
             loadWorking()
             sent.clear()
-            val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+            val claim = hold(ReviewService.Ending.SWITCHING)
             try {
                 working = false
                 signOutHere()
@@ -904,7 +910,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val viewed = io.github.vatsarishabh22.reviewlens.services.HostViewed.of(project)
         val redrawn = java.util.concurrent.atomic.AtomicInteger()
         service.onChanged(testRootDisposable) { redrawn.incrementAndGet() }
-        val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+        val claim = hold(ReviewService.Ending.SWITCHING)
         try {
             val before = "${viewed.status.text("GitHub")}"
             pump(300); val drawn = redrawn.get()
@@ -917,7 +923,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test your Sign out while a step holds the review keeps the tick for gh's same login, sent once by its load`() {
         loadWorking()
         sent.clear()
-        val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+        val claim = hold(ReviewService.Ending.SWITCHING)
         try {
             signOutHere() // gh still holds me: the owed load goes on as it
             tick()
@@ -933,7 +939,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test a step's load answers as its pick unless a Sign out's load is owed`() {
         val rows = listOf("a write that picked again", "a sign-in change", "a Sign out in another window").map { row ->
             loadWorking()
-            val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+            val claim = hold(ReviewService.Ending.SWITCHING)
             try {
                 if (row == "a write that picked again") { refused += picks.get(); editDone() } // asks only to recover
                 else if (row == "a sign-in change") ReviewService.signInChanged("github.com", "me")
@@ -996,7 +1002,7 @@ class LostRaceTest : BasePlatformTestCase() {
         if (readFailedAtLoad) { readTimesOut = true; load(ReviewService.Ending.SWITCHING); readTimesOut = false }
         if (tickOffline) tick() // queued: no answer to send it under
         val old = picks.get(); viewedBy += old; sentOn.clear()
-        val claim = service.busy.claim(ReviewService.Ending.ACCOUNT)!!
+        val claim = hold(ReviewService.Ending.ACCOUNT)
         try {
             during()
             service.carry(claim, git, mapOf(target.key to "f".repeat(40))) // the pull request moved past the scope
@@ -1099,7 +1105,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test another account's sign-in while a step holds the review sends nothing on the replaced token`() {
         val old = ownLoaded(); ghHolds = false
-        val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+        val claim = hold(ReviewService.Ending.SWITCHING)
         try { otherSignsIn(); tick(); editDone(); service.reload(claim); tick() } finally { service.busy.release(claim) }
         assertTrue(waitUntil { service.busy.ending == null && service.lost != null })
         pump(500)
@@ -1275,7 +1281,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test the re-scope menu opens while nothing or a sign-in's load holds the review, never under Finish, Exit or another step`() {
         loadWorking()
         val rows = listOf(null, ReviewService.Ending.SIGN_IN, ReviewService.Ending.POSTING, ReviewService.Ending.EXITING, ReviewService.Ending.SWITCHING, ReviewService.Ending.ACCOUNT).map { e ->
-            val c = e?.let { service.busy.claim(it)!! }
+            val c = e?.let { hold(it) }
             try { "$e=${service.rescopes(target.key)}" } finally { c?.let(service.busy::release) }
         }
         assertEquals("null=true SIGN_IN=true POSTING=false EXITING=false SWITCHING=false ACCOUNT=false another=false",
@@ -1346,7 +1352,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test your Sign out whose keychain timed out while a step holds the review sends nothing on the removed token`() {
         val old = ownLoaded(); ghHolds = false
-        val claim = service.busy.claim(ReviewService.Ending.SWITCHING)!!
+        val claim = hold(ReviewService.Ending.SWITCHING)
         try { signOutTimesOut(pairGone = true); tick(); editDone(); service.reload(claim); tick() } finally { service.busy.release(claim) }
         assertTrue(waitUntil { service.busy.ending == null && service.lost != null })
         pump(500)
@@ -1496,7 +1502,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test your Sign out owed together with another load stays yours`() {
         loadWorking()
-        val claim = service.busy.claim(ReviewService.Ending.POSTING)!!
+        val claim = hold(ReviewService.Ending.POSTING)
         try {
             working = false
             signOutHere()
