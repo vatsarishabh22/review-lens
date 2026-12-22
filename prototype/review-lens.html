@@ -477,7 +477,7 @@ div.cm-row .jump { text-align: left; }
       <option value="push" selected>can push</option><option value="read">can read</option><option value="none">no access</option></select></label>
     <label class="chip-btn" title="The browser that approves the code, or the token you paste, belongs to example-login"><input type="checkbox" id="opt-wrongbrowser"> Sign-in comes back as example-login</label>
     <label class="chip-btn" title="What happens in the browser after Open: approved, Cancel pressed there, or nobody approves before the code runs out">Browser <select id="opt-device">
-      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option><option value="keychain">approves, keychain slow</option></select></label>
+      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option><option value="keychain">approves, keychain slow</option><option value="signedout">approves, Sign out meanwhile</option></select></label>
     <label class="chip-btn" title="With 'Review Lens, git's account': its token was revoked on the host, or unused for 6 months, so renewing it was refused"><input type="checkbox" id="opt-ended"> Review Lens sign-in ended</label>
     <button class="chip-btn" id="opt-limited" title="GitLab answers 429: about 30 calls at once hit its per-minute limit">GitLab busy</button>
     <button class="chip-btn" id="opt-webdrafts" title="You wrote 2 comments on GitLab's own page and never submitted them">Drafts from GitLab's page</button>
@@ -1094,6 +1094,10 @@ function signIn() {
       <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
   if (S.ended && S.auth !== "code") return `<div class="detail signin">${lostCard(S.ended, null, `GitHub no longer takes Review Lens's token for it: revoked on github.com, or unused for 6 months.`, `<button class="secondary" data-act="ended-signout">Sign out of ${esc(S.ended)}</button>`)}
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
+  // a Sign out of the same account while the keychain kept the sign-in waiting wins (spec/gitlab.md, Signing in, step 3)
+  if (S.auth === "code" && S.codeEnd === "signedout") return `<div class="detail signin"><div class="card"><b>Couldn't sign in to GitHub</b>
+      <span class="fineprint">Signed out while this sign-in was being saved, so nothing was kept. Approving again takes a new code.</span>
+      <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
   if (S.auth === "code" && S.codeEnd === "expired") return `<div class="detail signin"><div class="card"><b>The code ran out</b>
       <span class="fineprint">Nobody approved it on github.com in 15 minutes. A new code starts the sign-in again.</span>
       <div class="btns"><button class="primary" data-act="signin">Get a new code</button>${cancel}</div></div></div>`;

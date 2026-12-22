@@ -101,7 +101,10 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    it), and never as "couldn't sign in" with the account changing later in silence. The account is read back once
    written, as the keychain may have still been writing another's (a Sign out); one it doesn't keep when asked again
    is said ("couldn't sign in"). Until it lands, only another sign-in to that server waits, its card saying so; a
-   renewal is kept and a Sign out goes ahead (said as step 6 says when the keychain doesn't answer it either). A first
+   renewal is kept and a Sign out goes ahead (said as step 6 says when the keychain doesn't answer it either). A Sign
+   out of the same account meanwhile wins: the sign-in finds its pair gone, forgets the account too and says "Signed out
+   while this sign-in was being saved" ("couldn't sign in"), and the Sign out reads its forget back, as it may have
+   joined the sign-in's write of the account. A first
    account spelled another way (`Octo` for `octo`) keeps the store's spelling.
 4. **Renewal.** A 401 is renewed with the refresh token and the client id alone (200 on
    both, measured). A renewal spends the refresh token: the new pair replaces the old at once, the old access token stops
