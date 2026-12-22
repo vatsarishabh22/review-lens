@@ -115,7 +115,7 @@ class SwitchTest {
     @Test
     fun `a sign-in that came back as another account is still told as that account's, while the card asks about the one wanted`() {
         val heard = mutableListOf<String>()
-        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, l, _ -> heard += "signed in $l" }, { _, _ -> }, {}, { s, l -> heard += "stored $s $l" })
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, l, _ -> heard += "signed in $l" }, { _, _ -> }, {}, { s, l -> heard += "stored $s $l" }, onFailed = { _, _ -> })
         card.offer("github.com", null, ReviewUnit.PR, remembered = "alice", repository = "you/shop")
         val end = SignInEnd.SignedIn("bob")
         card.javaClass.getDeclaredMethod("signedIn", end.javaClass).apply { isAccessible = true }.invoke(card, end)
@@ -125,7 +125,7 @@ class SwitchTest {
 
     @Test
     fun `the lost-account card names the repository listed now, without starting over`() {
-        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> })
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, onFailed = { _, _ -> })
         fun words(c: java.awt.Component): List<String> = when (c) {
             is javax.swing.text.JTextComponent -> listOf(c.text)
             is javax.swing.JLabel -> listOf(c.text)

@@ -1,6 +1,7 @@
 package io.github.vatsarishabh22.reviewlens.ui
 
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
@@ -36,9 +37,9 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private val service = ReviewService.of(project)
     private val cards = JPanel(CardLayout())
     private val accountRow = AccountRow(::signOut, ::use, ::signInHere, { service.isActive }) { service.lost != null }
-    private val listCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::storedAs)
+    private val listCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::storedAs, onFailed = { t, w -> signInFailed(project, t, w) })
     /** The sign-in inside a review whose sign-in is lost (prototype: authCard): the code, never the offer. */
-    private val reviewCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::storedAs)
+    private val reviewCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::storedAs, onFailed = { t, w -> signInFailed(project, t, w) })
     private val list = PrListView(::openDetail, ::loadList, ::listFrom, listCard)
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this, reviewCard)
@@ -68,7 +69,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun refresh() {
         val active = service.isActive
         if (active) {
-            if (wasActive != true) listCard.offer(null, null, unit()) // the list's card stops waiting on a code once a review shows
+            if (wasActive != true) listCard.offer(null, null, unit()) // hidden once a review shows; a sign-in under way goes on (spec step 2)
             // a review has no list read: who it goes as, from its pick, read again after every load (a sign-in lost or back, a switch)
             if (wasActive != true || service.loads != loadsSeen) showReviewer()
             loadsSeen = service.loads
@@ -76,7 +77,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             files.refresh()
             show(FILES)
         } else if (wasActive != false) { // first paint, or the review just ended: back to a fresh list
-            reviewCard.offer(null, null, unit()) // the review's card stops waiting on a code with it (device flow polls ~15 min)
+            reviewCard.offer(null, null, unit()) // hidden with the review; a sign-in under way goes on (spec step 2)
             show(LIST)
             loadList()
         } else detail.busyChanged()
@@ -154,9 +155,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
      * reviews going as it load again ([ReviewService.signInChanged]); [then] hears each load. Its forgets write account.json: off EDT.
      */
     private fun signInChanged(server: String, login: String, then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
-        Handover.ide.clear(server, login)
         // another account's pair forgotten by it: this window's review says what it went on with, as your Sign out of it
-        return ReviewService.signInChanged(server, login, project, { p, out, lost, tool -> if (p == project) signedOutWords(out, tool.takeIf { lost == null },
+        return ReviewPanel.signInChanged(server, login, project, { p, out, lost, tool -> if (p == project) signedOutWords(out, tool.takeIf { lost == null },
             reviewing = service.isActive, service.meta?.target?.unit?.viewedOnHost != false) }, then)
     }
 
@@ -313,6 +313,19 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     override fun dispose() = Unit
 
     companion object {
+        /** A sign-in no card shows any more failed: a warning, as nothing was kept. */
+        internal fun signInFailed(project: Project, title: String, text: String) = notify(project, title, text, NotificationType.WARNING)
+
+        /**
+         * [login] on [server] signed in, from any card, its window open or closed: gh's stand-in for it may be said again after
+         * its next end ([Handover]), and the open reviews hear it ([ReviewService.signInChanged]).
+         */
+        fun signInChanged(server: String, login: String, here: Project? = null, ended: (Project, String, ReviewService.Lost?, String?) -> Unit = { _, _, _, _ -> },
+                          then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
+            Handover.ide.clear(server, login)
+            return ReviewService.signInChanged(server, login, here, ended, then)
+        }
+
         /** The project's Review panel, once its tool window was opened. */
         fun of(project: Project): ReviewPanel? =
             ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.contentManager?.contents?.firstNotNullOfOrNull { it.component as? ReviewPanel }

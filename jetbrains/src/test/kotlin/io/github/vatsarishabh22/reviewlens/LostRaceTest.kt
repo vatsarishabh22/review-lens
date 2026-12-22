@@ -314,12 +314,115 @@ class LostRaceTest : BasePlatformTestCase() {
             override fun await(code: DeviceCode, saving: () -> Unit, stopped: () -> Boolean): SignInEnd { release.await(); return SignInEnd.SignedIn("other") }
         }
         val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ gone.get() }, { _, l, _ -> heard += "panel $l" }, { _, _ -> }, {}, { _, l -> heard += "panel stored $l" },
-            signIn = { fake }, heard = { s, l -> heard += "heard $s $l on ${if (com.intellij.openapi.application.ApplicationManager.getApplication().isDispatchThread) "EDT" else "pool"}" })
+            signIn = { fake }, heard = { s, l -> heard += "heard $s $l on ${if (com.intellij.openapi.application.ApplicationManager.getApplication().isDispatchThread) "EDT" else "pool"}" }, onFailed = { _, _ -> })
         card.offer("github.com", null, ReviewUnit.PR)
         card.javaClass.getDeclaredMethod("begin").apply { isAccessible = true }.invoke(card)
         pump(500) // the code is shown, the wait under way
         gone.set(true); release.countDown(); pump(1500)
         assertEquals(listOf("heard github.com other on pool"), heard)
+    }
+
+    fun `test an approved sign-in outlives what the card shows meanwhile, only Cancel or a new one ends it, said with its own host`() {
+        // the host answers after the event: Review Lens's next ask for the token comes then (spec step 2)
+        class Row(val event: String, val asked: String? = null, val ends: String = "approved", val host: String = "GitHub", val act: (io.github.vatsarishabh22.reviewlens.ui.SignInCard, java.util.concurrent.atomic.AtomicBoolean) -> Unit)
+        fun click(c: java.awt.Container, text: String): Unit = c.components.forEach { if (it is javax.swing.JButton && it.text == text) it.doClick() else if (it is java.awt.Container) click(it, text) }
+        val begin = io.github.vatsarishabh22.reviewlens.ui.SignInCard::class.java.getDeclaredMethod("begin").apply { isAccessible = true }
+        val rows = listOf(
+            Row("nothing") { _, _ -> },
+            Row("a review starts") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
+            Row("the offer changes") { c, _ -> c.offer("github.com", "me", ReviewUnit.PR) },
+            Row("Cancel pressed") { c, _ -> click(c, "Cancel") },
+            Row("window closed") { _, g -> g.set(true) },
+            Row("a second sign-in on the card") { c, _ -> begin.invoke(c) },
+            Row("a review starts, approved as another", asked = "alice") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
+            Row("a review starts, fails after approval", ends = "fails") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
+            Row("a review starts, the code runs out", ends = "runs out") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
+            Row("the IDE closes") { _, _ -> io.github.vatsarishabh22.reviewlens.ui.SignInCard.closing = true },
+            // the same card on gitlab.com: its words name the host its own sign-in reports
+            Row("GitLab: a review starts", host = "GitLab") { c, _ -> c.offer(null, null, ReviewUnit.MR) },
+            Row("GitLab: a review starts, fails after approval", ends = "fails", host = "GitLab") { c, _ -> c.offer(null, null, ReviewUnit.MR) },
+            Row("GitLab: a review starts, the code runs out", ends = "runs out", host = "GitLab") { c, _ -> c.offer(null, null, ReviewUnit.MR) },
+        ).map { row ->
+            val answer = java.util.concurrent.CountDownLatch(1)
+            val gone = java.util.concurrent.atomic.AtomicBoolean()
+            val heard = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            val returned = java.util.concurrent.atomic.AtomicInteger()
+            // never Review Lens's real store: a fake that ends as the real flow does once the host answers
+            val fake = object : SignIn {
+                override val hostName = row.host
+                override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
+                override fun await(code: DeviceCode, saving: () -> Unit, stopped: () -> Boolean): SignInEnd {
+                    val n = calls.incrementAndGet(); answer.await()
+                    try {
+                        if (stopped()) return SignInEnd.Stopped
+                        return when (row.ends) { "fails" -> throw CliException("${row.host} didn't say who signed in (502)"); "runs out" -> SignInEnd.Expired; else -> SignInEnd.SignedIn(if (n == 1) "other" else "second") }
+                    } finally { returned.incrementAndGet() }
+                }
+            }
+            val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ gone.get() }, { _, _, t -> heard += "said: $t" }, { _, _ -> }, {}, { _, l -> heard += "stored as $l" },
+                signIn = { fake }, heard = { _, l -> heard += "other windows hear $l" }, onFailed = { t, w -> heard += "said: $t: $w" })
+            try {
+                card.offer(if (row.host == "GitLab") "gitlab.com" else "github.com", null, if (row.host == "GitLab") ReviewUnit.MR else ReviewUnit.PR, remembered = row.asked)
+                begin.invoke(card)
+                assertTrue("${row.event}: the wait began", waitUntil { calls.get() == 1 })
+                val waits = if (row.event == "a second sign-in on the card") 2 else 1
+                row.act(card, gone)
+                assertTrue("${row.event}: every wait began", waitUntil { calls.get() == waits })
+                answer.countDown()
+                // every wait ended, then its landing (queued on the EDT, or a pool thread for a closed window) ran
+                assertTrue("${row.event}: every wait ended", waitUntil { returned.get() == waits })
+                pump(300)
+            } finally { io.github.vatsarishabh22.reviewlens.ui.SignInCard.closing = false }
+            "${row.event}: ${heard.ifEmpty { listOf("nothing said") }.joinToString()}"
+        }
+        assertEquals(listOf(
+            "nothing: said: Signed in to GitHub as other",
+            "a review starts: said: Signed in to GitHub as other",
+            "the offer changes: said: Signed in to GitHub as other",
+            "Cancel pressed: nothing said",
+            "window closed: other windows hear other",
+            "a second sign-in on the card: said: Signed in to GitHub as second",
+            "a review starts, approved as another: said: Signed in to GitHub as other, not alice",
+            "a review starts, fails after approval: said: Couldn't sign in to GitHub: GitHub didn't say who signed in (502), so nothing was kept.",
+            "a review starts, the code runs out: nothing said",
+            "the IDE closes: nothing said",
+            "GitLab: a review starts: said: Signed in to GitLab as other",
+            "GitLab: a review starts, fails after approval: said: Couldn't sign in to GitLab: GitLab didn't say who signed in (502), so nothing was kept.",
+            "GitLab: a review starts, the code runs out: nothing said",
+        ).joinToString("\n"), rows.joinToString("\n"))
+    }
+
+    fun `test a sign-in stored after its window closed says gh's stand-in again after its next end`() {
+        val key = "review-lens.handover.github.com.other"
+        com.intellij.ide.util.PropertiesComponent.getInstance().setValue(key, "said")
+        val release = java.util.concurrent.CountDownLatch(1)
+        val gone = java.util.concurrent.atomic.AtomicBoolean()
+        val fake = object : SignIn {
+            override val hostName = "GitHub"
+            override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
+            override fun await(code: DeviceCode, saving: () -> Unit, stopped: () -> Boolean): SignInEnd { release.await(); return SignInEnd.SignedIn("other") }
+        }
+        try {
+            val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ gone.get() }, { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, signIn = { fake }, onFailed = { _, _ -> })
+            card.offer("github.com", null, ReviewUnit.PR)
+            card.javaClass.getDeclaredMethod("begin").apply { isAccessible = true }.invoke(card)
+            pump(500)
+            gone.set(true); release.countDown()
+            assertTrue("gh's stand-in to be said again", waitUntil { !com.intellij.ide.util.PropertiesComponent.getInstance().isValueSet(key) })
+        } finally { com.intellij.ide.util.PropertiesComponent.getInstance().unsetValue(key) }
+    }
+
+    fun `test the IDE closing past its last can-exit check stops every sign-in`() {
+        // the listener alone, never the platform's TOPIC: that would run the IDE's own shutdown listeners
+        try { io.github.vatsarishabh22.reviewlens.ui.SignInCard.Closing().appWillBeClosed(false); assertTrue(io.github.vatsarishabh22.reviewlens.ui.SignInCard.closing) }
+        finally { io.github.vatsarishabh22.reviewlens.ui.SignInCard.closing = false }
+    }
+
+    fun `test a sign-in no card shows that failed is said as a warning`() {
+        io.github.vatsarishabh22.reviewlens.ui.ReviewPanel.signInFailed(project, "Couldn't sign in to GitHub", "GitHub didn't say who signed in (502), so nothing was kept.")
+        assertTrue(waitUntil { notes.isNotEmpty() })
+        assertEquals("Couldn't sign in to GitHub ${com.intellij.notification.NotificationType.WARNING}", notes.last().let { "${it.title} ${it.type}" })
     }
 
     fun `test A2 - signing in again after a keychain prompt loads the lost review again`() {

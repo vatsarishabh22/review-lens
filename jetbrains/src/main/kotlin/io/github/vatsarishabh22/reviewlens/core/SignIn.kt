@@ -10,7 +10,7 @@ sealed interface SignInEnd {
     data object Expired : SignInEnd
     /** Cancel was pressed on the host's page. */
     data object Denied : SignInEnd
-    /** Stopped here: Cancel in the card, or the project closed. */
+    /** Stopped here: Cancel in the card, a new sign-in on it, or the IDE closing. */
     data object Stopped : SignInEnd
 }
 

@@ -109,6 +109,10 @@
         <extensionPoint name="impactLanguage" interface="io.github.vatsarishabh22.reviewlens.impact.ImpactLanguage" dynamic="true"/>
     </extensionPoints>
 
+    <applicationListeners>
+        <listener class="io.github.vatsarishabh22.reviewlens.ui.SignInCard$Closing" topic="com.intellij.ide.AppLifecycleListener"/>
+    </applicationListeners>
+
     <extensions defaultExtensionNs="com.intellij">
         <writingAccessProvider implementation="io.github.vatsarishabh22.reviewlens.ui.ReadOnlyGuard"/>
         <toolWindow id="Review" anchor="left" icon="AllIcons.Actions.Preview"
