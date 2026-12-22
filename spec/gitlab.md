@@ -152,7 +152,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    logout` (Review Lens never signs out another tool's account); when the read named nobody or got no answer
    (offline, a 5xx), the remembered account through the tool the pick took, still with that tool's line and never Sign
    out, as no answer says nothing of the account. With none of these, no row. One rule decides it for the list and a
-   review alike.
+   review alike, except a branch's review: it asks the host nothing and posts nothing, so it goes as no account and shows no
+   row, even where the list above it had one; Exit first to switch or sign out.
 6. **The password store** may ask the OS keychain, which can wait on a prompt nobody answers: every read and write
    stops after 10 s (a sign-in's account write aside, step 3) and says "check for a keychain prompt", with no card,
    and is never taken as "not signed in" (that
