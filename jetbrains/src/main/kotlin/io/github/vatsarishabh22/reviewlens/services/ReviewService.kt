@@ -225,9 +225,9 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         // and its calls still picking again; parked unless a sign-in change was owed meanwhile (a call's ask is none), so its
         // own end runs nothing: the next step's end or a sign-in change owed since runs it; said each time, its words once it loads
         if (e != null) synchronized(owed) { parked = (claim to owed.size + all.size).takeIf { owed.all { it.recover } }; owed.addAll(0, all) }
+        val now = lost // this load's own: once released, another step's load may change it before the words are said
         busy.release(claim)
         if (skipped) return
-        val now = lost
         ApplicationManager.getApplication().invokeLater({
             if (e != null) notifyInReview(project, "Couldn't load the review again",
                 "Your account changed, and reading the review ${if (e is CancellationException) "was cancelled" else "failed: ${e.message ?: e.javaClass.simpleName}"}. It loads again when your next step ends.", NotificationType.WARNING)
