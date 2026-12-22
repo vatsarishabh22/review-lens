@@ -86,8 +86,9 @@ data class InUse(val server: String, val login: String, val cli: String?, val he
                  val unanswered: Boolean = false)
 
 /**
- * A token was found but whose it is couldn't be told (the host didn't answer): said, never read as signed out. [timedOut]
- * when no time was left to ask: after a 401 that is no replacement, so the call stays a refusal (HostHttp's renewal).
+ * A token was found but whose it is couldn't be told (the host didn't answer), or the keychain holding it couldn't be
+ * read: said, never read as signed out. [timedOut] when no time was left to ask: after a 401 that is no replacement, so
+ * the call stays a refusal (HostHttp's renewal).
  */
 class UncheckedAccount(message: String, val timedOut: Boolean = false) : RuntimeException(message)
 

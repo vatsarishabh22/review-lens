@@ -1372,6 +1372,24 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("goes on as me's own token, unheard", "true me null lost=null []", "${p?.host != null} ${p?.account} ${p?.cli} lost=${service.lost?.login} $timedOutHeard")
     }
 
+    fun `test your Sign out the keychain refused before anything was removed leaves the review as it was`() {
+        ownLoaded(); val loads = service.loads
+        val threw = runCatching { ReviewService.signedOut(project, "github.com", "me", { throw CliException("Your keychain refused", unsent = true) }) { _, _, _ -> timedOutHeard += "heard" } }.isFailure
+        pump(300); tick(); assertTrue(answered.waited()); pump(300)
+        assertEquals("threw=true loads=0 sent=1 lost=null heard=[]", "threw=$threw loads=${service.loads - loads} sent=${sentOn.size} lost=${service.lost?.login} heard=$timedOutHeard")
+    }
+
+    fun `test a review loaded while the keychain couldn't be read asks again on a tick and sends what waited`() {
+        ownHolds = true; keychain = true; load()
+        assertEquals("no host, not lost", "false null", "${service.account?.host != null} ${service.lost?.login}")
+        tick(); pump(300)
+        assertEquals("still unread, nothing sent", "false 0", "${service.account?.host != null} ${sentOn.size}")
+        keychain = false; working = true
+        tick(); tick()
+        assertTrue("what waited is sent", answered.waited()); assertTrue(waitUntil { service.busy.ending == null && !service.owing })
+        assertEquals("goes on", "true null", "${service.account?.host != null} ${service.lost?.login}")
+    }
+
     fun `test your Sign out whose keychain timed out while a step holds the review sends nothing on the removed token`() {
         val old = ownLoaded(); ghHolds = false
         val claim = hold(ReviewService.Ending.SWITCHING)

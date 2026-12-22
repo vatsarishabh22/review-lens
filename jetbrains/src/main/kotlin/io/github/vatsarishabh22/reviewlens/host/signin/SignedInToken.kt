@@ -7,6 +7,7 @@ import io.github.vatsarishabh22.reviewlens.core.TokenSource
 import io.github.vatsarishabh22.reviewlens.core.UncheckedAccount
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -36,6 +37,8 @@ class SignedInToken(
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             null
+        } catch (e: ExecutionException) { // the keychain refused, or didn't answer: said, never read as signed out (spec step 6)
+            (e.cause as? CliException)?.let { throw UncheckedAccount(it.message.orEmpty()) }
         } catch (e: Exception) {
             null // a timeout too: the renewal goes on and stores, and the next call reads its pair
         }
@@ -95,9 +98,9 @@ fun standInUnasked(e: Exception, none: Pick, why: String?): Pick? = when {
     else -> null
 }?.let { Pick(null, it, remembered = none.remembered, standsIn = none.account, unanswered = true) }
 
-/** [server]'s own account, read from the store (it may ask the OS keychain: off EDT). */
-fun ownAccount(server: String, accounts: Accounts = Accounts.ide): OwnAccount? {
+/** [server]'s own account, null when another is [remembered] (its pair isn't read), from the store (it may ask the OS keychain: off EDT). */
+fun ownAccount(server: String, accounts: Accounts = Accounts.ide, remembered: String? = null): OwnAccount? {
     val app = SignInApp.of(server) ?: return null
-    val login = accounts.account(server) ?: return null
+    val login = accounts.account(server)?.takeIf { remembered == null || it.equals(remembered, ignoreCase = true) } ?: return null
     return OwnAccount(login, accounts.tokens(server, login)?.let { SignedInToken(server, login, DeviceFlow(app, accounts), accounts) })
 }

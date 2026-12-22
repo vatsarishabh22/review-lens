@@ -371,13 +371,14 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     private val asking = AtomicBoolean()
 
     /**
-     * A tick that waits because the review is lost, or its held pick was refused (a load that ended on a 401), asks once,
-     * on its own thread, whether the account works again (gh auth login in a terminal): a pick that answers loads the
-     * review again ([pickAgain]), which sends what waited.
+     * A tick that waits because the review is lost, its held pick was refused (a load that ended on a 401), or that pick
+     * has no host (a keychain or tool that couldn't be asked), asks once, on its own thread, whether the
+     * account works again (gh auth login in a terminal): a pick that answers loads the review again ([pickAgain]), which
+     * sends what waited.
      */
     private fun askIfBack(sent: Map<String, Boolean>) {
         val g = git ?: return
-        if (!asksIfBack(lost, sent, asking.get(), held?.second?.host?.refused == true) || !asking.compareAndSet(false, true)) return
+        if (!asksIfBack(lost, sent, asking.get(), held?.second?.let { it.host?.refused != false } == true) || !asking.compareAndSet(false, true)) return
         ApplicationManager.getApplication().executeOnPooledThread { try { runCatching { pickAgain(g) } } finally { asking.set(false) } }
     }
 
@@ -460,9 +461,10 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
          * Your Sign out of [login] on [server] in [here]'s window, [remove] taking it from the password store, true when the
          * store still held it (spec/gitlab.md, step 5): the cache's picks naming it go, so the list and Start pick again,
          * and every open review going as it loads again (owed while a step holds it), its Viewed answer dropped at once so
-         * no tick goes on the removed token after it, [then] hearing each on EDT. A [remove] that fails partway (the keychain
-         * didn't answer) may have taken the pair already: the reviews load again all the same, unheard, and the failure goes
-         * on to the caller. ponytail: a project still starting or restoring a review (not active yet) keeps its load's
+         * no tick goes on the removed token after it, [then] hearing each on EDT. A [remove] that never began (the
+         * keychain couldn't be read: [CliException.unsent]) took nothing, so no review loads; one that fails partway may
+         * have taken the pair already: the reviews load again all the same, unheard. Either failure goes on to the caller.
+         * ponytail: a project still starting or restoring a review (not active yet) keeps its load's
          * token, removed from the store but not revoked; reload it too if that ever matters. Whether the store held it, and
          * the reviews going as it. Off EDT.
          */
@@ -473,7 +475,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
             remember(reviewsGoingAs(server, login))
             val removed = runCatching(remove)
             val reviews = reviewsGoingAs(server, login) // after the removal: a review that began going as it meanwhile loads again too
-            val done = removed.getOrDefault(true)
+            val done = removed.getOrElse { (it as? CliException)?.unsent != true }
             ReviewHosts.forgetPicksNaming(server, login)
             // this window's load carries the click, so its loss is yours (no "isn't signed in any more") and its end forgets
             // the account, whatever loads ran between; other windows read the loss as elsewhere's
@@ -513,7 +515,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         /** Whether a run of [owed] loads loads the review: nothing owed runs nothing, nor do only calls' asks ([recoverOnly]) while the held pick is [working]. */
         internal fun runsLoad(owed: Int, recoverOnly: Boolean, working: Boolean): Boolean = owed > 0 && !(recoverOnly && working)
 
-        /** Whether a tick asks if the lost account works again: the review [lost], a tick [sent] that waits for it, no ask in flight. */
+        /** Whether a tick asks if the account works again: the review [lost], or its pick [refused] or with no host; a tick [sent] that waits for it, no ask in flight. */
         internal fun asksIfBack(lost: Lost?, sent: Map<String, Boolean>, asking: Boolean, refused: Boolean = false): Boolean =
             (lost != null || refused) && sent.isNotEmpty() && !asking
 

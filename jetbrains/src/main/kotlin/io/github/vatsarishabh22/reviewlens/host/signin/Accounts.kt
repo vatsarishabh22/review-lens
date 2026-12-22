@@ -3,10 +3,12 @@ package io.github.vatsarishabh22.reviewlens.host.signin
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.credentialStore.CredentialAttributes
+import com.intellij.credentialStore.CredentialStore
 import com.intellij.credentialStore.Credentials
 import com.intellij.credentialStore.generateServiceName
 import com.intellij.ide.passwordSafe.PasswordSafe
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.util.SystemInfo
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import io.github.vatsarishabh22.reviewlens.core.waited
 
@@ -49,11 +51,29 @@ class BoundedVault(
     }
 }
 
-/** The IDE's password store (the OS keychain, or the IDE's own encrypted file, as the user set it). */
-object IdeVault : Vault {
+/**
+ * The IDE's password store (the OS keychain, or the IDE's own encrypted file, as the user set it); [store] is a fake in a test.
+ * [certain]: an entry with no password, which is never stored here, is the keychain refusing (Deny, or left locked). Only on a
+ * Mac: on Linux the IDE answers a lookup that found nothing, slowly, the same way; Windows has no keychain to refuse.
+ * A refusal is kept here just over a minute from the first one and not read again meanwhile: the IDE keeps its own a minute
+ * from the last read (measured), so a list refreshed or files ticked more often would never be asked again.
+ */
+class IdeVault(
+    private val store: () -> CredentialStore = { PasswordSafe.instance }, private val certain: Boolean = SystemInfo.isMac,
+    private val now: () -> Long = System::nanoTime,
+) : Vault {
+    private val refusedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private fun at(key: String) = CredentialAttributes(generateServiceName("Review Lens", key))
-    override fun get(key: String): String? = PasswordSafe.instance.getPassword(at(key))
-    override fun set(key: String, value: String?) = PasswordSafe.instance.set(at(key), value?.let { Credentials(null, it) })
+    override fun get(key: String): String? {
+        if (refusedAt[key]?.let { now() - it < 61_000_000_000 } != true) {
+            val entry = store().get(at(key)) ?: return null
+            entry.getPasswordAsString()?.let { return it }
+            if (!certain) return null
+            refusedAt[key] = now()
+        }
+        throw CliException("Your keychain didn't let Review Lens read its sign-in; wait a minute, then refresh to be asked again")
+    }
+    override fun set(key: String, value: String?) = store().set(at(key), value?.let { Credentials(null, it) })
 }
 
 /** An account's token pair; a refresh spends [refresh] once (spec/gitlab.md, Signing in, step 4). */
@@ -139,9 +159,13 @@ class Accounts(private val vault: Vault) {
         (tokens(server, login) == expected).also { if (it) drop(server, login) }
     }
 
-    /** Forgets [login] on [server], only while it is still the server's account: a stale menu never signs out another. */
+    /**
+     * Forgets [login] on [server], only while it is still the server's account: a stale menu never signs out another. A
+     * store that couldn't be read had nothing removed: thrown as [CliException.unsent].
+     */
     fun signOut(server: String, login: String): Boolean = synchronized(lockOf(server)) {
-        account(server)?.takeIf { it.equals(login, ignoreCase = true) }?.also {
+        val now = try { account(server) } catch (e: CliException) { throw CliException(e.message.orEmpty(), timedOut = e.timedOut, unsent = true) }
+        now?.takeIf { it.equals(login, ignoreCase = true) }?.also {
             drop(server, it); vault.set("account $server", null)
             // the forget may have joined a sign-in's write of the same account still on its way (BoundedVault): asked again
             if (account(server) == it) vault.set("account $server", null)
@@ -152,7 +176,7 @@ class Accounts(private val vault: Vault) {
         vault.set("token $server $login", JsonObject().apply { addProperty("access", tokens.access); addProperty("refresh", tokens.refresh) }.toString())
 
     companion object {
-        val ide by lazy { Accounts(BoundedVault(IdeVault)) }
+        val ide by lazy { Accounts(BoundedVault(IdeVault())) }
         /**
          * Every store write on a server, one at a time: a check and its write never straddle a Sign out. Never held across a
          * sign-in's keychain wait (its gate is); per server, so one server's slow keychain write holds no other's.

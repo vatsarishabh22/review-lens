@@ -273,8 +273,8 @@ class LostSignInTest {
     fun `a review on GitLab whose glab holds another account loses the sign-in, naming who glab holds`() {
         val dir = Files.createTempDirectory("rl-gl")
         for (c in listOf(listOf("git", "init", "-q"), listOf("git", "remote", "add", "origin", "git@gitlab.com:me/shop.git"))) check(ProcessBuilder(c).directory(dir.toFile()).start().waitFor() == 0)
-        val p = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(GitClient(dir), "gitlab.com", "alice", { null }) { login ->
-            io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken("gitlab.com", login, who = { _, _ -> "bob" }, read = { "glpat-bob" }, renew = {}) }.copy(server = "gitlab.com")
+        val p = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(GitClient(dir), "gitlab.com", "alice", { null }, cli = { login ->
+            io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken("gitlab.com", login, who = { _, _ -> "bob" }, read = { "glpat-bob" }, renew = {}) }).copy(server = "gitlab.com")
         assertEquals(listOf("alice", "glab is signed in as bob, not alice: sign in as alice with glab auth login"), listOf(ReviewHosts.lostOf(p)?.login, p.why))
     }
     @Test

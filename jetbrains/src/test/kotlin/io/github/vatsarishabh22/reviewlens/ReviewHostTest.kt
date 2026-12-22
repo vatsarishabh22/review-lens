@@ -341,9 +341,9 @@ class ReviewHostTest {
         assertEquals("a clean empty answer on github.com is signed out: the card", "github.com", pick("github.com") { null }.signIn)
         assertEquals("Install gh and sign in (gh auth login)", pick { throw CliException("Cannot run program \"gh\": error=2") }.why)
         // glab the same on gitlab.com: stuck with an account remembered is said, never the card naming it signed out
-        val stuck = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.com", "octo", { null }) {
+        val stuck = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.com", "octo", { null }, {
             object : TokenSource { override fun token(timeoutMs: Int): String? = throw CliException("glab didn't answer in 10 s", timedOut = true); override fun renewed(refused: String, timeoutMs: Int): String? = null }
-        }
+        })
         assertEquals(listOf(null, "octo"), listOf(stuck.signIn, stuck.remembered))
     }
 

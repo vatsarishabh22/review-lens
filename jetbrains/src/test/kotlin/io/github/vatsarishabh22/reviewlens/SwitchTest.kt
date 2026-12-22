@@ -493,7 +493,7 @@ class SwitchTest {
         val got = mutableListOf<String>(); val want = mutableListOf<String>()
         for ((answer, read) in answers) for (signsIn in listOf(true, false)) for (remembered in listOf(null, "octo")) {
             val gh = GitHubKind.connect(git, if (signsIn) "github.com" else "example.invalid", emptyList(), true, remembered, { null }) { source(read) }
-            val gl = GitLabKind.connect(git, if (signsIn) "gitlab.com" else "gitlab.example.invalid", remembered, { null }) { source(read) }
+            val gl = GitLabKind.connect(git, if (signsIn) "gitlab.com" else "gitlab.example.invalid", remembered, { null }, { source(read) })
             val cell = "$answer, ${if (signsIn) "signs in" else "can't"}, ${remembered ?: "none"}"
             got += "$cell: gh ${shown(gh)} | glab ${shown(gl)}"
             want += "$cell: gh ${rule(answer, signsIn, remembered)} | glab ${rule(answer, signsIn, remembered)}"

@@ -47,7 +47,7 @@ object GitLabKind : HostKind {
     override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?): Pick =
         // a list compares glab's account itself, with its words, so only a review's pick checks the first token; a token
         // renewed after a 401 is checked for every pick, a list's included, as a review goes on with the list's pick
-        listPick(connect(git, server, remembered, { ownAccount(server) }, cliFor(server, remembered, list)), list)
+        listPick(connect(git, server, remembered, { ownAccount(server, remembered = remembered) }, cliFor(server, remembered, list), cliFor(server, remembered, false)), list)
 
     /** glab's token by the login asked: one standing in for an ended own account (not remembered) is checked first, as no list read compares it. */
     internal fun cliFor(server: String, remembered: String?, list: Boolean): (String?) -> GlabToken = { login -> glab(server, login, list && login == remembered) }
@@ -62,22 +62,30 @@ object GitLabKind : HostKind {
      * [connect] with Review Lens's own account ([ownRead]), used when it is the [remembered] one or none is, and [cli],
      * glab's token, asked only otherwise (as GitHubKind's); glab holds one account, so whose it is the list's read says.
      */
-    internal fun connect(git: GitClient, server: String, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource): Pick {
-        // a keychain that didn't answer is said, never read as "not signed in": that would fall to glab's account
-        val own = try { ownRead() } catch (e: CliException) { return Pick(null, e.message) }?.takeIf { remembered == null || it.login.equals(remembered, ignoreCase = true) }
-        val none = Pick(null, signIn = SignInApp.of(server)?.server, account = own?.login, remembered = remembered)
+    internal fun connect(git: GitClient, server: String, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource, checked: (String?) -> TokenSource = cli): Pick {
+        // a keychain that didn't answer or refused is said, as GitHubKind does; glab's token is then checked to be the
+        // remembered account's before it is used, a list's too: another's would show that account as signed out
+        var unread: Pick? = null
+        val own = try { ownRead() } catch (e: CliException) {
+            unread = Pick(null, e.message, remembered = remembered, unanswered = true)
+            if (remembered == null) return unread
+            null
+        }?.takeIf { remembered == null || it.login.equals(remembered, ignoreCase = true) }
+        // a store that couldn't be read is why, should the tool's token be refused too: no card, as nobody is known signed out
+        val none = Pick(null, why = unread?.why, signIn = SignInApp.of(server)?.server.takeIf { unread == null }, account = own?.login, remembered = remembered)
         val ours = own?.tokens != null
         val standsIn = own?.login?.takeUnless { ours }
-        val tokens = tokensFor(own, remembered, cli)
+        val tokens = tokensFor(own, remembered, if (unread == null) cli else checked)
         val token = try {
             tokens.token(10_000)
         } catch (e: Exception) {
+            unread?.let { return it }
             if (ours) return Pick(null, e.message) // our own store didn't answer: said, no card, never glab's
             if (standsIn != null) return standInUnasked(e, none, noTokenWhy(e)) ?: none // glab holds none for the ended account: its card
             if (e is OtherAccount) return none.copy(why = e.message) // GitLab says glab holds another: nothing holds the account, its card
             if (e is UncheckedAccount) return Pick(null, e.message, remembered = remembered, unanswered = true) // glab's token may be the account: said, no card
             return noToken(e, none, noTokenWhy(e))
-        } ?: return if (none.signIn != null) none else none.copy(why = "Sign in to GitLab with glab auth login")
+        } ?: return unread ?: if (none.signIn != null) none else none.copy(why = "Sign in to GitLab with glab auth login")
         val project = git.originUrl()?.let(::remotePath) ?: return Pick(null)
         return none.copy(host = GitLabClient(GitLabApi(server, token, tokens = tokens), project), cli = "glab".takeUnless { ours },
             account = own?.login?.takeIf { ours }, standsIn = standsIn)
