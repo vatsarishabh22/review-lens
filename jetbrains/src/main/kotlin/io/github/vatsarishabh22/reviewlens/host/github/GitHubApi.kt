@@ -25,6 +25,9 @@ class GitHubApi(
 ) {
     private val transport = HostHttp(host, token, GitHubDialect, tokens, http)
 
+    /** [HostHttp.refused]. */
+    val refused get() = transport.refused
+
     /**
      * One GraphQL call's `data`, waiting at most [waitMs] of its [timeoutMs]. An error in a 200 is GitHub saying no when it
      * has a `type` (`NOT_FOUND`), or `locations`/`extensions`, which every error raised before running carries (parse,

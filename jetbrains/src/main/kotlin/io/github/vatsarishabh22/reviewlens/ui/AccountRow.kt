@@ -24,13 +24,16 @@ class AccountRow(
     private val onSignOut: (String, String) -> Unit,
     /** The switch to another account. */
     private val onUse: (String) -> Unit,
-    /** The open project reviewing now, if any: Sign out waits until its review ends. */
-    private val reviewing: () -> String?,
+    /** Signing in again as the account in use, whose sign-in is lost. */
+    private val onSignIn: (InUse) -> Unit,
     /** Whether this project reviews now: the menu says what a switch keeps. */
     private val inReview: () -> Boolean,
+    /** Whether the review's sign-in is lost ([ReviewService.lost]): the row asks, never only because nothing is signed in. */
+    private val lost: () -> Boolean,
 ) : JButton() {
     private val lead = mutedLabel("Reviewing as")
     private val accountName = JBLabel().apply { font = JBFont.small().asBold() }
+    private val tail = mutedLabel("isn't signed in · choose")
     private val arrow = mutedLabel("▾")
     private var shown: InUse? = null
     /** The account a switch is checking: the menu stays shut meanwhile, so a second pick can't reset the row mid-switch. */
@@ -42,7 +45,7 @@ class AccountRow(
 
     init {
         // a borderless button, as the repository line, so the keyboard reaches the menu too
-        layout = BorderLayout(); add(row(lead, accountName, arrow, gap = 4))
+        layout = BorderLayout(); add(row(lead, accountName, tail, arrow, gap = 4))
         isContentAreaFilled = false; isBorderPainted = false; isVisible = false
         border = JBUI.Borders.empty(6, 12, 0, 12); cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         addActionListener { popup() }
@@ -54,8 +57,11 @@ class AccountRow(
         // an answer landing while a switch checks (a list or a read made as the old account) waits: only the switch ends "Switching to…"
         if (checking != null) return
         isVisible = inUse != null
-        say("Reviewing as", inUse?.login.orEmpty())
+        say(inUse)
     }
+
+    /** "Reviewing as <login>", or in a review whose sign-in is lost "<login> isn't signed in · choose" (prototype: acctRow). */
+    private fun say(inUse: InUse?) = say(if (inUse != null && !inUse.signedIn && lost()) "" else "Reviewing as", inUse?.login.orEmpty())
 
     /** The account the row names; null while hidden. */
     val login: String? get() = shown?.login
@@ -70,30 +76,34 @@ class AccountRow(
     fun switching(login: String?) {
         checking = login
         // a switch from the card's "Use <other> here" starts with the row hidden: it shows while it checks
-        if (login == null) { isVisible = shown != null; say("Reviewing as", shown?.login.orEmpty()) } else { isVisible = true; say("Switching to", "$login…") }
+        if (login == null) { isVisible = shown != null; say(shown) } else { isVisible = true; say("Switching to", "$login…") }
     }
 
+    /** [what] before [login]; none ("") is the lost line, the words after it. */
     private fun say(what: String, login: String) {
         lead.text = what
+        lead.isVisible = what.isNotEmpty()
+        tail.isVisible = what.isEmpty()
         accountName.text = login
-        arrow.isVisible = what == "Reviewing as"
+        arrow.isVisible = what != "Switching to"
         // the getter, never Swing's field of the same name: it stays null until the getter builds it (seen in the sandbox)
-        getAccessibleContext().accessibleName = "$what $login"
+        getAccessibleContext().accessibleName = if (what.isEmpty()) "$login ${tail.text}" else "$what $login"
     }
 
-    /** One menu row: an account to switch to, or the sign-out line (greyed when it can't be picked). */
-    internal class Item(val text: String, val use: String? = null, val current: Boolean = false, val signOut: Boolean = false, val enabled: Boolean = true)
+    /** One menu row: an account to switch to, signing in again as the one in use, or the sign-out line (greyed when it can't be picked). */
+    internal class Item(val text: String, val use: String? = null, val current: Boolean = false, val signOut: Boolean = false, val enabled: Boolean = true, val signIn: Boolean = false)
 
     private fun popup() {
         if (checking != null) return
         val now = shown ?: return
-        val items = menuItems(now, reviewing())
-        JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<Item>("Signed in to ${now.server}", items) {
+        val items = menuItems(now, lost())
+        JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<Item>(if (now.signedIn) "Signed in to ${now.server}" else now.server, items) {
             override fun getTextFor(value: Item) = value.text
             override fun isSelectable(value: Item) = value.enabled
-            override fun getSeparatorAbove(value: Item) = if (value.use == null && value !== items.first()) ListSeparator() else null
+            override fun getSeparatorAbove(value: Item) = if (value.use == null && !value.signIn && value !== items.first()) ListSeparator() else null
             override fun onChosen(selectedValue: Item, finalChoice: Boolean): PopupStep<*>? {
                 when {
+                    selectedValue.signIn -> onSignIn(now)
                     selectedValue.signOut -> onSignOut(now.server, now.login)
                     selectedValue.use != null && !selectedValue.current -> onUse(selectedValue.use)
                 }
@@ -105,34 +115,42 @@ class AccountRow(
 
     companion object {
         /**
-         * The account menu's sign-out line and whether it can be picked: another tool's sign-in says how to sign out of it
-         * there, never here; Review Lens's own is Sign out, greyed, saying where, while [reviewing] names an open project in review.
+         * The account menu's sign-out line for [now] (prototype: acctPop), or none: Review Lens's own sign-in of it, or its
+         * ended one another tool is known to stand in for ([InUse.handover]), is signed out in every repository, the tool's own staying;
+         * another tool's sign-in says how to sign out of it there, never here; an account nothing signs in has none.
          */
-        fun accountItem(login: String, cli: String?, reviewing: String?): Pair<String, Boolean> = when {
-            cli != null -> "$login is $cli's sign-in: sign out with $cli auth logout" to false
-            reviewing != null -> "Sign out of $login (exit the review in $reviewing first)" to false
-            else -> "Sign out of $login" to true
+        internal fun signOutItem(now: InUse): Item? {
+            // the sign-in in use holds it too, whatever the held list read: Review Lens's own when no tool is named
+            val from = now.held.firstOrNull { it.login.equals(now.login, ignoreCase = true) }?.from.orEmpty() + listOfNotNull(HeldAccount.OWN.takeIf { now.signedIn && now.cli == null })
+            val tool = now.cli ?: from.firstOrNull { it != HeldAccount.OWN }
+            return when {
+                HeldAccount.OWN in from || now.handover -> Item("Sign out of Review Lens as ${now.login} · in every repository${tool?.let { "; $it's ${now.login} stays" }.orEmpty()}", signOut = true)
+                now.signedIn && tool != null -> Item("${now.login} is $tool's sign-in: sign out with $tool auth logout", enabled = false)
+                else -> null
+            }
         }
 
         /**
-         * The menu's lines for [now]: each held account (the one in use ticked, first), then the sign-out line; a remembered
-         * account nothing here holds is said not signed in, with no sign-out line: switching is all there is to do.
+         * The menu's lines for [now]: the account in use first, ticked; not signed in, it offers signing in again only when
+         * the review [lost] it (where Review Lens signs in), never because a CLI didn't answer, which it says ("couldn't
+         * check"); each other held account to switch to; then the sign-out line.
          */
-        internal fun menuItems(now: InUse, reviewing: String?): List<Item> {
-            val holds = now.held.any { it.login.equals(now.login, ignoreCase = true) }
-            val held = now.held.takeIf { holds } ?: (listOf(HeldAccount(now.login, if (now.signedIn) listOf(now.cli ?: HeldAccount.OWN) else emptyList())) + now.held)
-            val accounts = held.sortedByDescending { it.login.equals(now.login, ignoreCase = true) }.map {
-                val current = it.login.equals(now.login, ignoreCase = true)
-                Item(heldLine(it, current), use = it.login, current = current)
+        internal fun menuItems(now: InUse, lost: Boolean = false): List<Item> {
+            val mine = { a: HeldAccount -> a.login.equals(now.login, ignoreCase = true) }
+            val first = when {
+                now.signedIn -> Item(heldLine(now.held.firstOrNull(mine) ?: HeldAccount(now.login, listOf(now.cli ?: HeldAccount.OWN)), true), use = now.login, current = true)
+                lost -> Item(lostLine(now.login), signIn = true)
+                else -> Item(heldLine(HeldAccount(now.login, emptyList()), true, "couldn't check".takeIf { now.unanswered }), current = true)
             }
-            if (!holds && !now.signedIn) return accounts
-            val (out, enabled) = accountItem(now.login, now.cli, reviewing)
-            return accounts + Item(out, signOut = true, enabled = enabled)
+            return listOf(first) + now.held.filterNot(mine).map { Item(heldLine(it, false), use = it.login) } + listOfNotNull(signOutItem(now))
         }
 
-        /** One line, as the repository popup's (the platform's list popup sizes each row for one): "✓ me  from gh and Review Lens", or "not signed in". */
-        fun heldLine(account: HeldAccount, current: Boolean): String {
-            val from = if (account.from.isEmpty()) "not signed in" else "from ${escapeXml(account.from.joinToString(" and "))}"
+        /** The account in use, whose sign-in is lost: "✓ me · not signed in · sign in again". */
+        fun lostLine(login: String) = "<html>✓&nbsp;<b>${escapeXml(login)}</b>&nbsp;&nbsp;<small>not signed in · sign in again</small></html>"
+
+        /** One line, as the repository popup's (the platform's list popup sizes each row for one): "✓ me  from gh and Review Lens", "not signed in", or the [note] given. */
+        fun heldLine(account: HeldAccount, current: Boolean, note: String? = null): String {
+            val from = note ?: if (account.from.isEmpty()) "not signed in" else "from ${escapeXml(account.from.joinToString(" and "))}"
             return "<html>${if (current) "✓" else "&nbsp;&nbsp;"}&nbsp;<b>${escapeXml(account.login)}</b>&nbsp;&nbsp;<small>$from</small></html>"
         }
     }

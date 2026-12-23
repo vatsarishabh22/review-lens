@@ -41,11 +41,14 @@ data class ReviewTarget(val key: String, val label: String, val prNumber: Int?, 
     /** This target on base [branch], kept on the repository it is in. */
     fun onBase(branch: String) = copy(base = baseOn(branch, repo))
 
-    /**
-     * What this review is called, read from its key, so a saved review is named right with no host signed in.
-     * ponytail: a branch has none and keeps GitHub's words, as before; name it per host if a GitLab branch review says "PR".
-     */
+    /** The host's kind of review, read from its key, so a saved review is named right with no host signed in; a branch has none and falls back to [ReviewUnit.PR]: say [called]. */
     val unit get() = ReviewUnit.entries.firstOrNull { key.startsWith("${it.prefix}-") } ?: ReviewUnit.PR
+
+    /** What is under review, in a sentence: "PR", "MR", or "branch". */
+    val called get() = if (reviewable) unit.short else "branch"
+
+    /** The same as a heading: "Pull request", "Merge request", or "Branch". */
+    val heading get() = if (reviewable) unit.heading else "Branch"
 
     /** How the host names this review in text (`#7`, `!5`), or null for a branch. */
     val ref get() = prNumber?.let { unit.ref(it) }

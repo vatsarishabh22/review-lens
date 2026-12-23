@@ -183,7 +183,7 @@ class ImpactInlays(private val project: Project) : Disposable {
         val ticked = ticks(fn)
         val head = JPanel(BorderLayout()).apply {
             isOpaque = true; background = ReviewColors.surface; border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(ReviewColors.line), JBUI.Borders.empty(5, 12))
-            add(titleText("Outside this ${ReviewService.of(project).meta?.target?.unit?.short ?: ReviewUnit.PR.short}", " · ${list.count { it.key in ticked }} of ${list.size} checked", JBFont.small()).apply { isOpaque = false }, BorderLayout.WEST)
+            add(titleText("Outside this ${ReviewService.of(project).meta?.target?.called ?: ReviewUnit.PR.short}", " · ${list.count { it.key in ticked }} of ${list.size} checked", JBFont.small()).apply { isOpaque = false }, BorderLayout.WEST)
             add(mutedLabel("⌥I next place"), BorderLayout.EAST)
         }
         val parts = mutableListOf<JComponent>(head)
@@ -275,7 +275,7 @@ class ImpactInlays(private val project: Project) : Disposable {
             } else editor.scrollingModel.scrollTo(LogicalPosition(0, 0), ScrollType.MAKE_VISIBLE)
             return
         }
-        notify(project, "Every place is checked", "Nothing left to check in this file.", NotificationType.INFORMATION)
+        notifyInReview(project, "Every place is checked", "Nothing left to check in this file.", NotificationType.INFORMATION)
     }
 
     private fun codeFont(editor: Editor): Font = editor.colorsScheme.getFont(EditorFontType.PLAIN).deriveFont(JBUI.scaleFontSize(12f).toFloat())

@@ -397,7 +397,7 @@ div.cm-row .jump { text-align: left; }
 .rules table.events td { font-size: 12px; }
 .acct-btn.lost { color: var(--warn, #b26a00); background: color-mix(in srgb, #f0a020 14%, transparent); }
 .acct-btn.just { background: color-mix(in srgb, var(--accent) 18%, transparent); transition: background 1s; }
-.rb:disabled { opacity: .5; cursor: default; }
+.rb:disabled, .scope-btn:disabled { opacity: .5; cursor: default; }
 .paused-signin .detail.signin { padding: 0 10px; }
 .acct-pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 .signin { padding-top: 10px; }
@@ -456,6 +456,8 @@ div.cm-row .jump { text-align: left; }
     <button class="chip-btn" id="opt-pushed" title="You finished #148 (approved); then 2 commits were pushed">New commits after my review</button>
     <button class="chip-btn" id="opt-race" title="On GitHub, Bob resolves his botocore thread while you review">Bob resolves a thread meanwhile</button>
     <button class="chip-btn" id="opt-moved" title="You replied to Bob's thread; then a push moved it off its line">My reply's thread moved</button>
+    <label class="chip-btn" title="You're typing in Dan's thread on invoice_line_repo.py and haven't added it yet">While I type a reply <select id="opt-typing">
+      <option value="" selected>nothing happens</option><option value="moved">a push moves the thread</option><option value="scope">I pick a scope without it</option><option value="resolved">Dan resolves it</option><option value="deleted">Dan deletes it</option><option value="edit">my edit is refused, the thread moved</option><option value="editmoved">I edit my comment, a push moves its thread</option><option value="editgone">I edit my comment, it is deleted</option><option value="own">I reply in my own thread, a push moves it</option><option value="filegone">I pick commits without the file</option><option value="filedeleted">I pick commits that delete the file</option><option value="exit">I exit the review</option><option value="editexit">I edit my comment, then exit</option></select></label>
     <button class="chip-btn" id="opt-wide" title="The changed function is used in 8 tests">Impact: widely used</button>
     <button class="chip-btn" id="opt-slow" title="The search for record_parse passes 3 s and stops">Impact: too many places</button>
     <button class="chip-btn" id="opt-noimpact" title="The same review in an IDE that can't read Python, such as WebStorm">Impact: IDE without Python</button>
@@ -470,14 +472,18 @@ div.cm-row .jump { text-align: left; }
     <label class="chip-btn" title="Tokens Review Lens can already use">Signed in <select id="opt-signed">
       <option value="cli" selected>gh / glab, both accounts</option><option value="other">gh, example-login only</option><option value="rl">Review Lens, git's account</option><option value="both">Review Lens + gh (gh holds both accounts)</option><option value="none">nothing</option></select></label>
     <button class="chip-btn" id="opt-gone" title="The account this repository is reviewed as is signed out in another window, or its sign-in ended, without a click here">Account signed out elsewhere</button>
+    <label class="chip-btn" title="gh waits on a keychain prompt nobody answers, so Review Lens can't ask whose token it holds (stopped after 10 s): nothing is signed out"><input type="checkbox" id="opt-stuck"> gh stuck on a keychain prompt</label>
     <label class="chip-btn" title="Is origin a fork? Its PRs then live on the parent">Fork <select id="opt-fork">
       <option value="no" selected>origin isn't a fork</option><option value="yes">fork, parent public</option><option value="gone">fork, parent can't be read</option><option value="third">fork, gh set-default names its grandparent</option><option value="failed">fork, lookup gets no answer</option></select></label>
     <label class="chip-btn" title="What example-login may do on origin (vatsarishabh22 can always push)">example-login here <select id="opt-v4">
       <option value="push" selected>can push</option><option value="read">can read</option><option value="none">no access</option></select></label>
     <label class="chip-btn" title="The browser that approves the code, or the token you paste, belongs to example-login"><input type="checkbox" id="opt-wrongbrowser"> Sign-in comes back as example-login</label>
     <label class="chip-btn" title="What happens in the browser after Open: approved, Cancel pressed there, or nobody approves before the code runs out">Browser <select id="opt-device">
-      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option></select></label>
+      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option><option value="nocode">never opens: GitHub gives no code</option></select></label>
     <label class="chip-btn" title="With 'Review Lens, git's account': its token was revoked on the host, or unused for 6 months, so renewing it was refused"><input type="checkbox" id="opt-ended"> Review Lens sign-in ended</label>
+    <label class="chip-btn" title="With 'Review Lens, git's account', which gh doesn't hold. Refuses a read: on a Mac, Deny on the keychain's prompt, or a locked keychain; nothing is signed out. Didn't save: locked when you signed in, said once at the next refresh">Keychain <select id="opt-refused">
+      <option value="" selected>answers</option><option value="read">refuses a read</option><option value="save">didn't save the last sign-in</option></select></label>
+    <button class="chip-btn" id="opt-reload" title="The account changed during the review, and loading the review again failed">Review doesn't load again</button>
     <button class="chip-btn" id="opt-limited" title="GitLab answers 429: about 30 calls at once hit its per-minute limit">GitLab busy</button>
     <button class="chip-btn" id="opt-webdrafts" title="You wrote 2 comments on GitLab's own page and never submitted them">Drafts from GitLab's page</button>
     <button class="chip-btn" id="opt-held" title="Your last Finish timed out while publishing: 3 drafts are still on the MR">Couldn't tell: drafts</button>
@@ -665,7 +671,7 @@ const fresh = () => ({
   mode: "normal", tool: "project", panel: "list", pr: 148, scope: "all", picked: new Set(), stack: stackMode(),
   dirty: document.getElementById("opt-dirty").checked, origin: document.getElementById("opt-origin").value, signed: document.getElementById("opt-signed").value, v4: document.getElementById("opt-v4").value, fork: document.getElementById("opt-fork").value, limited: false, webDrafts: false, held: null, refuseApprove: false, confirm: false, step: 0, busy: null, checking: false, vPick: 0, sumText: "",
   filesView: "pr", open: OWN_FILE.path, tabs: [OWN_FILE.path], diff: false, unified: false, caret: null, hunk: null,
-  viewed: {}, since: {}, comments: {}, sel: null, threads: structuredClone(THREADS_AT_LOAD), replies: {}, replyTo: null, impactTicks: {}, resolving: {}, postedEdit: null, postedDelete: null, postedWrite: {}, peek: {}, impactWide: false, impactSlow: false, noImpact: false, impactBusy: false, dynNote: null, placeFocus: null, remote: false, cmFilter: "all", jump: null, unfold: {}, draft: null, draftText: "", pop: null, toast: null, flash: false, resume: false, submitted: false, verdict: null,
+  viewed: {}, since: {}, comments: {}, sel: null, threads: structuredClone(THREADS_AT_LOAD), replies: {}, replyTo: null, impactTicks: {}, resolving: {}, kept: null, postedEdit: null, postedDelete: null, postedWrite: {}, peek: {}, impactWide: false, impactSlow: false, noImpact: false, impactBusy: false, dynNote: null, placeFocus: null, remote: false, cmFilter: "all", jump: null, unfold: {}, draft: null, draftText: "", pop: null, toast: null, flash: false, resume: false, submitted: false, verdict: null,
   tokenErr: null, authFrom: "out", adding: false,
 });
 // The account rule (spec/gitlab.md, "Picking the host"): git's own account when a token for it exists; else the only one
@@ -1063,11 +1069,13 @@ function acctRow() {
 }
 function acctPop() {
   const inReview = S.mode === "review", now = acctLogin(), logins = [...new Set(S.tokens.map(t => t.login))];
+  // a tool that couldn't be asked loses nothing: the account in use is said unknown, never "not signed in" (spec/gitlab.md, step 7)
+  const stuck = document.getElementById("opt-stuck").checked && !lost();
   const gone = lost() ? `<button class="item" data-act="signin"><span class="tick">✓</span><span><b>${esc(now)}</b> <span class="who">· not signed in · sign in again</span></span></button>` : "";
   const rows = logins.filter(l => !(lost() && l === now)).map(login => { const blind = !sees(S, login), a = withLook({ login });
-    return `<button class="item" data-act="acct-use" data-login="${login}"><span class="tick">${login === now ? "✓" : ""}</span><span><b>${esc(a.login)}</b> <span class="who">· ${blind ? `can't see ${repoOf(S)}` : `from ${sourcesOf(login).join(" and ")}`}</span></span></button>`; }).join("");
+    return `<button class="item" data-act="acct-use" data-login="${login}"><span class="tick">${login === now ? "✓" : ""}</span><span><b>${esc(a.login)}</b> <span class="who">· ${stuck && login === now ? "couldn't check" : blind ? `can't see ${repoOf(S)}` : `from ${sourcesOf(login).join(" and ")}`}</span></span></button>`; }).join("");
   const out = ownHeld(now) ? `<button class="item" data-act="signout"><span class="tick"></span><span>Sign out of Review Lens as ${esc(now)} <span class="who">· in every repository${sourcesOf(now).length > 1 ? `; gh's ${esc(now)} stays` : ""}</span></span></button>`
-    : now && !lost() ? (tool => `<div class="why fineprint">${esc(now)} is ${tool}'s sign-in: sign out with ${tool} auth logout.</div>`)(sourcesOf(now)[0]) : "";
+    : now && !lost() && !stuck ? (tool => `<div class="why fineprint">${esc(now)} is ${tool}'s sign-in: sign out with ${tool} auth logout.</div>`)(sourcesOf(now)[0]) : "";
   return `<div class="pop acct-pop"><div class="pop-label">${hostKind()} · ${hostName()}</div>${gone}${rows}
     <div class="why fineprint">${inReview ? "Switching keeps this review: files viewed at today's version go with the new account, and drafts post as it" : esc(whyOf(S))}.</div>${out ? `<hr>${out}` : ""}</div>`;
 }
@@ -1081,8 +1089,11 @@ function repoPop() {
     : item("parent", PARENT_REPO, S.fork === "gone" ? "The fork's parent can't be read" : "The repository this fork was made from", S.fork === "gone") + item("origin", FORK_REPO, "This fork (origin)");
   return `<div class="pop acct-pop" style="width:300px"><div class="pop-label">Pull requests from</div>${rows}${gh}</div>`;
 }
+// Review Lens's own sign-in can't be read (spec/gitlab.md, Signing in, step 6) or wasn't saved (step 3): said, with no card and no other tool asked
+const keychainRefused = () => S.mode !== "review" && S.signed === "rl" && document.getElementById("opt-refused").value;
 // what the panel shows instead of the PR list until an account is picked
 function signIn() {
+  if (keychainRefused()) return `<div class="detail signin"><p class="fineprint">${keychainRefused() === "read" ? "Your keychain didn't let Review Lens read its sign-in; wait a minute, then refresh to be asked again" : `Your keychain no longer has your sign-in as ${esc(S.account || S.tokens[0].login)}: it didn't save it, or another IDE changed it`} · showing branches</p></div>`;
   const cancel = `<button class="secondary" data-act="signin-cancel">Cancel</button>`;
   if (S.auth === "gone") return `<div class="detail signin">${lostCard(S.goneAs, S.account, "It was signed out in another window, or its sign-in ended.")}
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
@@ -1091,6 +1102,10 @@ function signIn() {
       <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
   if (S.ended && S.auth !== "code") return `<div class="detail signin">${lostCard(S.ended, null, `GitHub no longer takes Review Lens's token for it: revoked on github.com, or unused for 6 months.`, `<button class="secondary" data-act="ended-signout">Sign out of ${esc(S.ended)}</button>`)}
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
+  // the ask for a code failed; with the card gone (a review started) the plugin says it in a balloon (step 2)
+  if (S.auth === "code" && S.codeEnd === "nocode") return `<div class="detail signin"><div class="card"><b>Couldn't sign in to GitHub</b>
+      <span class="fineprint">Can't reach github.com, so nothing was kept. Approving again takes a new code.</span>
+      <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
   if (S.auth === "code" && S.codeEnd === "expired") return `<div class="detail signin"><div class="card"><b>The code ran out</b>
       <span class="fineprint">Nobody approved it on github.com in 15 minutes. A new code starts the sign-in again.</span>
       <div class="btns"><button class="primary" data-act="signin">Get a new code</button>${cancel}</div></div></div>`;
@@ -1162,17 +1177,18 @@ function tool() {
     ${S.mode === "review" ? '<p class="fineprint">Nothing to commit. Review mode is read-only; your parked changes come back when you exit.</p>' : S.dirty ? `<p class="fineprint">Changes on feat/my-work</p>${DIRTY.map(d => `<div class="row" style="padding-left:4px;font:12px var(--mono)">${esc(d)}</div>`).join("")}` : '<p class="fineprint">No changes.</p>'}</div></aside>`;
   if (S.tool === "project") return `<aside class="tool"><div class="tool-head">Project</div><div class="tool-body">${projectTree(S.mode === "review")}</div></aside>`;
   const title = S.mode === "review" ? "Review" : S.panel === "list" ? "Pull requests" : "Pull request";
-  const out = S.mode !== "review" && S.auth !== "in";
+  const out = S.mode !== "review" && S.auth !== "in" || !!keychainRefused();
   const body = out ? signIn() : (S.mode === "review" ? reviewFiles() : S.panel === "list" ? prList() : prDetail());
   const limit = S.limited ? '<div class="limit fineprint"><span class="spin"></span> GitLab is busy (too many calls this minute): trying again in 12 s</div>' : "";
   return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
 }
 // Finish review and Exit, as the review bar and the Review panel both show them
+const underWay = () => ({ posting: "Posting…", exiting: "Exiting…" })[S.busy]; // why a greyed button is greyed, on hover
 function endButtons(at) {
   const pend = pendingCount(), bar = at === "bar";
-  const finish = `<button class="${bar ? "rb strong" : "primary"}" data-act="pop" data-pop="submit" data-at="${at}" ${S.busy ? "disabled" : ""}>Finish review ${pend ? `<span class="count-pill">${pend}</span>` : ""}</button>`;
+  const finish = `<button class="${bar ? "rb strong" : "primary"}" data-act="pop" data-pop="submit" data-at="${at}" ${S.busy ? `disabled title="${underWay()}"` : ""}>Finish review ${pend ? `<span class="count-pill">${pend}</span>` : ""}</button>`;
   const exit = S.busy === "exiting" ? `<button class="${bar ? "rb" : "secondary"} busy" disabled><span class="spin"></span> Exiting…</button>`
-    : `<button class="${bar ? "rb" : "secondary"}" data-act="exit" title="Back to feat/my-work" ${S.busy ? "disabled" : ""}>${bar ? I.exit + " " : ""}Exit</button>`;
+    : `<button class="${bar ? "rb" : "secondary"}" data-act="exit" title="${underWay() || "Back to feat/my-work"}" ${S.busy ? "disabled" : ""}>${bar ? I.exit + " " : ""}Exit</button>`;
   return finish + exit;
 }
 function reviewbar() {
@@ -1180,7 +1196,7 @@ function reviewbar() {
   if (S.mode !== "review" || !S.tabs.length) return "";
   return `<div class="reviewbar ${S.flash ? "flash" : ""}" id="reviewbar">
     <span class="what">Reviewing #148</span>
-    <button class="scope-btn" data-act="pop" data-pop="scope">${scopeLabel()} ${I.down}</button>
+    <button class="scope-btn" data-act="pop" data-pop="scope" ${S.busy ? `disabled title="${underWay()}"` : ""}>${scopeLabel()} ${I.down}</button>
     <span class="readonly">${I.lock} ${S.flash ? "Read-only while reviewing. Exit review to edit." : "Read-only"}</span>
     <span class="grow"></span>
     <button class="rb" data-act="prev">${I.back} Prev</button>
@@ -1296,6 +1312,7 @@ function fileView(f) {
     if (S.hunk === no) line += hunkPop(r);
     const fn = impactAt(f, r); if (fn && S.peek[impactKey(f, fn)] && !S.impactBusy) line += impactPeek(f, fn);
     S.threads.filter(t => t.path === f.path && t.line === no).forEach(t => line += threadBlock(t));
+    if (S.kept && S.kept.path === f.path && Math.min(S.kept.line, rows.length) === no) line += keptBlock();
     if (cm.length || (S.draft && S.draft.line === no)) line += commentBlock(f.path, no, cm);
     return line;
   }).join("");
@@ -1322,11 +1339,26 @@ function threadBlock(t) {
   const reply = (r, i) => r.who === "me" ? postedComment(`r:${t.id}:${i}`, ME.name, r.text, "Delete this reply on GitHub?", t.path, t.start, t.line)
     : `<div class="c reply"><div class="who">${person(r.who).name}</div><div>${esc(r.text)}</div></div>`;
   const pending = mine.map((text, i) => `<div class="c reply"><div class="who">${ME.name} <span class="pill pend">Pending</span><span class="acts"><button data-act="reply-edit" data-id="${t.id}" data-i="${i}">Edit</button><button data-act="reply-del" data-id="${t.id}" data-i="${i}">Delete</button></span></div><div>${esc(text)}</div></div>`).join("");
-  const raced = t.resolvedMeanwhile && mine.length ? `<div class="c reply race">${person(t.resolvedBy).name} resolved this after you replied. Your reply still posts; the thread stays resolved.</div>` : "";
+  const raced = S.typedOn === t.id && S.replyTo === t.id && t.state === "resolved" ? `<div class="c reply race">${person(t.resolvedBy).name} resolved this thread. Your reply still posts, and it stays resolved.</div>`
+    : t.resolvedMeanwhile && mine.length ? `<div class="c reply race">${person(t.resolvedBy).name} resolved this after you replied. Your reply still posts; the thread stays resolved.</div>` : "";
   const box = S.replyTo === t.id ? `<textarea id="draft" placeholder="Reply to ${p.name}…" aria-label="Reply">${esc(S.draftText)}</textarea>
     <div class="actions"><span class="fineprint">Posted when you finish the review · <kbd>⌘↩</kbd> reply · <kbd>Esc</kbd> cancel</span><button class="secondary" data-act="reply-cancel">Cancel</button><button class="primary" data-act="reply-save">Reply</button></div>`
     : t.state === "open" ? `<div class="reply-row"><button data-act="reply" data-id="${t.id}">Reply…</button></div>` : "";
-  return `<div class="comment-row ${t.state === "open" ? "other" : "done"}"><div class="c"><div class="who">${p.name} ${PILL[t.state]}<span class="acts">${t.state === "resolved" && !mine.length ? `<button data-act="unfold" data-id="${t.id}">Fold</button>` : ""}${resolveButton(t)}<button title="Opens the thread on GitHub">Open on GitHub ↗</button></span></div>${renderBody(t.body, t.path, t.start, t.line)}</div>${t.replies.map(reply).join("")}${pending}${raced}${box}</div>`;
+  return `<div class="comment-row ${t.state === "open" ? "other" : "done"}"><div class="c"><div class="who">${p.name} ${PILL[t.state]}<span class="acts">${t.state === "resolved" && !mine.length && S.replyTo !== t.id ? `<button data-act="unfold" data-id="${t.id}">Fold</button>` : ""}${resolveButton(t)}<button title="Opens the thread on ${hostKind()}">Open on ${hostKind()} ↗</button></span></div>${renderBody(t.body, t.path, t.start, t.line)}</div>${t.replies.map(reply).join("")}${pending}${raced}${box}</div>`;
+}
+// The open box of a thread this version can't show under its line (moved, on another scope, deleted): never hidden with its
+// text, so it stands at its line in a card of its own, saying why; the thread's first words say what it answers.
+const KEPT = "This thread isn't on the version you're reading.";
+function keptBlock() {
+  const k = S.kept, n = person(k.who).name, edit = S.postedEdit;
+  if (!edit && S.replyTo !== k.id) return "";
+  const gone = k.why === "deleted", why = gone && edit ? `This comment was deleted on ${hostKind()}, so there is nothing left to edit. Copy your text to keep it.` : gone ? `This thread was deleted on ${hostKind()}, so your reply has nowhere to go. Copy your text to keep it.`
+    : k.refused ? `Your edit isn't confirmed on ${hostKind()}. Save sends it again. ${KEPT}` : edit ? `${KEPT} You can still save your edit.` : `${KEPT} You can still reply.`;
+  const box = edit ? `<textarea id="posted-edit" aria-label="Edit comment">${esc(S.draftText)}</textarea>
+    <div class="actions"><span class="fineprint">${gone ? "" : `Saved on ${hostKind()} at once · <kbd>⌘↩</kbd> save · `}<kbd>Esc</kbd> cancel</span><button class="secondary" data-act="posted-cancel">Cancel</button><button class="primary" data-act="${gone ? "copy-kept" : "posted-save"}" data-key="${edit}">${gone ? "Copy text" : "Save"}</button></div>`
+    : `<textarea id="draft" placeholder="Reply to ${n}…" aria-label="Reply">${esc(S.draftText)}</textarea>
+    <div class="actions"><span class="fineprint">${k.why === "deleted" ? "" : "Posted when you finish the review · <kbd>⌘↩</kbd> reply · "}<kbd>Esc</kbd> cancel</span><button class="secondary" data-act="reply-cancel">Cancel</button><button class="primary" data-act="${k.why === "deleted" ? "copy-kept" : "reply-save"}">${k.why === "deleted" ? "Copy text" : "Reply"}</button></div>`;
+  return `<div class="comment-row"><div class="c"><div class="who">${edit ? "Your edited comment" : k.who === "me" ? "Your reply in your own thread" : `Your reply to ${n}`}</div><div class="fineprint">“${esc(k.body.split("\n")[0])}”</div></div><div class="c race">${why}</div>${box}</div>`;
 }
 function blame(ci) {
   const c = COMMITS[ci], p = person(c.who);
@@ -1342,7 +1374,7 @@ function hunkPop(r) {
 function postedComment(key, who, text, deleteText, path, start, line) {
   if (S.postedWrite[key]) return `<div class="c reply"><div class="who">${who} <span class="fineprint">${S.postedWrite[key]}</span></div><div>${esc(text)}</div></div>`;
   if (S.postedEdit === key) return `<div class="c reply"><div class="who">${who} <span class="fineprint">on GitHub</span></div><textarea id="posted-edit" aria-label="Edit comment">${esc(text)}</textarea>
-    <div class="actions"><span class="fineprint">Saved on GitHub at once · <kbd>⌘↩</kbd> save · <kbd>Esc</kbd> cancel</span><button class="secondary" data-act="posted-cancel">Cancel</button><button class="primary" data-act="posted-save" data-key="${key}">Save</button></div></div>`;
+    <div class="actions"><span class="fineprint">Saved on ${hostKind()} at once · <kbd>⌘↩</kbd> save · <kbd>Esc</kbd> cancel</span><button class="secondary" data-act="posted-cancel">Cancel</button><button class="primary" data-act="posted-save" data-key="${key}">Save</button></div></div>`;
   const confirm = S.postedDelete === key ? `<div class="c reply race confirm"><span>${deleteText}</span><span class="acts"><button data-act="posted-cancel">Cancel</button><button data-act="posted-delete" data-key="${key}">Delete</button></span></div>` : "";
   return `<div class="c reply"><div class="who">${who} <span class="fineprint">on GitHub</span><span class="acts"><button data-act="posted-edit" data-key="${key}">Edit</button><button data-act="posted-ask-delete" data-key="${key}">Delete</button></span></div>${renderBody(text, path, start, line)}</div>${confirm}`;
 }
@@ -1500,7 +1532,8 @@ function syncLine() {
 function toggleViewed(p, fromFile) {
   const was = S.viewed[p] && !S.since[p];
   if (was) delete S.viewed[p]; else { S.viewed[p] = true; delete S.since[p]; }
-  if (lost()) S.waiting = { ...(S.waiting || {}), [p]: true }; else if (!gl()) sendTicks([p]);
+  // a merge request's ticks never go to GitLab, so none waits for a sign-in either
+  if (!gl()) { if (lost()) S.waiting = { ...(S.waiting || {}), [p]: true }; else sendTicks([p]); }
   const unsent = (S.draft || S.replyTo) && S.draftText.trim();
   if (!was && fromFile && p === S.open && !unsent) {
     S.tabs = S.tabs.filter(x => x !== p); S.open = S.tabs.at(-1) ?? null; S.draft = null; S.replyTo = null;
@@ -1536,10 +1569,13 @@ function finishReview(what) {
   say("Finished #148", `${what} ${S.dirty ? "Your 3 parked changes are restored." : ""}`.trim(), next && [[`Review #${next.n} next →`, "pick-pr", null, next.n]]);
 }
 function exitReview() {
-  const pend = pendingCount();
+  const edited = !!S.postedEdit, pend = pendingCount(), typed = (S.draft || S.replyTo || S.kept && S.postedEdit) && S.draftText.trim();
+  S.draft = S.replyTo = S.kept = S.postedEdit = null;
   if (S.lostAs || S.revAs) { settleLost(); S.revAs = null; S.asked = null; if (["code", "mismatch"].includes(S.auth)) S.auth = "in"; decide(S); }
   S.mode = "normal"; S.tool = "project"; S.panel = "list"; S.tabs = [OWN_FILE.path]; S.open = OWN_FILE.path; S.pop = null; S.diff = false; S.caret = null; S.resume = started();
   say("Back on feat/my-work", (allViewed() ? `All ${scopedFiles().length} files reviewed. ` : "") + (S.dirty ? "Your 3 parked changes are restored." : "Nothing to restore.") + (pend ? ` Your ${drafts()} kept for next time.` : ""));
+  // a box still open with text: its words outlive the review in a notice, as nothing shows the box after it
+  if (typed) say(edited ? "Your edit wasn't saved" : "Your comment wasn't added", "The review ended with this text still in its box. Copy it to keep it.", [["Copy text", "copy-kept"]]);
 }
 
 document.getElementById("ide").addEventListener("click", e => {
@@ -1548,7 +1584,7 @@ document.getElementById("ide").addEventListener("click", e => {
   if (S.busy === "posting" || S.busy === "exiting") return; // the review is ending: nothing else to click until it has
   const a = t.dataset.act, p = t.dataset.path;
   if (a !== "pop" && !t.closest(".pop") && S.pop) S.pop = null;
-  const busy = (S.draft || S.replyTo) && S.draftText.trim();
+  const busy = (S.draft || S.replyTo || S.kept && S.postedEdit) && S.draftText.trim();
   if (busy && ["comment", "reply", "reply-edit"].includes(a)) { e.stopPropagation(); say("Finish this comment first", "Add it or cancel it, then start another."); keepScroll = true; render(); return; }
   switch (a) {
     case "tool": S.tool = t.dataset.tool; break;
@@ -1605,19 +1641,31 @@ document.getElementById("ide").addEventListener("click", e => {
     case "use-other": S.got = t.dataset.login; // falls through: reviewing as another account on purpose
     case "anyway": if (S.pending?.login === S.got && !S.tokens.some(t => t.login === S.got)) S.tokens.push(S.pending); S.pending = null; S.asked = null; S.goneAs = null; S.ended = null; REMEMBERED[S.origin] = S.got; decide(S);
       if (S.mode === "review") { const n = viewedCount(); S.revAs = S.got; S.lostAs = null; S.lostBy = null; S.waiting = null; S.auth = "in"; carry(S.got, n); break; } if (S.account !== S.got) break; say(`Reviewing as ${S.got}`, "Remembered for this repository. Change it any time from \"Reviewing as\"."); break;
-    case "signin": S.pop = null; S.pending = null; S.authFrom = S.auth === "code" ? S.authFrom : S.auth; S.auth = "code"; S.approving = false; S.codeEnd = null; break;
+    case "signin": S.signin = (S.signin || 0) + 1; S.pop = null; S.pending = null; S.authFrom = S.auth === "code" ? S.authFrom : S.auth; S.auth = "code"; S.approving = false; S.codeEnd = document.getElementById("opt-device").value === "nocode" ? "nocode" : null; break;
     case "token": S.pop = null; S.authFrom = S.auth; S.auth = "token"; S.tokenErr = null; break;
     case "token-kind": S.tokenKind = t.dataset.v; break;
     case "ended-signout": say(`Signed out of ${S.ended}`, "Its token is removed from your IDE's password store."); S.ended = null; decide(S); break;
-    case "signin-cancel": S.pending = null; S.codeEnd = null; S.asked = null; S.auth = ["in", "pick", "blind", "gone"].includes(S.authFrom) ? S.authFrom : "out"; S.approving = false; break;
+    case "signin-cancel": S.signin = (S.signin || 0) + 1; S.pending = null; S.codeEnd = null; S.asked = null; S.auth = ["in", "pick", "blind", "gone"].includes(S.authFrom) ? S.authFrom : "out"; S.approving = false; break;
     case "copy-code": say("Code copied", "Paste it on github.com/login/device."); break;
     case "open-browser": S.approving = true; render();
       // the browser approves; Review Lens polls GitHub and picks up the token
       // then checks who approved: the browser may be signed in to the other account
-      setTimeout(() => { if (S.auth !== "code") return; S.approving = false;
-        const end = document.getElementById("opt-device").value;
-        if (end !== "ok") { S.codeEnd = end; render(); return; }
-        const asked = S.lostAs || S.goneAs || S.ended || S.expect, got = document.getElementById("opt-wrongbrowser").checked ? (asked === "example-login" ? "vatsarishabh22" : "example-login") : asked || "vatsarishabh22";
+      // whom this sign-in asks for, fixed when it starts, as the plugin's does
+      const mine = S.signin, asked = S.lostAs || S.goneAs || S.ended || S.expect;
+      const end = document.getElementById("opt-device").value;
+      const got = document.getElementById("opt-wrongbrowser").checked ? (asked === "example-login" ? "vatsarishabh22" : "example-login") : asked || "vatsarishabh22";
+      const approved = (late) => { if (S.signin !== mine) return; // Cancel, or a new sign-in on the card, ended this one
+        // the card moved on (here: Exit review while the code waits, in a lost review): the sign-in goes on, said in a
+        // balloon when it lands (spec step 2); the plugin also goes on when a review starts, which this page can't do with a code up
+        if (S.auth !== "code") {
+          if (end === "failed") return say("Couldn't sign in to GitHub", "GitHub didn't say who signed in (502), so nothing was kept.");
+          if (end !== "ok") return; // ran out, or cancelled on GitHub: nothing to say
+          if (!S.tokens.some(t => t.login === got)) S.tokens.push({ login: got, via: "Signed in with Review Lens" });
+          decide(S);
+          say(`Signed in to GitHub as ${got}${asked && got !== asked ? `, not ${asked}` : ""}`, "Kept in your IDE's password store."); render(); renderTable(); return;
+        }
+        S.approving = false;
+        if (end !== "ok" && !late) { S.codeEnd = end; render(); return; }
         const token = { login: got, via: "Signed in with Review Lens" };
         if (asked && got !== asked) { S.pending = token; S.auth = "mismatch"; S.got = got; S.asked = asked; render(); return; }
         S.ended = null; S.asked = null;
@@ -1626,7 +1674,8 @@ document.getElementById("ide").addEventListener("click", e => {
         if (S.goneAs === got) S.goneAs = null;
         decide(S); if (S.auth === "in" && S.account === got && !S.expect) S.why = "new";
         if (S.auth === "in") say(`Signed in to GitHub as ${got}`, "Kept in your IDE's password store.");
-        render(); renderTable(); }, 2200);
+        render(); renderTable(); };
+      setTimeout(approved, 2200);
       return;
     case "token-save": {
       const v = document.getElementById("tok")?.value.trim() || "";
@@ -1687,12 +1736,12 @@ document.getElementById("ide").addEventListener("click", e => {
     case "draft-cancel": S.draft = null; keepScroll = true; break;
     case "posted-edit": e.stopPropagation(); S.postedEdit = t.dataset.key; S.postedDelete = null; keepScroll = true; break;
     case "posted-ask-delete": e.stopPropagation(); S.postedDelete = t.dataset.key; S.postedEdit = null; keepScroll = true; break;
-    case "posted-cancel": e.stopPropagation(); S.postedEdit = S.postedDelete = null; keepScroll = true; break;
+    case "posted-cancel": e.stopPropagation(); S.postedEdit = S.postedDelete = S.kept = null; keepScroll = true; break;
     case "posted-save": case "posted-delete": {
       e.stopPropagation(); keepScroll = true;
       const key = t.dataset.key, del = t.dataset.act === "posted-delete", text = (document.getElementById("posted-edit")?.value || "").trim();
       if (!del && !text) break;
-      S.postedWrite[key] = del ? "Deleting…" : "Saving…"; S.postedEdit = S.postedDelete = null;
+      S.postedWrite[key] = del ? "Deleting…" : "Saving…"; S.postedEdit = S.postedDelete = S.kept = null;
       // the call goes to GitHub; the card then shows what GitHub answered (threads are read again)
       setTimeout(() => {
         delete S.postedWrite[key]; const [kind, a, b, c] = key.split(":");
@@ -1724,11 +1773,12 @@ document.getElementById("ide").addEventListener("click", e => {
       }
       break;
     case "reply": e.stopPropagation(); S.replyTo = +t.dataset.id; S.draft = null; S.draftText = ""; keepScroll = true; break;
-    case "reply-cancel": S.replyTo = null; keepScroll = true; break;
+    case "reply-cancel": S.replyTo = S.kept = null; keepScroll = true; break;
+    case "copy-kept": navigator.clipboard?.writeText(S.draftText).catch(() => {}); if (S.mode === "review") S.replyTo = S.kept = S.postedEdit = null; say("Copied", "Your text is on the clipboard."); keepScroll = true; break;
     case "reply-save": {
       const text = (document.getElementById("draft")?.value || "").trim(); keepScroll = true;
       if (!text) break;
-      (S.replies[S.replyTo] ||= []).push(text); S.replyTo = null; break;
+      (S.replies[S.replyTo] ||= []).push(text); S.replyTo = S.kept = null; break;
     }
     case "reply-edit": { const id = +t.dataset.id, list = S.replies[id]; S.draftText = list.splice(+t.dataset.i, 1)[0]; if (!list.length) delete S.replies[id]; S.replyTo = id; S.draft = null; keepScroll = true; break; }
     case "reply-del": { const id = +t.dataset.id, list = S.replies[id]; list.splice(+t.dataset.i, 1); if (!list.length) delete S.replies[id]; keepScroll = true; break; }
@@ -1766,7 +1816,7 @@ function submitReview() {
 }
 document.getElementById("ide").addEventListener("input", e => { if (e.target.id === "summary") S.sumText = e.target.value; if (e.target.id === "draft") { S.draftText = e.target.value; grow(e.target); } if (e.target.id === "cm-draft") S.cmText = e.target.value; });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { S.pop = null; S.hunk = null; S.draft = null; S.replyTo = null; S.cmEdit = null; render(); return; }
+  if (e.key === "Escape") { S.pop = null; S.hunk = null; S.draft = null; S.replyTo = null; if (S.kept) S.kept = S.postedEdit = null; S.cmEdit = null; render(); return; }
   if (e.target.id === "cm-draft" && e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); document.querySelector('[data-act="cm-save"]')?.click(); return; }
   if (e.target.id === "draft" && e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); document.querySelector('[data-act="draft-save"], [data-act="reply-save"]')?.click(); return; }
   if (S.mode !== "review" || e.target.matches("textarea, input")) return;
@@ -1780,6 +1830,8 @@ document.addEventListener("keydown", e => {
   }
 });
 document.getElementById("opt-dirty").addEventListener("change", e => { S.dirty = e.target.checked; render(); });
+document.getElementById("opt-stuck").addEventListener("change", () => render());
+document.getElementById("opt-refused").addEventListener("change", () => render());
 document.getElementById("opt-reset").addEventListener("click", () => { for (const k in REMEMBERED) delete REMEMBERED[k]; for (const k in SERVER_KIND) delete SERVER_KIND[k]; for (const k in LISTED) delete LISTED[k]; S = resolve(blank()); render(); });
 document.querySelectorAll('input[name="stack"]').forEach(r => r.addEventListener("change", () => { S.stack = stackMode(); stackFresh = true; if (S.scope !== "since") { S.scope = "all"; S.picked = new Set(); } render(); }));
 // the GitLab chips turn the GitLab repository on, as they only happen there
@@ -1815,11 +1867,12 @@ function said(kind, login, n) {
   return [...({
     // the host's own words, whatever they are (a 404, no token, no answer): nothing moved
     blind: [`Not switched to ${login}`, `GitHub answered 404 for ${login}. Still reviewing as ${acctLogin()}.`],
-    again: [`Signed in to GitHub as ${login}`, n ? `The review goes on: ${plural(n, "tick that waited is", "ticks that waited are")} sent.` : "The review goes on."],
-    "signout-review": [`Signed out of Review Lens as ${login}`, "The review keeps going: ticks wait until you sign in again or pick another account in the account row."],
+    again: [`Signed in to GitHub as ${login}`, n ? `The review goes on: ${plural(n, "tick that waited is", "ticks that waited are")} being sent.` : "The review goes on."],
+    "signout-review": [`Signed out of Review Lens as ${login}`, gl() ? "The review keeps going; ticks stay on this laptop." : "The review keeps going: ticks wait until you sign in again or pick another account in the account row."],
     signout: [`Signed out of Review Lens as ${login}`, "In every repository. This one picks its account again."],
     handover: [`Review Lens's sign-in for ${login} is gone`, `gh is signed in as ${login} too, so nothing else changes.`],
-    gone: [`${login} isn't signed in any more`, S.mode === "review" ? "Keep reading and ticking: ticks wait. The account row asks when you want to send." : "Sign in again, or use another account here."],
+    gone: [`${login} isn't signed in any more`, S.mode !== "review" ? "Sign in again, or use another account here." : gl() ? "Keep reading and ticking: ticks stay on this laptop. The account row signs you in again." :
+      "Keep reading and ticking: ticks wait. The account row asks when you want to send."],
   })[kind], null, kind === "blind" ? "err" : "keep"];
 }
 function renderTable() {
@@ -1859,6 +1912,7 @@ document.getElementById("opt-gone").addEventListener("click", () => {
   render(); renderTable();
 });
 document.getElementById("opt-fork").addEventListener("change", pickOrigin);
+document.getElementById("opt-reload").addEventListener("click", () => { if (S.mode === "review") say("Couldn't load the review again", "Your account changed, and reading the review failed: git didn't answer in 30 s. It loads again when your next step ends.", null, "err"); else say("Start the review of #148 first", "This happens when the account changes during one."); render(); });
 document.getElementById("opt-limited").addEventListener("click", () => { glOn(); S.limited = true; if (S.mode !== "review") S.tool = "review"; render(); setTimeout(() => { S.limited = false; render(); }, 3500); });
 const toFinish = () => { if (S.mode === "review") { S.pop = "submit"; S.popAt = S.tabs.length ? "bar" : "panel"; if (S.popAt === "panel") S.tool = "review"; } else say("Start the review of !148 first", "Then open Finish review."); };
 document.getElementById("opt-webdrafts").addEventListener("click", () => { glOn(); S.webDrafts = true; toFinish(); render(); });
@@ -1868,6 +1922,23 @@ document.getElementById("opt-refuse").addEventListener("click", () => { glOn(); 
 document.getElementById("opt-wide").addEventListener("click", () => { S.impactWide = !S.impactWide; render(); });
 document.getElementById("opt-slow").addEventListener("click", () => { S.impactSlow = !S.impactSlow; render(); });
 document.getElementById("opt-noimpact").addEventListener("click", () => { S.noImpact = !S.noImpact; render(); });
+document.getElementById("opt-typing").addEventListener("change", e => {
+  const why = e.target.value, path = "src/app/modules/invoices/repositories/invoice_line_repo.py";
+  S = resolve(blank()); S.mode = "review"; S.tool = "project"; openPath(path);
+  const t = S.threads.find(x => x.id === 3), { id, line, who, body } = t;
+  S.replyTo = id; S.draftText = "Good point. Could the export also send a blank quantity? Then int() fails on the empty string too.";
+  const ofEdit = why.startsWith("edit");
+  if (["moved", "scope", "deleted", "own"].includes(why) || ofEdit) S.kept = { id, path, line, who: why === "own" ? "me" : who, body, why: why === "editgone" ? "deleted" : why, refused: why === "edit" };
+  if (["moved", "scope", "own"].includes(why) || ofEdit) { t.line = null; t.oldLine = line; if (why !== "scope") t.state = "outdated"; }
+  if (why === "resolved") { t.state = "resolved"; t.resolvedBy = "dan"; S.typedOn = id; }
+  if (why === "deleted") S.threads = S.threads.filter(x => x !== t);
+  if (ofEdit) { if (why !== "editgone") t.replies.push({ who: "me", text: "Good point." }); S.replyTo = null; S.postedEdit = `r:${id}:${t.replies.length - 1}`; }
+  if (why === "edit") { say("Couldn't save the edit", `${hostKind()} didn't answer in 60 s`, null, "err"); }
+  if (why.startsWith("file")) { S.replyTo = null; say("Your comment wasn't added", `${why === "filegone" ? "invoice_line_repo.py isn't in the commits you picked." : "The commits you picked delete invoice_line_repo.py."} Copy it to keep it.`, [["Copy text", "copy-kept"]]); }
+  if (why === "editexit") S.kept = { id, path, line, who, body, why: "moved" };
+  if (why === "exit" || why === "editexit") exitReview();
+  render();
+});
 document.getElementById("opt-moved").addEventListener("click", () => {
   S.replies[4] = ["Agreed, I'll keep parse_failures until the board moves."];
   if (S.mode === "review") { S.tool = "review"; S.filesView = "comments"; S.cmFilter = "all"; }

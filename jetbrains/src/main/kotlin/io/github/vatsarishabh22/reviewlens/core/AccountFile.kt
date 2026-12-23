@@ -24,6 +24,11 @@ class AccountFile(private val git: GitClient) {
     /** Remembers [login] on [server] whatever was: the switch, your click (spec/gitlab.md, Signing in, step 7). */
     fun remember(server: String, login: String) = synchronized(LOCK) { writeWhole(file, Gson().toJson(Saved(server, login))) }
 
+    /** Forgets [login] on [server] when the file names it (your Sign out, spec/gitlab.md, step 7); whether it did. */
+    fun forget(server: String, login: String): Boolean = synchronized(LOCK) {
+        login(server).equals(login, ignoreCase = true).also { if (it) Files.deleteIfExists(file) }
+    }
+
     private companion object {
         /** One writer at a time, so a list's check-then-write never lands over a switch's write made between the two. */
         val LOCK = Any()

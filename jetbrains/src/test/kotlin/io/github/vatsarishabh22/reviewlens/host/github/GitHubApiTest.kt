@@ -111,6 +111,14 @@ class GitHubApiTest {
     }
 
     @Test
+    fun `the Viewed read sent asks who it is read as, and names them or nobody`() {
+        fun answer(viewer: String) = 200 to """{"data":{"viewer":$viewer,"repository":{"pullRequest":{"id":"PR_1","files":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}"""
+        val client = GitHubClient(serve(answer("""{"login":"me"}"""), answer("null")), GitHubRepo("acme", "shop"))
+        val viewers = List(2) { client.viewedStates(1).viewer }
+        assertEquals("asked, named", "true [me, null]", "${"viewer{login}" in bodies.first()} $viewers")
+    }
+
+    @Test
     fun `a read refused beside the viewer's login is a refusal, the login being no sign the read ran`() {
         // composed: the list and threads queries ask viewer{login}; an org's SAML refusal of the repository beside it
         val saml = """{"data":{"viewer":{"login":"me"},"repository":null},"errors":[{"type":"FORBIDDEN","path":["repository"],"locations":[{"line":1,"column":30}],"message":"Resource protected by organization SAML enforcement."}]}"""
@@ -360,6 +368,18 @@ class GitHubApiTest {
         assertEquals(1, auth.size)
     }
 
+    /** A 401 whose renewal is another account's token: no replacement for this one, so the call stays refused and the review is lost, said by who the tool holds. */
+    @Test
+    fun `a 401 whose renewal is another account's token stays a refusal naming who the tool holds, so the card shows`() {
+        serve(401 to """{"message":"Bad credentials"}""")
+        val root = "http://127.0.0.1:${server.address.port}"
+        val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(),
+            tokens = gh { _ -> throw io.github.vatsarishabh22.reviewlens.core.OtherAccount("glab", "bob", "alice") })
+        val e = fails { api.graphql("{}", 5_000) }
+        assertEquals("glab is signed in as bob, not alice: sign in as alice with glab auth login", e.message)
+        assertEquals(listOf(true, 1), listOf(e.refused, auth.size))
+    }
+
     /** A 401 late in the call's time: no time was left to ask whose gh's token is, so it is no replacement and the call stays refused. */
     @Test
     fun `a 401 whose renewal had no time left to check stays a refusal, so the card shows`() {
@@ -384,6 +404,25 @@ class GitHubApiTest {
         now = "t2" // gh still has the token GitHub refused: said once, never sent again
         assertEquals("Bad credentials", fails { api.graphql(graphqlBody("query{x}", emptyMap()), 5_000) }.message)
         assertEquals(3, auth.size)
+    }
+
+    /** spec/gitlab.md step 7: a sign-in lost mid-review: a 401 nothing replaced drops the review's pick, so the next call picks again. */
+    @Test
+    fun `a 401 no renewal replaced drops the cached pick, and one a renewal replaced keeps it`() {
+        val bad = """{"message":"Bad credentials"}"""
+        serve(401 to bad, 401 to bad, 200 to """{"data":{"x":1}}""")
+        val root = "http://127.0.0.1:${server.address.port}"
+        val git = io.github.vatsarishabh22.reviewlens.core.GitClient(java.nio.file.Files.createTempDirectory("review-lens-lost"))
+        fun picked(renewal: String?): Pair<Boolean, Boolean> {
+            val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), tokens = gh { _ -> renewal })
+            io.github.vatsarishabh22.reviewlens.host.ReviewHosts.picked[git.root] = io.github.vatsarishabh22.reviewlens.core.Pick(GitHubClient(api, GitHubRepo("acme", "shop")))
+            val failed = runCatching { api.graphql("{}", 5_000) }.isFailure
+            return failed to (io.github.vatsarishabh22.reviewlens.host.ReviewHosts.current(git) != null)
+        }
+        try {
+            assertEquals("refused, nothing replaced it: the pick is dropped", true to false, picked(null))
+            assertEquals("refused, then sent again with the renewed token: the pick stays", false to true, picked("t2"))
+        } finally { io.github.vatsarishabh22.reviewlens.host.ReviewHosts.picked.remove(git.root) }
     }
 
     /** Two calls refused at once after a sign-in: the second finds the token already swapped by the first and still re-sends. */

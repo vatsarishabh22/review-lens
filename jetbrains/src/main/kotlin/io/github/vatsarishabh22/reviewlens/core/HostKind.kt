@@ -16,15 +16,27 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
                 /** The checkout's remembered account ([AccountFile]), whoever's token stands for it; null while none is. */
                 val remembered: String? = null,
                 /** A list's token not checked to be [remembered]'s (glab's: the list's read checks it): a review never takes it. */
-                val unchecked: Boolean = false) {
+                val unchecked: Boolean = false,
+                /** Review Lens's own account whose pair is gone, when [cli] holds the same login and goes on for it (spec step 7). */
+                val standsIn: String? = null,
+                /** Origin's server, known with no host: the row names the account there even when nothing can be sent. */
+                val server: String? = null,
+                /** The tool couldn't be asked whose token it holds (a prompt nobody answered, the host silent): not signed out, unknown. */
+                val unanswered: Boolean = false,
+                /** The claiming kind's name ("GitHub"), known with no host: a lost review's words still name it. */
+                val name: String? = null) {
     /**
      * Who "Reviewing as" names for this pick (spec/gitlab.md, Signing in, steps 5 and 7), the one rule for the list and a
      * review: Review Lens's own [account] when in use, else the [viewer] a list was read as, else the [remembered] one,
-     * through [cli]; [signedIn] false only when a read named another account. Null with no host or no account.
+     * else the one [cli] [standsIn] for; with no host, that account not signed in. [signedIn] false also when a read named
+     * another account or refused the token. A stand-in ([InUse.handover]) only once known to be that account's: a checked
+     * token, or an [unchecked] one the [viewer] read names. Null with no account to name, or no server known.
      */
     fun inUse(held: List<HeldAccount>, viewer: String? = null, signedIn: Boolean = true): InUse? {
-        val server = host?.server ?: return null
-        return InUse(server, account ?: viewer ?: remembered ?: return null, cli, held, signedIn)
+        val server = host?.server ?: this.server ?: return null
+        val known = signedIn && host != null
+        return InUse(server, account ?: viewer ?: remembered ?: standsIn ?: return null, cli, held, known,
+            handover = standsIn != null && known && (!unchecked || viewer.equals(standsIn, ignoreCase = true)), unanswered = unanswered && host == null)
     }
 }
 
@@ -35,6 +47,9 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
 interface HostKind {
     /** What this kind of host calls one review (`#7` pull request, `!5` merge request). */
     val unit: ReviewUnit
+
+    /** The host's name in the UI's words ("GitHub", "GitLab"), the same as its [ReviewHost.name]. */
+    val name: String
 
     /** Whether [server] (origin's host, an SSH alias resolved) is this kind's. */
     fun claims(server: String): Boolean
@@ -63,15 +78,25 @@ data class HeldAccount(val login: String, val from: List<String>) {
 
 /**
  * The account [login] a checkout reviews as on [server], through [cli] (null: Review Lens's own), and every one [held]
- * there; not [signedIn] when [login] is only the remembered one, a list read naming nobody or another account.
+ * there; not [signedIn] when [login] is only the remembered one, a list read naming nobody or another account; a
+ * [handover] when [cli] stands in for Review Lens's own sign-in of [login], which ended (spec/gitlab.md, step 7); [unanswered]
+ * when not [signedIn] only because the tool couldn't be asked.
  */
-data class InUse(val server: String, val login: String, val cli: String?, val held: List<HeldAccount>, val signedIn: Boolean = true)
+data class InUse(val server: String, val login: String, val cli: String?, val held: List<HeldAccount>, val signedIn: Boolean = true, val handover: Boolean = false,
+                 val unanswered: Boolean = false)
 
 /**
- * A token was found but whose it is couldn't be told (the host didn't answer): said, never read as signed out. [timedOut]
- * when no time was left to ask: after a 401 that is no replacement, so the call stays a refusal (HostHttp's renewal).
+ * A token was found but whose it is couldn't be told (the host didn't answer), or the keychain holding it couldn't be
+ * read: said, never read as signed out. [timedOut] when no time was left to ask: after a 401 that is no replacement, so
+ * the call stays a refusal (HostHttp's renewal).
  */
 class UncheckedAccount(message: String, val timedOut: Boolean = false) : RuntimeException(message)
+
+/**
+ * A tool's token the host says is another account's, not the one asked for: no token for it (spec/gitlab.md, step 7), so
+ * a review loses that account's sign-in, its words naming who the tool holds; never "couldn't tell" ([UncheckedAccount]).
+ */
+class OtherAccount(by: String, holds: String, wanted: String) : RuntimeException(notTheAccount(by, holds, wanted))
 
 /** A tool or host ([by]) holding [holds] where [wanted] is the account: what to run, with [tool]'s login command when one signs in. */
 fun notTheAccount(by: String, holds: String, wanted: String, tool: String? = by) =
@@ -88,9 +113,9 @@ interface TokenSource {
     /**
      * Another token than [refused], which the server just answered 401 to (revoked, expired, a new sign-in meanwhile);
      * null when there is none. The transport treats a throw, or the refused token handed back, as no replacement, except
-     * [UncheckedAccount] with time left to ask: the call then fails with its words, not marked refused. A
-     * source whose renewal spends something single-use (a refresh token) renews once for however many calls were refused
-     * with the same token.
+     * [UncheckedAccount] with time left to ask: the call then fails with its words, not marked refused. An [OtherAccount]
+     * leaves the call refused, in its words. A source whose renewal spends something single-use (a refresh token) renews
+     * once for however many calls were refused with the same token.
      */
     fun renewed(refused: String, timeoutMs: Int): String?
 }

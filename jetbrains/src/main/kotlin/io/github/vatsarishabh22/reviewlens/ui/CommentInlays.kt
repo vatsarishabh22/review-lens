@@ -79,7 +79,9 @@ class CommentInlays(private val project: Project) : Disposable {
      * The open comment box; its field outlives re-renders so typing survives a refresh. An EditorTextField (a small
      * editor of its own), not a text area: Enter and Backspace then act on it, never on the read-only file around it.
      */
-    private class Box(val change: FileChange, val line: Int, val text: EditorTextField, val editing: Draft? = null, val thread: ReviewThread? = null, val posted: ThreadComment? = null, val startLine: Int? = null)
+    private class Box(val change: FileChange, val line: Int, val text: EditorTextField, val editing: Draft? = null, val thread: ReviewThread? = null, val posted: ThreadComment? = null, val startLine: Int? = null,
+                      /** Reopened after the host didn't confirm the edit. */
+                      val unconfirmed: Boolean = false)
 
     private var box: Box? = null
 
@@ -105,7 +107,7 @@ class CommentInlays(private val project: Project) : Disposable {
                 plus.remove(event.editor); blocks.remove(event.editor); shown.remove(event.editor)
             }
         }, this)
-        ReviewService.of(project).onChanged(this) { editors().forEach(::render) }
+        ReviewService.of(project).onChanged(this) { letGo(); editors().forEach(::render) }
         HostThreads.of(project).onChanged(this) { editors().forEach(::render) }
     }
 
@@ -136,7 +138,7 @@ class CommentInlays(private val project: Project) : Disposable {
      * Opens the comment box under [line] (1-based), or inside [thread]'s card as a reply, empty or holding the pending
      * [editing] draft, or in place of your [posted] comment to edit it on GitHub; [text] when it reopens after a refusal. One box at a time.
      */
-    private fun open(editor: Editor, line: Int, editing: Draft? = null, thread: ReviewThread? = null, posted: ThreadComment? = null, text: String? = null, startLine: Int? = null) {
+    private fun open(editor: Editor, line: Int, editing: Draft? = null, thread: ReviewThread? = null, posted: ThreadComment? = null, text: String? = null, startLine: Int? = null, unconfirmed: Boolean = false) {
         val change = changeIn(editor) ?: return
         if (box?.text?.text?.isNotBlank() == true) return backToBox()
         val placeholder = when {
@@ -148,7 +150,7 @@ class CommentInlays(private val project: Project) : Disposable {
         DumbAwareAction.create { save() }.registerCustomShortcutSet(CommonShortcuts.getCtrlEnter(), field)
         DumbAwareAction.create { close() }.registerCustomShortcutSet(CommonShortcuts.ESCAPE, field)
         field.addDocumentListener(object : DocumentListener { override fun documentChanged(event: DocumentEvent) = grow(field) })
-        box = Box(change, line, field, editing, thread, posted, startLine)
+        box = Box(change, line, field, editing, thread, posted, startLine, unconfirmed)
         editors().forEach(::render)
         SwingUtilities.invokeLater { grow(field) } // an edited draft opens at its full height
         box?.text?.let { SwingUtilities.invokeLater { IdeFocusManager.getInstance(project).requestFocus(it, true) } }
@@ -164,7 +166,7 @@ class CommentInlays(private val project: Project) : Disposable {
         val file = FileDocumentManager.getInstance().getFile(editor.document) ?: return open(editor, line)
         val changed = ReviewGutter.of(project).changedLines(file).map { it + 1 }.toSet()
         if (!inOneDiffBlock(changed, lines.first, lines.last)) {
-            notify(project, "Commenting on line $line", "GitHub takes a comment on several lines only inside one block of the diff: changed lines and the 3 around them.")
+            notifyInReview(project, "Commenting on line $line", "GitHub takes a comment on several lines only inside one block of the diff: changed lines and the 3 around them.")
             return open(editor, line)
         }
         open(editor, lines.last, startLine = lines.first)
@@ -188,12 +190,12 @@ class CommentInlays(private val project: Project) : Disposable {
     private fun backToBox() {
         val open = box ?: return
         val shown = editors().firstOrNull { changeIn(it)?.path == open.change.path }
-        if (shown == null) openPath(project, open.change.path, line = open.line) // its file was closed: open it there
+        if (shown == null) openPath(project, open.change.path, line = threadLine(open) ?: open.line) // its file was closed: open it there
         else {
-            shown.scrollingModel.scrollTo(LogicalPosition(open.line - 1, 0), ScrollType.CENTER)
+            shown.scrollingModel.scrollTo(LogicalPosition(lineOf(open, shown) - 1, 0), ScrollType.CENTER)
             IdeFocusManager.getInstance(project).requestFocus(open.text, true)
         }
-        notify(project, "Finish this comment first", "Add it or cancel it, then start another.")
+        notifyInReview(project, "Finish this comment first", "Add it or cancel it, then start another.")
     }
 
     private fun close() {
@@ -206,6 +208,7 @@ class CommentInlays(private val project: Project) : Disposable {
         val open = box ?: return
         val body = open.text.text.trim()
         if (body.isEmpty()) return
+        if (gone(open)) return copy(open)
         box = null
         val comments = ReviewDrafts.of(project)
         if (open.posted != null) {
@@ -249,23 +252,30 @@ class CommentInlays(private val project: Project) : Disposable {
         val placed = threads.mapNotNull { (thread, line) -> line?.let { it to thread } }.groupBy({ it.first }, { it.second })
         val listedOnly = threads.count { it.second == null }
         val open = box?.takeIf { it.change.path == change.path }
+        // in its thread's card while one is placed, on whatever line; else a card of its own at its line, never hidden
+        val inThread = open?.takeIf { threadLine(it) != null }
+        val own = open?.takeIf { inThread == null }
+        val ownLine = own?.let { lineOf(it, editor) }
         val replies = placed.values.flatten().associate { it.id to ReviewDrafts.of(project).repliesTo(it) }
-        val key = listOf(change, drafts, placed, replies, listedOnly, open, unfolded.toSet(), HostThreads.of(project).pending, confirming, editor.document.lineCount)
+        val key = listOf(change, drafts, placed, replies, listedOnly, open, ownLine, open?.let(::gone), unfolded.toSet(), HostThreads.of(project).pending, confirming, editor.document.lineCount)
         if (shown[editor] == key && editor in blocks) return
         shown[editor] = key
+        val typing = open != null && UIUtil.isFocusAncestor(open.text)
         blocks.remove(editor)?.forEach(Disposer::dispose)
         val manager = EditorEmbeddedComponentManager.getInstance()
         fun at(offset: Int, above: Boolean) = EditorEmbeddedComponentManager.Properties(EditorEmbeddedComponentManager.ResizePolicy.none(), null, !above, above, 0, offset)
-        val lines = (drafts.keys + placed.keys + listOfNotNull(open?.takeIf { it.thread == null }?.line)).filter { it in 1..editor.document.lineCount }.toSortedSet()
+        val lines = ((drafts.keys + placed.keys).filter { it in 1..editor.document.lineCount } + listOfNotNull(ownLine)).toSortedSet() // an empty file has no lines, its box still stands
         blocks[editor] = lines.mapNotNull { line ->
-            manager.addComponent(ex, block(editor, line, drafts[line].orEmpty(), placed[line].orEmpty(), open?.takeIf { it.line == line }),
+            manager.addComponent(ex, block(editor, line, drafts[line].orEmpty(), placed[line].orEmpty(), inThread, own?.takeIf { ownLine == line }),
                 at(editor.document.getLineEndOffset(line - 1), false))
         } + listOfNotNull(listedOnly.takeIf { it > 0 }?.let { manager.addComponent(ex, outdatedStrip(it), at(0, true)) })
+        // rebuilt while you type (a thread moved, someone resolved it): the caret stays in the box
+        if (typing) open?.text?.let { SwingUtilities.invokeLater { IdeFocusManager.getInstance(project).requestFocus(it, true) } }
     }
 
-    private fun block(editor: Editor, line: Int, drafts: List<Draft>, threads: List<ReviewThread>, open: Box?): JComponent {
-        val cards = threads.map { threadCard(editor, line, it, open?.takeIf { box -> box.thread?.id == it.id }) } +
-            listOfNotNull(mineCard(editor, line, drafts, open?.takeIf { it.thread == null }))
+    private fun block(editor: Editor, line: Int, drafts: List<Draft>, threads: List<ReviewThread>, inThread: Box?, own: Box?): JComponent {
+        val cards = threads.map { threadCard(editor, line, it, inThread?.takeIf { box -> box.hangsOn(it) }) } +
+            listOfNotNull(mineCard(editor, line, drafts, own?.takeIf { it.thread == null }), own?.takeIf { it.thread != null }?.let(::looseCard))
         val column = stack(*cards.flatMapIndexed { i, card -> if (i == 0) listOf(card) else listOf(vgap(6), card) }.toTypedArray())
         // the width is fixed here, the height left to the cards, so a growing box moves the line below it
         val width = WIDTH // inside a JPanel, WIDTH would be Swing's ImageObserver.WIDTH (1)
@@ -286,7 +296,7 @@ class CommentInlays(private val project: Project) : Disposable {
         val look = CommentLook.of(thread.state)
         fun author(i: Int) = if (i == 0 && thread.mine || thread.comments[i].mine) "You" else thread.comments[i].author
         fun bold(text: String) = JBLabel(text).apply { font = JBFont.label().asBold(); foreground = ReviewColors.editorText }
-        val card = if (thread.resolved && thread.url !in unfolded && mine.isEmpty()) {
+        val card = if (thread.resolved && thread.url !in unfolded && mine.isEmpty() && open == null) {
             val more = thread.comments.size - 1
             JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                 border = JBUI.Borders.empty(6, 12)
@@ -303,7 +313,7 @@ class CommentInlays(private val project: Project) : Disposable {
                 isOpaque = false
                 add(row(bold(author(0)), Pill(look.label(host), look.fill, look.fg)), BorderLayout.WEST)
                 add(row(*listOfNotNull(
-                    ActionLink("Fold") { unfolded -= thread.url; editors().forEach(::render) }.takeIf { thread.resolved && mine.isEmpty() },
+                    ActionLink("Fold") { unfolded -= thread.url; editors().forEach(::render) }.takeIf { thread.resolved && mine.isEmpty() && open == null },
                     *postedLinks(editor, line, thread, thread.comments[0], open).toTypedArray(),
                     resolveLink(thread),
                     ActionLink("Open on $host ↗") { BrowserUtil.browse(thread.url) },
@@ -334,8 +344,11 @@ class CommentInlays(private val project: Project) : Disposable {
                 }, vgap(2), text(draft.body).apply { foreground = ReviewColors.editorText }))
             }
             // Reply is offered only on open threads, so a reply waiting on one someone else resolved means they did it since
-            val raced = (thread.resolvedByOther && mine.isNotEmpty()).takeIf { it }?.let {
-                indented(wrappingText("${thread.resolvedBy ?: "Someone"} resolved this after you replied. Your reply still posts; the thread stays resolved.", JBFont.small())
+            val typed = open != null && open.posted == null
+            val raced = (thread.resolvedByOther && (mine.isNotEmpty() || typed)).takeIf { it }?.let {
+                val who = thread.resolvedBy ?: "Someone"
+                indented(wrappingText(if (typed) "$who resolved this thread. Your reply still posts, and it stays resolved."
+                    else "$who resolved this after you replied. Your reply still posts; the thread stays resolved.", JBFont.small())
                     .apply { foreground = ReviewColors.warn; setSize(WIDTH - JBUI.scale(40), Short.MAX_VALUE.toInt()) })
             }
             val tail = when {
@@ -428,20 +441,79 @@ class CommentInlays(private val project: Project) : Disposable {
             .apply { toolTipText = if (resolve) "Resolves the conversation on $host now" else "Reopens the conversation on $host now" }
     }
 
-    private fun refused(error: Throwable, title: String) = notify(project, title, error.message ?: "$host didn't answer", NotificationType.WARNING)
+    private fun refused(error: Throwable, title: String) = notifyInReview(project, title, error.message ?: "$host didn't answer", NotificationType.WARNING)
+
+    /** Whether this box can stand in [thread]'s card: its own thread, still holding the comment being edited. */
+    private fun Box.hangsOn(thread: ReviewThread) = this.thread?.id == thread.id && (posted == null || thread.comments.any { it.id == posted.id })
+
+    /** The line [open]'s thread sits under now, whose card then holds it; null when it has none on this version. */
+    private fun threadLine(open: Box): Int? = HostThreads.of(project).threadsOn(open.change, ReviewService.of(project).meta?.range?.to).firstOrNull { (thread, line) -> line != null && open.hangsOn(thread) }?.second
+
+    /** The line [open] stands on now in [editor]: its thread's, else its own, the last one when the file is shorter. */
+    private fun lineOf(open: Box, editor: Editor): Int = threadLine(open) ?: open.line.coerceIn(1, editor.document.lineCount.coerceAtLeast(1))
+
+    /** Whether what [open] would post to was deleted on the host: only once a read lacks it, never while the threads weren't read. */
+    private fun gone(open: Box) = open.thread != null && HostThreads.of(project).threads?.none { open.hangsOn(it) } == true
+
+    /** The box of a thread this version can't show under its line, in a card of its own that says why: its text stays in sight. */
+    private fun looseCard(open: Box): JComponent {
+        val first = open.thread!!.comments[0]
+        val head = stack(JBLabel(looseTitle(if (open.thread.mine || first.mine) null else first.author, open.posted != null)).apply { font = JBFont.label().asBold(); foreground = ReviewColors.editorText },
+            vgap(2), mutedLabel("“${previewLine(first.body)}”")).apply { border = JBUI.Borders.empty(8, 12) }
+        val why = wrappingText(looseWhy(gone(open), open.posted != null, open.unconfirmed, host), JBFont.small()).apply { foreground = ReviewColors.warn; setSize(WIDTH - JBUI.scale(24), Short.MAX_VALUE.toInt()) }
+        val said = JPanel(BorderLayout()).apply { isOpaque = false; border = JBUI.Borders.compound(JBUI.Borders.customLineTop(ReviewColors.line), JBUI.Borders.empty(8, 12)); add(why) }
+        return stack(head, said, boxPanel(open, if (open.posted != null) "Save" else "Reply")).apply {
+            isOpaque = true; background = ReviewColors.editorBackground; border = RoundedLineBorder(ReviewColors.line, JBUI.scale(8))
+        }
+    }
+
+    /** What [open] holds, on the clipboard, and the box closed: nothing is left to post it to. A pending reply being edited waits with these words, never its old ones. */
+    private fun copy(open: Box) {
+        open.editing?.let { ReviewDrafts.of(project).edit(it, open.text.text.trim()) }
+        toClipboard(open.text.text.trim())
+        close()
+    }
+
+    private fun toClipboard(text: String) {
+        CopyPasteManager.getInstance().setContents(StringSelection(text))
+        notify(project, "Copied", "Your text is on the clipboard.")
+    }
+
+    /** A box whose file the review no longer shows (it left the scope, the picked commits delete it, or the review ended) has no line to stand on: its text goes into a notice, never held out of sight. */
+    private fun letGo() {
+        val open = box ?: return
+        val service = ReviewService.of(project)
+        val change = service.changes.find { it.path == open.change.path }
+        if (change != null && change.status != 'D') return // an ended review shows no file
+        box = null
+        // an edit left as it was loses nothing: its comment still says it
+        open.text.text.trim().takeIf { it.isNotEmpty() && it != (open.editing?.body ?: open.posted?.body)?.trim() }?.let {
+            keepText(open, it, when {
+                !service.isActive -> "The review ended with this text still in its box."
+                change != null -> "The commits you picked delete ${change.name}."
+                else -> "${open.change.name} isn't in the commits you picked."
+            })
+        }
+    }
+
+    /** [body] in a notice to copy: a plain one, as a review's own is expired at Exit. */
+    private fun keepText(was: Box, body: String, why: String, unconfirmed: Boolean = was.unconfirmed) {
+        val title = when {
+            unconfirmed -> "Your edit isn't confirmed on $host"
+            was.editing != null || was.posted != null -> "Your edit wasn't saved"
+            else -> "Your comment wasn't added"
+        }
+        notify(project, title, "$why Copy it to keep it.",
+            NotificationType.WARNING, DumbAwareAction.create("Copy text") { toClipboard(body) })
+    }
 
     /** A refused save reopens its box with the text, so nothing typed is lost; as an edit of its draft while [stillEditing]. */
     private fun reopen(was: Box, body: String, stillEditing: Boolean = true) {
         val editor = editors().firstOrNull { changeIn(it)?.path == was.change.path }
-        // a box shows only under what it hangs on: a thread or posted comment deleted meanwhile has nowhere to show it
-        val threads = HostThreads.of(project).threads.orEmpty()
-        val thread = was.thread?.let { t -> threads.firstOrNull { it.id == t.id } }
-        val anchored = (was.thread == null || thread != null) && (was.posted == null || thread?.comments?.any { it.id == was.posted.id } == true)
-        // its file was closed meanwhile, its thread or comment deleted, or another box holds text (a posted edit is refused
-        // seconds later): the text goes into a notice to copy instead, so nothing typed is ever lost
-        if (editor == null || !anchored || box?.text?.text?.isNotBlank() == true) return notify(project, "Your text is kept", "Its comment box couldn't open again here. Copy it to try again.",
-            NotificationType.WARNING, DumbAwareAction.create("Copy text") { CopyPasteManager.getInstance().setContents(StringSelection(body)) })
-        open(editor, was.line, editing = was.editing?.takeIf { stillEditing }, thread = was.thread, posted = was.posted, text = body, startLine = was.startLine ?: was.editing?.startLine)
+        // its file was closed meanwhile, or another box holds text (a posted edit is refused seconds later): the text goes
+        // into a notice to copy instead, so nothing typed is ever lost
+        if (editor == null || box?.text?.text?.isNotBlank() == true) return keepText(was, body, "Its box couldn't open again here.", unconfirmed = was.posted != null)
+        open(editor, was.line, editing = was.editing?.takeIf { stillEditing }, thread = was.thread, posted = was.posted, text = body, startLine = was.startLine ?: was.editing?.startLine, unconfirmed = was.posted != null)
     }
 
     /** A comment body as GitHub renders it (markdown, links open in the browser), sized to the card's width less [inset]. */
@@ -498,7 +570,8 @@ class CommentInlays(private val project: Project) : Disposable {
 
     /** The open box with Cancel and [verb] (Save when editing), and the keys that do the same. */
     private fun boxPanel(open: Box, verb: String): JComponent {
-        val add = JButton(if (open.editing != null || open.posted != null) "Save" else verb).apply {
+        val gone = gone(open)
+        val add = JButton(if (gone) "Copy text" else if (open.editing != null || open.posted != null) "Save" else verb).apply {
             putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)
             addActionListener { save() }
         }
@@ -518,7 +591,7 @@ class CommentInlays(private val project: Project) : Disposable {
             background = ReviewColors.surface
             border = JBUI.Borders.compound(JBUI.Borders.customLineTop(ReviewColors.line), JBUI.Borders.empty(6, 10))
             // an edit of a posted comment goes to GitHub at once; everything else waits for Finish review
-            add(mutedLabel("${if (open.posted != null) "Saved on $host at once" else "Posted when you finish the review"} · ${KeymapUtil.getShortcutsText(CommonShortcuts.getCtrlEnter().shortcuts)} ${verb.lowercase().substringBefore(' ')} · Esc cancel"))
+            add(mutedLabel(if (gone) "Esc cancel" else "${if (open.posted != null) "Saved on $host at once" else "Posted when you finish the review"} · ${KeymapUtil.getShortcutsText(CommonShortcuts.getCtrlEnter().shortcuts)} ${verb.lowercase().substringBefore(' ')} · Esc cancel"))
             add(row(cancel, add, gap = 8), BorderLayout.EAST)
             suggest?.let { add(it, BorderLayout.WEST) }
         }
@@ -576,5 +649,20 @@ class CommentInlays(private val project: Project) : Disposable {
         }
 
         fun of(project: Project): CommentInlays = project.service()
+
+        /** The loose card's title: a reply to [author], in your own thread (null), or your posted comment being [edit]ed. */
+        internal fun looseTitle(author: String?, edit: Boolean) = if (edit) "Your edited comment" else author?.let { "Your reply to $it" } ?: "Your reply in your own thread"
+
+        /** Why the box stands alone and what to do, on any [host]: what it posts to is [gone], or isn't on this version; an edit [unconfirmed] may have landed (a call that timed out). */
+        internal fun looseWhy(gone: Boolean, edit: Boolean, unconfirmed: Boolean, host: String): String {
+            val elsewhere = "This thread isn't on the version you're reading."
+            return when {
+                gone && edit -> "This comment was deleted on $host, so there is nothing left to edit. Copy your text to keep it."
+                gone -> "This thread was deleted on $host, so your reply has nowhere to go. Copy your text to keep it."
+                unconfirmed -> "Your edit isn't confirmed on $host. Save sends it again. $elsewhere"
+                edit -> "$elsewhere You can still save your edit."
+                else -> "$elsewhere You can still reply."
+            }
+        }
     }
 }

@@ -5,6 +5,7 @@ import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.EditorTextField
 import com.intellij.ui.JBColor
@@ -380,6 +381,7 @@ fun finishButton(project: Project): JButton? {
         isOpaque = false; isFocusable = false
         horizontalTextPosition = SwingConstants.LEFT
         isEnabled = service.ending == null
+        toolTipText = greyedBy(service.ending, "Finish review")
         addActionListener { showFinishReview(project, this) }
     }
 }
@@ -389,8 +391,11 @@ fun exitButton(project: Project, icon: Icon? = null): JButton {
     val service = ReviewService.of(project)
     val exiting = service.ending == ReviewService.Ending.EXITING
     return JButton(if (exiting) ReviewService.Ending.EXITING.busy else "Exit", if (exiting) AnimatedIcon.Default.INSTANCE else icon).apply {
-        toolTipText = "Back to ${service.active?.originalRef}"
+        toolTipText = greyedBy(service.ending, "Exit") ?: "Back to ${service.active?.originalRef}"
         isEnabled = service.ending == null
         addActionListener { exitReview(project) }
     }
 }
+
+/** Shows this popup under [anchor], or centred when the button is gone (its bar was rebuilt while the popup's content was read): never at the screen's corner. */
+fun JBPopup.showUnder(anchor: JComponent?, project: Project) = if (anchor != null && anchor.isShowing) showUnderneathOf(anchor) else showCenteredInCurrentWindow(project)

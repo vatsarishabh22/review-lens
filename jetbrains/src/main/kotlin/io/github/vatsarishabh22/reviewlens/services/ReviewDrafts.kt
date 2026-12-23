@@ -41,7 +41,7 @@ class ReviewDrafts(private val project: Project) {
 
     /** Whether [draft] is still pending; once posted or deleted, or its review ended, a change to it would change nothing, so it is refused and said. */
     private fun pending(draft: Draft): Boolean = (!draft.posted && draft in review.meta?.drafts.orEmpty()).also {
-        if (!it) notify(project, "That comment is no longer pending", "It was posted or deleted, or its review ended, so it can't be edited or deleted here.", NotificationType.WARNING)
+        if (!it) notifyInReview(project, "That comment is no longer pending", "It was posted or deleted, or its review ended, so it can't be edited or deleted here.", NotificationType.WARNING)
     }
 
     /**
@@ -52,7 +52,7 @@ class ReviewDrafts(private val project: Project) {
         val meta = review.meta ?: error("No review in progress")
         val number = meta.target.prNumber ?: error("Only a ${ReviewHosts.unitOf(review.git).noun} can be reviewed on its host")
         val sending = outbox()
-        val host = ReviewHosts.forReview(review.git!!, meta.target)
+        val host = review.callHost()
         (host.finish ?: throw CliException("${host.name} takes no review here")).submitReview(number, meta.range.to, summary, verdict, sending.comments, sending.replies)
         val sent = (sending.comments + sending.replies).toSet()
         review.update { m -> m.copy(drafts = m.drafts?.map { if (it in sent) it.copy(posted = true) else it }, verdict = verdict) }

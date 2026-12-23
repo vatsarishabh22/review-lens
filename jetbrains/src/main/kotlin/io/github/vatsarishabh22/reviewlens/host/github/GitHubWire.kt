@@ -91,7 +91,7 @@ internal const val REVIEW_READ_QUERY = "query(\$id:ID!){node(id:\$id){... on Pul
 internal const val REVIEW_SLOT_QUERY = "query(\$owner:String!,\$name:String!,\$number:Int!){repository(owner:\$owner,name:\$name){pullRequest(number:\$number)" +
     "{id headRefOid viewerDidAuthor reviews(states:PENDING,first:1){nodes{id comments{totalCount}}}}}}"
 
-internal const val VIEWED_QUERY = "query(\$owner:String!,\$name:String!,\$number:Int!,\$endCursor:String){repository(owner:\$owner,name:\$name)" +
+internal const val VIEWED_QUERY = "query(\$owner:String!,\$name:String!,\$number:Int!,\$endCursor:String){viewer{login} repository(owner:\$owner,name:\$name)" +
     "{pullRequest(number:\$number){id files(first:100,after:\$endCursor){pageInfo{hasNextPage endCursor} nodes{path viewerViewedState}}}}}"
 
 /** Every page of [VIEWED_QUERY]'s answer joined; states it does not know are skipped. */
@@ -104,7 +104,7 @@ fun parseViewedStates(pages: List<JsonObject>): ViewedStates {
         val path = file.string("path") ?: return@forEach // no path, nothing to tick
         runCatching { ViewedState.valueOf(file.string("viewerViewedState")!!) }.getOrNull()?.let { files[path] = it }
     }
-    return ViewedStates(id, files)
+    return ViewedStates(id, files, pages.firstNotNullOfOrNull { it.at("viewer")?.string("login") })
 }
 
 /** A string field, null when GitHub answered null or left it out. */

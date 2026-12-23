@@ -35,6 +35,18 @@ data class Listing(
     val inUse: InUse? = null,
 ) {
     /**
+     * The row above the list: none while the card offers a sign-in (the prototype's list draws one or the other), nor with
+     * no host (a server Review Lens can't sign in to, a CLI that didn't answer: the list's own words say why), else [inUse].
+     */
+    val row: InUse? get() = inUse.takeIf { signIn == null && host != null }
+
+    /** Whether the card offers signing in as [login]: the repository's account isn't signed in (after a Sign out, it is forgotten here). */
+    fun cardFor(login: String): Boolean = signIn != null && (account ?: remembered).equals(login, ignoreCase = true)
+
+    /** The tool whose own sign-in of [login] this list was read through, so it goes on after Review Lens's Sign out; null otherwise. */
+    fun goesOnAs(login: String): String? = row?.takeIf { it.signedIn && it.cli != null && it.login.equals(login, ignoreCase = true) }?.cli
+
+    /**
      * Why this list, read as [login] for the switch (spec/gitlab.md, Signing in, step 7), can't make [login] the
      * checkout's account, in the host's own words where it gave some; null when it listed the repository as [login].
      */

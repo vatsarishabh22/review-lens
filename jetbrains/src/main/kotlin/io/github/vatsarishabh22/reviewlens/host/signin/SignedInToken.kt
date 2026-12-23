@@ -4,8 +4,10 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import io.github.vatsarishabh22.reviewlens.core.Pick
 import io.github.vatsarishabh22.reviewlens.core.TokenSource
+import io.github.vatsarishabh22.reviewlens.core.UncheckedAccount
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -35,6 +37,8 @@ class SignedInToken(
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             null
+        } catch (e: ExecutionException) { // the keychain refused, or didn't answer: said, never read as signed out (spec step 6)
+            (e.cause as? CliException)?.let { throw UncheckedAccount(it.message.orEmpty()) }
         } catch (e: Exception) {
             null // a timeout too: the renewal goes on and stores, and the next call reads its pair
         }
@@ -66,10 +70,11 @@ class SignedInToken(
 data class OwnAccount(val login: String, val tokens: SignedInToken?)
 
 /**
- * The token a kind uses: Review Lens's own when it signed in on this server, none when that account's pair is gone (the
- * card asks it to sign in again, so [cli] is never asked: it may answer as another account), else [cli]'s.
+ * The token a kind uses (spec/gitlab.md, Signing in, step 7): Review Lens's own pair when it holds one; else [cli]'s, asked
+ * by name for the [remembered] account, or for [own]'s login when its pair is gone (the same login standing in), so the
+ * CLI's active account, maybe another, is never taken for it.
  */
-fun tokensFor(own: OwnAccount?, cli: () -> TokenSource): TokenSource? = if (own != null) own.tokens else cli()
+fun tokensFor(own: OwnAccount?, remembered: String?, cli: (String?) -> TokenSource): TokenSource = own?.tokens ?: cli(remembered ?: own?.login)
 
 /**
  * The pick when gh's or glab's token couldn't be had ([e]; spec/gitlab.md, Signing in, step 7): a tool stuck on a prompt
@@ -77,14 +82,29 @@ fun tokensFor(own: OwnAccount?, cli: () -> TokenSource): TokenSource? = if (own 
  * old or holding no account has no token, so the card ([none]) where Review Lens signs in itself, else [why].
  */
 fun noToken(e: Exception, none: Pick, why: String?): Pick = when {
-    (e as? CliException)?.timedOut == true -> if (none.remembered != null) Pick(null, why, remembered = none.remembered) else none.copy(why = why)
+    (e as? CliException)?.timedOut == true -> if (none.remembered != null) Pick(null, why, remembered = none.remembered, unanswered = true) else none.copy(why = why, unanswered = true)
     none.signIn != null -> none
     else -> none.copy(why = why)
 }
 
-/** [server]'s own account, read from the store (it may ask the OS keychain: off EDT). */
-fun ownAccount(server: String, accounts: Accounts = Accounts.ide): OwnAccount? {
+/**
+ * The pick when the tool standing in for [none]'s ended own account couldn't be asked ([e]: stuck on a prompt, or its
+ * token's account not told): said ([why]), naming that account, never its card or lost (spec/gitlab.md, step 7: a tool
+ * that couldn't be asked loses nothing). Null for any other failure, which leaves the account's card.
+ */
+fun standInUnasked(e: Exception, none: Pick, why: String?): Pick? = when {
+    e is UncheckedAccount -> e.message
+    (e as? CliException)?.timedOut == true -> why
+    else -> null
+}?.let { Pick(null, it, remembered = none.remembered, standsIn = none.account, unanswered = true) }
+
+/** [server]'s own account, null when another is [remembered] (its pair isn't read), from the store (it may ask the OS keychain: off EDT). */
+fun ownAccount(server: String, accounts: Accounts = Accounts.ide, remembered: String? = null): OwnAccount? {
     val app = SignInApp.of(server) ?: return null
-    val login = accounts.account(server) ?: return null
-    return OwnAccount(login, accounts.tokens(server, login)?.let { SignedInToken(server, login, DeviceFlow(app, accounts), accounts) })
+    fun asked(login: String) = remembered == null || login.equals(remembered, ignoreCase = true)
+    val login = accounts.account(server)?.takeIf(::asked)
+    val pair = login?.let { accounts.tokens(server, it) }
+    // another account's repository never hears, or uses up, what is said of this one
+    accounts.lastSaved(server)?.takeIf { asked(it) && (it != login || pair == null) }?.let { accounts.checkSaved(server) }
+    return login?.let { OwnAccount(it, pair?.let { _ -> SignedInToken(server, it, DeviceFlow(app, accounts), accounts) }) }
 }

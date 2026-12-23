@@ -53,8 +53,12 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
 
     private var listed: ListedTarget? = null
 
-    /** What origin's kind of host calls a review (`!5`, "MR"), as the list says, a branch's page too. */
+    /** What origin's kind of host calls a review (`!5`, "MR"), as the list this page goes back to says. */
     private val unit get() = ReviewHosts.unitOf(session?.git)
+    /** What this page is about: "PR", "MR" or "branch". */
+    private val called get() = listed!!.target.called
+    /** The page's name in the tool window header. */
+    val heading get() = listed?.target?.heading ?: unit.heading
     /** Bumped at each opening of the page: an answer belongs to the opening that asked, not to the PR (reopened, it is the same object). */
     private var opened = 0
     private var session: ReviewSession? = null
@@ -185,11 +189,11 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         // while greyed out, the button says why: on hover, and beside it while the fetch runs
         val (status, hint) = when {
             busy != null -> null to "${busy.busy} Start review is back once that's done."
-            fetchFailed -> null to "Couldn't fetch the ${unit.short} from ${ReviewHosts.nameOf(session?.git)}."
-            loaded == null -> JBLabel("Fetching the ${unit.short} from ${ReviewHosts.nameOf(session?.git)}…", AnimatedIcon.Default.INSTANCE, SwingConstants.LEFT)
+            fetchFailed -> null to "Couldn't fetch the $called from ${ReviewHosts.nameOf(session?.git)}."
+            loaded == null -> JBLabel("Fetching the $called from ${ReviewHosts.nameOf(session?.git)}…", AnimatedIcon.Default.INSTANCE, SwingConstants.LEFT)
                 .apply { foreground = ReviewColors.muted; font = JBFont.small() } to null
             loaded!!.commits.isEmpty() -> null to "Nothing to review: no commits beyond ${listed!!.target.baseBranch}."
-            else -> null to "Opens the ${unit.short} in this window, read-only."
+            else -> null to "Opens the $called in this window, read-only."
         }
         if (!ready) start.toolTipText = hint ?: status?.text
         val retry = ActionLink("Try again") { open(session!!.git, listed!!, progress, stacked, listFiles) }.takeIf { fetchFailed }
@@ -240,7 +244,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         val steps = listOfNotNull(
             if (pr != null) "Fetching ${unit.short} ${unit.ref(pr)}" else "Fetching ${listed!!.target.head}",
             if (dirty.isNotEmpty()) "Parking your ${dirty.size} ${if (dirty.size == 1) "change" else "changes"} on $branch" else null,
-            "Checking out the ${unit.short} head",
+            "Checking out the $called head",
             "Opening the first file",
         )
         fun showSteps(now: Int) = setAction(stack(*steps.mapIndexed { i, text ->
@@ -263,7 +267,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
     private fun showScope() {
         val loaded = loaded
         if (loaded == null) {
-            val text = if (fetchFailed) "Commits appear once the ${unit.short} is fetched." else "Loading commits…"
+            val text = if (fetchFailed) "Commits appear once the $called is fetched." else "Loading commits…"
             scopeSlot.removeAll(); scopeSlot.add(row(mutedLabel(text))); scopeSlot.revalidate(); return
         }
         val box = JPanel().apply {
@@ -274,7 +278,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         }
         val base = listed!!.target.baseBranch
         val all = JRadioButton().apply { isSelected = picked.isEmpty() && !sinceChosen; isOpaque = false }
-        val whole = loaded.parent?.let { "Everything this ${unit.short} adds on top of ${unit.ref(it)}" } ?: "The whole ${unit.short} against $base"
+        val whole = loaded.parent?.let { "Everything this ${unit.short} adds on top of ${unit.ref(it)}" } ?: "The whole $called against $base"
         box.add(scopeRow(all, stack(JBLabel("All commits").apply { font = JBFont.label().asBold() }, mutedLabel(whole))) {
             picked = emptySet(); sinceChosen = false; scopePicked = true; showScope()
         })

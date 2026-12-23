@@ -20,14 +20,19 @@ class ReviewHostTest {
     fun `GitHub, which claims every server, is the last kind asked`() = assertSame(GitHubKind, ReviewHosts.kinds.last())
 
     @Test
-    fun `a pick carries the claiming kind's unit, whatever its connect put in, signed in or not`() {
+    fun `a pick carries the claiming kind's unit and name, whatever its connect put in, signed in or not`() {
         fun kind(u: ReviewUnit) = object : HostKind {
             override val unit = u
+            override val name = if (u == ReviewUnit.MR) "GitLab" else "GitHub"
             override fun claims(server: String) = server == "gitlab.com" || u == ReviewUnit.PR
             override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?) = Pick(null)
         }
         val kinds = listOf(kind(ReviewUnit.MR), kind(ReviewUnit.PR))
         assertEquals(ReviewUnit.MR, ReviewHosts.connect(kinds, "gitlab.com") { Pick(null) }.unit)
+        // a lost review's pick has no host, yet its words still name the host, never "your code host"
+        val lost = java.nio.file.Files.createTempDirectory("rl-name")
+        ReviewHosts.picked[lost] = ReviewHosts.connect(kinds, "gitlab.com") { Pick(null, signIn = "gitlab.com", remembered = "me") }
+        try { assertEquals("GitLab", ReviewHosts.nameOf(GitClient(lost))) } finally { ReviewHosts.picked.remove(lost) }
         assertEquals(ReviewUnit.PR, ReviewHosts.connect(kinds, "github.com") { Pick(null, unit = ReviewUnit.MR) }.unit)
         assertEquals("no kind claims: GitHub's words", ReviewUnit.PR, ReviewHosts.connect(kinds.take(1), "example.org") { error("never asked") }.unit)
     }
@@ -128,6 +133,93 @@ class ReviewHostTest {
     }
 
     @Test
+    fun `gh's token refused once is dead only when GitHub, asked whose it is, refuses that too, by name or plain`() {
+        val git = GitClient(Files.createTempDirectory("review-lens-dead"))
+        val alive = { "Vats" }
+        val revoked = { throw CliException("Bad credentials", refused = true) }
+        val unsure = { throw CliException("API rate limit exceeded") }
+        // a call answered 401 while gh still holds the same token, then the pick made again: its token, and how often GitHub was asked
+        fun after401(login: String?, whose: () -> String?, ms: Int = 30_000, ghMs: Long = 0): Pair<String?, Int> {
+            val host = "github${System.nanoTime()}.example.com"
+            var asks = 0
+            fun gh() = GhToken(git, host, login, { _, _ -> Thread.sleep(ghMs); "tok" }, { _, _ -> asks++; whose() })
+            assertNull("the same token is no replacement", gh().renewed("tok", ms))
+            return gh().token(30_000) to asks
+        }
+        for (login in listOf("Vats", null)) assertEquals("$login: a 401 by mistake, revoked, GitHub couldn't say", listOf("tok" to 1, null to 1, "tok" to 1),
+            listOf(after401(login, alive), after401(login, revoked), after401(login, unsure)))
+        assertEquals("no time left to ask: not dead", "tok" to 0, after401(null, revoked, ms = 20, ghMs = 60))
+        // a plain token checked and kept, then revoked: GitHub is asked again, never answered from what was kept
+        val host = "github${System.nanoTime()}.example.com"
+        var asks = 0
+        fun kept(token: String = "tok") = GhToken(git, host, "Vats", { args, _ -> if ("--user" in args) throw CliException("unknown flag: --user") else token }, { t, _ -> if (t == "tok" && asks++ > 0) revoked() else "Vats" })
+        assertEquals(listOf("tok", null, null), listOf(kept().token(30_000), kept().renewed("tok", 30_000), kept().token(30_000)))
+        assertEquals("asked when checked, and once after the 401", 2, asks)
+        assertEquals("a new sign-in in gh since: its token", "tok-new", kept("tok-new").token(30_000))
+    }
+
+    @Test
+    fun `glab's token with no login to check it by, refused for good, is never handed out again`() {
+        val host = "gitlab${System.nanoTime()}.example.com"
+        fun glab() = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(host, null, who = { _, _ -> throw CliException("401 Unauthorized", refused = true) }, read = { "glpat-plain" }, renew = {})
+        // the same token back from the renewal is no replacement (the transport drops it); the pick made again gets none
+        assertEquals(listOf("glpat-plain", "glpat-plain", null), listOf(glab().token(5_000), glab().renewed("glpat-plain", 5_000), glab().token(5_000)))
+    }
+
+    @Test
+    fun `glab's expired token whose renewal failed once is renewed again, and the renewed token goes on`() {
+        val host = "gitlab${System.nanoTime()}.example.com"
+        var renews = 0
+        var held = "glpat-expired"
+        fun glab() = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(host, null, checkFirst = false,
+            who = { t, _ -> if (t == "glpat-expired") throw CliException("401 Unauthorized", refused = true) else "alice" }, read = { held },
+            renew = { if (++renews == 1) throw CliException("glab timed out", timedOut = true) else held = "glpat-renewed" })
+        // the list's 401 renews: glab fails once and GitLab refuses the token whose it is, so it's dead; the next pick renews again
+        val renewedOnce = glab().renewed(glab().token(5_000)!!, 5_000)
+        assertEquals(listOf("glpat-expired", "glpat-renewed", 2), listOf(renewedOnce, glab().token(5_000), renews))
+    }
+
+    @Test
+    fun `the store signs out and renews its own spelling of an account, whatever case the caller had`() {
+        val vault = object : io.github.vatsarishabh22.reviewlens.host.signin.Vault {
+            val m = mutableMapOf<String, String?>(); override fun get(key: String) = m[key]; override fun set(key: String, value: String?) { m[key] = value } }
+        val accounts = io.github.vatsarishabh22.reviewlens.host.signin.Accounts(vault)
+        accounts.save("github.com", "octo", io.github.vatsarishabh22.reviewlens.host.signin.Tokens("a1", "r1"))
+        assertEquals("renewed under the store's spelling", listOf(true, "a2"), listOf(accounts.renewed("github.com", "OCTO", io.github.vatsarishabh22.reviewlens.host.signin.Tokens("a2", "r2")), accounts.tokens("github.com", "octo")?.access))
+        assertEquals(listOf(true, null, null), listOf(accounts.signOut("github.com", "Octo"), accounts.account("github.com"), accounts.tokens("github.com", "octo")))
+    }
+
+    @Test
+    fun `glab's token refused once stays when GitLab still says whose it is, and is dead when GitLab refuses that too`() {
+        fun after401(revoked: Boolean): String? {
+            val host = "gitlab${System.nanoTime()}.example.com"
+            var asks = 0
+            fun glab() = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(host, "alice",
+                who = { _, _ -> if (revoked && asks++ > 0) throw CliException("401 Unauthorized", refused = true) else "alice" }, read = { "glpat-a" }, renew = {})
+            check(glab().token(5_000) == "glpat-a") // checked and kept
+            glab().renewed("glpat-a", 5_000) // a call answered 401, glab still holds the same token
+            return glab().token(5_000) // the pick made again
+        }
+        // a second approve answers 401 with the token alive (measured): it goes on; a revoked one is none, so the card
+        // and a token dead on one server says nothing of the same value on another
+        assertEquals(listOf("glpat-a", null, "glpat-a"), listOf(after401(revoked = false), after401(revoked = true), after401(revoked = false)))
+    }
+
+    @Test
+    fun `an own account whose pair is gone is no account to switch to, and glab standing in for it is checked first`() {
+        val vault = object : io.github.vatsarishabh22.reviewlens.host.signin.Vault {
+            val m = mutableMapOf<String, String?>(); override fun get(key: String) = m[key]; override fun set(key: String, value: String?) { m[key] = value } }
+        val accounts = io.github.vatsarishabh22.reviewlens.host.signin.Accounts(vault)
+        accounts.save("github.com", "octo", io.github.vatsarishabh22.reviewlens.host.signin.Tokens("a", "r"))
+        val held = ReviewHosts.ownHeld(accounts, "github.com")
+        accounts.drop("github.com", "octo")
+        assertEquals(listOf("octo", null), listOf(held, ReviewHosts.ownHeld(accounts, "github.com")))
+        val cli = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.cliFor("gitlab.com", null, list = true)
+        assertEquals("a list: glab's own account unchecked (its read names it); one standing in for octo checked first", listOf(false, true),
+            listOf(cli(null).checkFirst, cli("octo").checkFirst))
+    }
+
+    @Test
     fun `gh is asked for an account's token by name, and its plain token only when it is that account`() {
         val git = GitClient(Files.createTempDirectory("review-lens-gh"))
         val asked = mutableListOf<Pair<List<String>, Int>>()
@@ -166,9 +258,9 @@ class ReviewHostTest {
         assertEquals("renewal: gh's by-name token is the refused one, so the plain token, checked",
             "tok-h", gh("Vats", named = "tok-dead", plain = "tok-h", whose = { "Vats" }).renewed("tok-dead", 30_000))
         checks = 0
-        assertNull("renewal: the plain token is the refused one too, so none, GitHub not asked",
+        assertNull("renewal: the plain token is the refused one too, so none, GitHub asked once whose it is",
             gh("Vats", "unknown flag: --user", plain = "tok-dead2", whose = { "Vats" }).renewed("tok-dead2", 30_000))
-        assertEquals(0, checks)
+        assertEquals(1, checks)
         asked.clear()
         assertEquals("no login: gh's active account, as before", "tok-i", gh(null, plain = "tok-i").token(30_000))
         assertEquals("its whole limit, no rounding", listOf("auth", "token", "--hostname", "github.com") to 10_000, asked.single())
@@ -249,9 +341,9 @@ class ReviewHostTest {
         assertEquals("a clean empty answer on github.com is signed out: the card", "github.com", pick("github.com") { null }.signIn)
         assertEquals("Install gh and sign in (gh auth login)", pick { throw CliException("Cannot run program \"gh\": error=2") }.why)
         // glab the same on gitlab.com: stuck with an account remembered is said, never the card naming it signed out
-        val stuck = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.com", "octo", { null }) {
+        val stuck = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.com", "octo", { null }, {
             object : TokenSource { override fun token(timeoutMs: Int): String? = throw CliException("glab didn't answer in 10 s", timedOut = true); override fun renewed(refused: String, timeoutMs: Int): String? = null }
-        }
+        })
         assertEquals(listOf(null, "octo"), listOf(stuck.signIn, stuck.remembered))
     }
 
@@ -359,24 +451,64 @@ class ReviewHostTest {
     }
 
     @Test
-    fun `a review keeps its account while loaded, starting or restoring, so Sign out waits`() {
-        val rows = listOf(false, true).flatMap { loaded -> (listOf<ReviewService.Ending?>(null) + ReviewService.Ending.entries).map { e -> "${if (loaded) "loaded" else "none"} ${e ?: "idle"} -> ${ReviewService.reviewing(loaded, e)}" } }
-        assertEquals(listOf("none idle -> false", "none LOADING -> true", "none SWITCHING -> true", "none POSTING -> false", "none EXITING -> false", "none ACCOUNT -> false",
-            "loaded idle -> true", "loaded LOADING -> true", "loaded SWITCHING -> true", "loaded POSTING -> true", "loaded EXITING -> true", "loaded ACCOUNT -> true"), rows)
-    }
-
-    @Test
-    fun `the account menu signs out only Review Lens's own sign-in, greyed while an open project reviews`() {
-        val rows = listOf(null, "gh", "glab").flatMap { cli -> listOf(null, "shop").map { r ->
-            io.github.vatsarishabh22.reviewlens.ui.AccountRow.accountItem("me", cli, r).let { (text, on) -> "${cli ?: "own"} ${r ?: "idle"} -> $text ${if (on) "[on]" else "[off]"}" } } }
+    fun `the account menu signs out only Review Lens's own sign-in, or its ended one a tool stands in for, in a review too`() {
+        // the account in use x who holds it x whether a tool stands in for Review Lens's ended sign-in x signed in
+        val rows = listOf<String?>(null, "gh", "glab").flatMap { cli -> listOf(listOf("Review Lens"), listOf("Review Lens", "gh"), listOf("gh"), emptyList()).flatMap { from ->
+            listOf(false, true).flatMap { handover -> listOf(true, false).map { signedIn ->
+                val held = if (from.isEmpty()) emptyList() else listOf(HeldAccount("me", from))
+                val item = io.github.vatsarishabh22.reviewlens.ui.AccountRow.signOutItem(InUse("github.com", "me", cli, held, signedIn, handover))
+                "${cli ?: "own"} from=${from.joinToString("+").ifEmpty { "-" }}${if (handover) " handover" else ""}${if (signedIn) "" else " lost"} -> ${item?.let { "${it.text}${if (it.enabled) "" else " [off]"}" } ?: "none"}"
+            } } } }
         assertEquals(listOf(
-            "own idle -> Sign out of me [on]",
-            "own shop -> Sign out of me (exit the review in shop first) [off]",
-            "gh idle -> me is gh's sign-in: sign out with gh auth logout [off]",
-            "gh shop -> me is gh's sign-in: sign out with gh auth logout [off]",
-            "glab idle -> me is glab's sign-in: sign out with glab auth logout [off]",
-            "glab shop -> me is glab's sign-in: sign out with glab auth logout [off]",
-        ), rows)
+            "own from=Review Lens -> Sign out of Review Lens as me · in every repository",
+            "own from=Review Lens lost -> Sign out of Review Lens as me · in every repository",
+            "own from=Review Lens handover -> Sign out of Review Lens as me · in every repository",
+            "own from=Review Lens handover lost -> Sign out of Review Lens as me · in every repository",
+            "own from=Review Lens+gh -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "own from=Review Lens+gh lost -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "own from=Review Lens+gh handover -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "own from=Review Lens+gh handover lost -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "own from=gh -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "own from=gh lost -> none",
+            "own from=gh handover -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "own from=gh handover lost -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "own from=- -> Sign out of Review Lens as me · in every repository",
+            "own from=- lost -> none",
+            "own from=- handover -> Sign out of Review Lens as me · in every repository",
+            "own from=- handover lost -> Sign out of Review Lens as me · in every repository",
+            "gh from=Review Lens -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=Review Lens lost -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=Review Lens handover -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=Review Lens handover lost -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=Review Lens+gh -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=Review Lens+gh lost -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=Review Lens+gh handover -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=Review Lens+gh handover lost -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=gh -> me is gh's sign-in: sign out with gh auth logout [off]",
+            "gh from=gh lost -> none",
+            "gh from=gh handover -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=gh handover lost -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=- -> me is gh's sign-in: sign out with gh auth logout [off]",
+            "gh from=- lost -> none",
+            "gh from=- handover -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "gh from=- handover lost -> Sign out of Review Lens as me · in every repository; gh's me stays",
+            "glab from=Review Lens -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=Review Lens lost -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=Review Lens handover -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=Review Lens handover lost -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=Review Lens+gh -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=Review Lens+gh lost -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=Review Lens+gh handover -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=Review Lens+gh handover lost -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=gh -> me is glab's sign-in: sign out with glab auth logout [off]",
+            "glab from=gh lost -> none",
+            "glab from=gh handover -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=gh handover lost -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=- -> me is glab's sign-in: sign out with glab auth logout [off]",
+            "glab from=- lost -> none",
+            "glab from=- handover -> Sign out of Review Lens as me · in every repository; glab's me stays",
+            "glab from=- handover lost -> Sign out of Review Lens as me · in every repository; glab's me stays",
+        ).joinToString("\n"), rows.joinToString("\n"))
     }
 
     @Test

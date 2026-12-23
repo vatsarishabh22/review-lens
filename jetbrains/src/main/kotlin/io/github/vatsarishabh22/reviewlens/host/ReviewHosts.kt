@@ -20,7 +20,7 @@ object ReviewHosts {
      * Every kind of host, asked in this order. GitHub claims every server (gh says whether it knows one), so it stays last:
      * a kind after it would never be asked.
      */
-    internal val kinds: List<HostKind> = listOf(GitLabKind, GitHubKind)
+    internal var kinds: List<HostKind> = listOf(GitLabKind, GitHubKind)
 
     internal val picked = ConcurrentHashMap<Path, Pick>()
 
@@ -31,7 +31,7 @@ object ReviewHosts {
      * while a prompt waits, each call waits out gh's 10 s (measured: a reload 20 s, a Finish's reads 20 s). Keeping a miss
      * per action would save 10 to 20 s in that rare state, at the cost of an action passed through every service.
      */
-    fun of(git: GitClient): ReviewHost? = current(git)?.host ?: pick(git, list = false).also { picked[git.root] = it }.host
+    fun of(git: GitClient): ReviewHost? = current(git)?.host ?: fresh(git).host
 
     /**
      * [git]'s cached pick while it was made as the account `account.json` remembers now (spec/gitlab.md, Signing in, step
@@ -39,17 +39,20 @@ object ReviewHosts {
      * Checked on read, never on store: a write between a check and a store would slip through. A list's [Pick.unchecked]
      * token never stands for the account here: the review picks again, its token checked.
      */
-    internal fun current(git: GitClient): Pick? = picked[git.root]?.takeIf { p ->
-        if (p.unchecked) return@takeIf false
-        val server = p.host?.server ?: return@takeIf true
-        p.remembered.equals(AccountFile(git).login(server), ignoreCase = true)
+    internal fun current(git: GitClient): Pick? = picked[git.root]?.takeIf { usable(git, it) }
+
+    /** Whether [p] may still be used for [git]'s calls ([current]); a review's own held pick is checked by the same rule. */
+    fun usable(git: GitClient, p: Pick): Boolean {
+        if (p.unchecked || p.host?.refused == true) return false
+        val server = p.host?.server ?: return true
+        return p.remembered.equals(AccountFile(git).login(server), ignoreCase = true)
     }
 
     /**
      * The picked host's [ReviewHost.name] for UI text, read without picking (picking runs `ssh`/`gh`, never on EDT). The PR
      * list and a restored review pick first, so the fallback shows only before either has run.
      */
-    fun nameOf(git: GitClient?): String = git?.let { picked[it.root]?.host?.name } ?: "your code host"
+    fun nameOf(git: GitClient?): String = git?.let { picked[it.root]?.let { p -> p.host?.name ?: p.name } } ?: "your code host"
 
     /**
      * What origin's kind of host calls a review, read without picking, signed in or not. ponytail: GitHub's words before
@@ -66,6 +69,9 @@ object ReviewHosts {
      * now (a switch, an upstream added, a lookup that failed), its threads, Viewed and Finish reach the PR it was started on.
      */
     fun forReview(git: GitClient, target: ReviewTarget): ReviewHost = onRepositoryOf(git, required(git), target)
+
+    /** [forReview] on the review's own [pick] (its load's), picking nothing; no host is the call's failure. */
+    fun forReview(git: GitClient, pick: Pick?, target: ReviewTarget): ReviewHost = onRepositoryOf(git, pick?.host ?: throw noHost(pick?.why), target)
 
     /**
      * [host] naming [target]'s repository: its own, else origin's. Origin naming none (removed, renamed or a local path
@@ -106,8 +112,12 @@ object ReviewHosts {
      * [cli]; one row per login, in any case. Reads the password store: off EDT.
      */
     fun held(server: String, viewer: String?, cli: String?): List<HeldAccount> =
-        // the store only where Review Lens signs in: elsewhere it holds no account, and a stuck keychain would only wait
-        heldOf(SignInApp.of(server)?.let { runCatching { Accounts.ide.account(server) }.getOrNull() }, kinds.firstOrNull { it.claims(server) }?.held(server).orEmpty(), viewer, cli)
+        // the store only where Review Lens signs in: elsewhere it holds no account, and a stuck keychain would only wait;
+        // an account whose pair is gone holds no token, so it is no account to switch to ("Use <other> here", step 7)
+        heldOf(SignInApp.of(server)?.let { runCatching { ownHeld(Accounts.ide, server) }.getOrNull() }, kinds.firstOrNull { it.claims(server) }?.held(server).orEmpty(), viewer, cli)
+
+    /** Review Lens's own account on [server] while it holds a pair; null when none, or its pair is gone. */
+    internal fun ownHeld(accounts: Accounts, server: String): String? = accounts.account(server)?.takeIf { accounts.tokens(server, it) != null }
 
     /** [held] from what it read: [own], Review Lens's; [tool], the kind's CLI's; [viewer] through [cli]. Own first, one row per login. */
     internal fun heldOf(own: String?, tool: List<HeldAccount>, viewer: String?, cli: String?): List<HeldAccount> {
@@ -123,28 +133,88 @@ object ReviewHosts {
     fun pickAs(git: GitClient, login: String): Pick = pick(git, list = true, remembered = login)
 
     /**
-     * Who [git]'s calls go as now, for "Reviewing as" in a review (no list read): Review Lens's own when in use, else the
-     * remembered account through the CLI; null when neither is known. Picks: off EDT.
+     * Who a review's [pick] goes as, for "Reviewing as" in a review (no list read): Review Lens's own when in use, else the
+     * remembered account through the CLI; null when neither is known. Reads the password store: off EDT.
      */
-    fun inUse(git: GitClient): InUse? {
-        val pick = current(git)?.takeIf { it.host != null } ?: pick(git, list = false).also { picked[git.root] = it }
-        val server = pick.host?.server ?: return null
+    fun inUse(pick: Pick?): InUse? {
+        val server = (pick ?: return null).host?.server ?: pick.server ?: return null
         return pick.inUse(held(server, null, null))
     }
 
+    /** The pick [git]'s calls go with now, picked again when the cached one has no host or was refused. Picks: off EDT. */
+    fun now(git: GitClient): Pick = current(git)?.takeIf { it.host != null } ?: fresh(git)
+
+    /** [git]'s review pick made again, whatever is cached, and kept for the list, Start and the checks. Picks: off EDT. */
+    fun fresh(git: GitClient): Pick = keep(git) { pick(git, list = false) }
+
+    /** How many times picks were forgotten ([forget]); read and bumped under [picked]'s lock. */
+    private var forgets = 0L
+
+    /** The count of forgets so far, taken before a pick that is kept later ([switchTo]). */
+    internal fun forgetCount(): Long = synchronized(picked) { forgets }
+
+    /**
+     * [make]'s pick, kept for [git]; made again when picks were forgotten while it was made (a sign-in change, a Sign out),
+     * as it may have read the pair that change ended, so no pick of it is stored, or used, after it. Checked and kept under
+     * the lock [forget] takes. ponytail: picks again while forgets keep coming; each is a sign-in change, so it ends.
+     */
+    private fun keep(git: GitClient, make: () -> Pick): Pick {
+        while (true) {
+            val since = forgetCount()
+            val p = make()
+            synchronized(picked) { if (forgets == since) { picked[git.root] = p; return p } }
+        }
+    }
+
+    /**
+     * [pick]'s account when its review lost its sign-in (spec/gitlab.md, step 7): picked again (a refused token is never
+     * reused), no host, and one Review Lens can sign in to bring it back; null while a host answers, or when no host is
+     * for another reason (a CLI that didn't answer is said, never read as signed out). Pure: the caller picks ([now]).
+     */
+    fun lostOf(pick: Pick): InUse? = pick.takeIf { it.host == null && it.signIn != null && !it.unanswered }?.inUse(emptyList())
+
+    /**
+     * Forgets every pick naming [login] on [server] (its own token, a stand-in for it, or lost as it): a sign-in of it
+     * changed, so the next call picks again. Only the kind's words stay ([unitOf], [nameOf]), so the panel never says pull
+     * requests on GitLab meanwhile. The checkouts that had one. No network.
+     */
+    fun forgetPicksNaming(server: String, login: String): Set<Path> = forget { names(it, server, login) }
+
+    /**
+     * Forgets every pick on Review Lens's own token on [server] of another account than [login]: signing in as [login]
+     * forgot that account's pair (spec/gitlab.md, step 5), so a checkout with no review on it picks again too.
+     */
+    fun forgetReplacedBy(server: String, login: String) = forget { replacedBy(it, server, login) != null }
+
+    /** Forgets the picks [which] takes, keeping only the kind's words; the checkouts that had one. */
+    private fun forget(which: (Pick) -> Boolean): Set<Path> = synchronized(picked) {
+        forgets++
+        picked.filterValues(which).onEach { (root, p) -> picked[root] = Pick(null, unit = p.unit, name = p.name) }.keys
+    }
+
+    /** The account [pick] goes as on Review Lens's own token on [server] (only that names one), when another than [login]. */
+    internal fun replacedBy(pick: Pick, server: String, login: String): String? =
+        pick.account?.takeIf { pick.host?.server == server && !it.equals(login, ignoreCase = true) }
+
+    /** Whether [pick] goes as [login] on [server], as the row names it ([Pick.inUse]). */
+    internal fun names(pick: Pick, server: String, login: String): Boolean =
+        (pick.host?.server ?: pick.server) == server && pick.inUse(emptyList())?.login.equals(login, ignoreCase = true)
+
     /**
      * Makes [pick]'s account (made by [pickAs], its list read checked) [git]'s whatever was, on the server that pick
-     * resolved, and keeps the pick: nothing is resolved again. Throws when the pick has no host, so a switch never
-     * reports done without a write.
+     * resolved, and keeps the pick: nothing is resolved again, unless picks were forgotten [since] it was made (a sign-in
+     * change meanwhile): then the next call picks again, as the account written. Throws when the pick has no host, so a
+     * switch never reports done without a write.
      */
-    fun switchTo(git: GitClient, pick: Pick) {
+    fun switchTo(git: GitClient, pick: Pick, since: Long = forgetCount()) {
         val server = pick.host?.server ?: throw CliException("No host to switch on")
         AccountFile(git).remember(server, pick.remembered ?: throw CliException("No account to switch to"))
-        picked[git.root] = pick.copy(unchecked = false) // its list read named the account: checked
+        // its list read named the account: checked
+        synchronized(picked) { picked[git.root] = if (forgets == since) pick.copy(unchecked = false) else Pick(null, unit = pick.unit, name = pick.name) }
     }
 
     /** A list load's pick, whole: the host naming the repository to list, origin's fork and why there is no host. */
-    fun forList(git: GitClient): Pick = pick(git, list = true).also { picked[git.root] = it }
+    fun forList(git: GitClient): Pick = keep(git) { pick(git, list = true) }
 
     /**
      * Where [repo] is fetched from (spec/README.md, Forks): the remote on origin's host that names it, with its own URL and
@@ -168,10 +238,10 @@ object ReviewHosts {
         return connect(kinds, server) { it.connect(git, server, remotes, list, login) }
     }
 
-    /** The first of [kinds] claiming [server] connects; the pick carries that kind's [HostKind.unit], whatever the kind put in it. */
+    /** The first of [kinds] claiming [server] connects; the pick carries that kind's [HostKind.unit] and name, whatever the kind put in it. */
     internal fun connect(kinds: List<HostKind>, server: String, connect: (HostKind) -> Pick): Pick {
         val kind = kinds.firstOrNull { it.claims(server) } ?: return Pick(null)
-        return connect(kind).copy(unit = kind.unit)
+        return connect(kind).copy(unit = kind.unit, server = server, name = kind.name)
     }
 
     /** What ssh connects to for [alias]: an `~/.ssh/config` Host alias (`github-personal`) names its real HostName. */

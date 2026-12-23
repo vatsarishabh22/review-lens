@@ -16,6 +16,11 @@ import java.nio.file.Files
 import java.nio.file.Paths
 
 /** Switching the account a repository reviews as (spec/gitlab.md, Signing in, step 7): the menu's rows, the check, the carry, the order. */
+/** A menu or row line as read: tags, &nbsp; and doubled spaces dropped. */
+internal object MenuText {
+    fun plain(html: String) = html.replace(Regex("<[^>]+>"), "").replace("&nbsp;", " ").replace(Regex(" +"), " ").trim()
+}
+
 class SwitchTest {
     @Test
     fun `gh's accounts on a server are the keys under its users, never a token`() {
@@ -70,37 +75,37 @@ class SwitchTest {
 
     @Test
     fun `the menu's rows are one line each, the account in use ticked first, then the sign-out line`() {
-        fun rows(now: InUse, reviewing: String? = null) = AccountRow.menuItems(now, reviewing).map { "${it.text}${if (it.enabled) "" else " [off]"}" }
+        fun rows(now: InUse) = AccountRow.menuItems(now).map { "${it.text}${if (it.enabled) "" else " [off]"}" }
         val held = listOf(HeldAccount("other", listOf("gh")), HeldAccount("me", listOf("Review Lens", "gh")))
         assertEquals(listOf(
             "<html>✓&nbsp;<b>me</b>&nbsp;&nbsp;<small>from Review Lens and gh</small></html>",
             "<html>&nbsp;&nbsp;&nbsp;<b>other</b>&nbsp;&nbsp;<small>from gh</small></html>",
-            "Sign out of me",
+            "Sign out of Review Lens as me · in every repository; gh's me stays",
         ), rows(InUse("github.com", "me", null, held)))
         assertEquals("the account in use is listed even when nothing else held it", listOf(
             "<html>✓&nbsp;<b>glabber</b>&nbsp;&nbsp;<small>from glab</small></html>",
             "glabber is glab's sign-in: sign out with glab auth logout [off]",
         ), rows(InUse("gitlab.com", "glabber", "glab", emptyList())))
-        assertEquals("Sign out of me (exit the review in shop first) [off]", rows(InUse("github.com", "me", null, held), reviewing = "shop").last())
     }
 
     @Test
-    fun `a remembered account nothing holds is said not signed in, with no sign-out line, in every combination`() {
-        fun plain(t: String) = t.replace(Regex("<[^>]+>"), "").replace("&nbsp;", " ").replace(Regex(" +"), " ").trim()
+    fun `an account in use not signed in offers signing in again only where the review lost it, with no sign-out line but its own, in every combination`() {
+        // the review lost it: the first line signs in again (the menu's only way to it); anywhere else it is only said
+        assertEquals("✓ x not signed in · sign in again", MenuText.plain(AccountRow.menuItems(InUse("gitlab.com", "x", null, emptyList(), false), lost = true).first().text))
         val table = listOf(true, false).flatMap { signedIn -> listOf(true, false).flatMap { holds -> listOf(null, "gh", "glab").map { cli ->
             val held = (if (holds) listOf(HeldAccount("x", listOf("gh"))) else emptyList()) + HeldAccount("z", listOf("glab"))
-            "signedIn=$signedIn holds=$holds cli=$cli | " + AccountRow.menuItems(InUse("gitlab.com", "x", cli, held, signedIn), null).joinToString(" / ") { plain(it.text) + if (it.enabled) "" else " [off]" }
+            "signedIn=$signedIn holds=$holds cli=$cli | " + AccountRow.menuItems(InUse("gitlab.com", "x", cli, held, signedIn)).joinToString(" / ") { MenuText.plain(it.text) + if (it.enabled) "" else " [off]" }
         } } }
         assertEquals(listOf(
-            "signedIn=true holds=true cli=null | ✓ x from gh / z from glab / Sign out of x",
+            "signedIn=true holds=true cli=null | ✓ x from gh / z from glab / Sign out of Review Lens as x · in every repository; gh's x stays",
             "signedIn=true holds=true cli=gh | ✓ x from gh / z from glab / x is gh's sign-in: sign out with gh auth logout [off]",
             "signedIn=true holds=true cli=glab | ✓ x from gh / z from glab / x is glab's sign-in: sign out with glab auth logout [off]",
-            "signedIn=true holds=false cli=null | ✓ x from Review Lens / z from glab / Sign out of x",
+            "signedIn=true holds=false cli=null | ✓ x from Review Lens / z from glab / Sign out of Review Lens as x · in every repository",
             "signedIn=true holds=false cli=gh | ✓ x from gh / z from glab / x is gh's sign-in: sign out with gh auth logout [off]",
             "signedIn=true holds=false cli=glab | ✓ x from glab / z from glab / x is glab's sign-in: sign out with glab auth logout [off]",
-            "signedIn=false holds=true cli=null | ✓ x from gh / z from glab / Sign out of x",
-            "signedIn=false holds=true cli=gh | ✓ x from gh / z from glab / x is gh's sign-in: sign out with gh auth logout [off]",
-            "signedIn=false holds=true cli=glab | ✓ x from gh / z from glab / x is glab's sign-in: sign out with glab auth logout [off]",
+            "signedIn=false holds=true cli=null | ✓ x not signed in / z from glab",
+            "signedIn=false holds=true cli=gh | ✓ x not signed in / z from glab",
+            "signedIn=false holds=true cli=glab | ✓ x not signed in / z from glab",
             "signedIn=false holds=false cli=null | ✓ x not signed in / z from glab",
             "signedIn=false holds=false cli=gh | ✓ x not signed in / z from glab",
             "signedIn=false holds=false cli=glab | ✓ x not signed in / z from glab",
@@ -108,8 +113,19 @@ class SwitchTest {
     }
 
     @Test
+    fun `a sign-in that came back as another account is still told as that account's, while the card asks about the one wanted`() {
+        val heard = mutableListOf<String>()
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, l, _ -> heard += "signed in $l" }, { _, _ -> }, {}, { s, l -> heard += "stored $s $l" }, onFailed = { _, _ -> })
+        card.offer("github.com", null, ReviewUnit.PR, remembered = "alice", repository = "you/shop")
+        val end = SignInEnd.SignedIn("bob")
+        card.javaClass.getDeclaredMethod("signedIn", end.javaClass).apply { isAccessible = true }.invoke(card, end)
+        // bob's pair was stored: the other windows' reviews going as bob hear it; this card stays on "You signed in as bob, not alice"
+        assertEquals(listOf("stored github.com bob"), heard)
+    }
+
+    @Test
     fun `the lost-account card names the repository listed now, without starting over`() {
-        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, {}, { _, _ -> }, {})
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, onFailed = { _, _ -> })
         fun words(c: java.awt.Component): List<String> = when (c) {
             is javax.swing.text.JTextComponent -> listOf(c.text)
             is javax.swing.JLabel -> listOf(c.text)
@@ -123,8 +139,23 @@ class SwitchTest {
     }
 
     @Test
+    fun `a card's two buttons share a line where they fit, and wrap whole where they don't`() {
+        fun button() = javax.swing.JButton("b").apply { preferredSize = java.awt.Dimension(150, 28) }
+        val row = io.github.vatsarishabh22.reviewlens.ui.SignInCard.buttons(button(), null, button())
+        val card = javax.swing.JPanel(java.awt.BorderLayout()).apply { add(row, java.awt.BorderLayout.NORTH) }
+        fun layAll(c: java.awt.Container) { c.doLayout(); c.components.filterIsInstance<java.awt.Container>().forEach(::layAll) }
+        // the panel dragged narrower, then wide again: the second line is given its height, so no button is cut
+        val seen = listOf(400, 250, 400).map { width ->
+            repeat(2) { card.setSize(width, 200); row.invalidate(); layAll(card) }
+            val (first, second) = row.components.toList()
+            listOf(first.x, first.y == second.y, second.x + second.width <= width && second.y + second.height <= row.height)
+        }
+        assertEquals(listOf(listOf(0, true, true), listOf(0, false, true), listOf(0, true, true)), seen)
+    }
+
+    @Test
     fun `the row names the account in use, says when it switches, and hides with none`() {
-        val row = AccountRow({ _, _ -> }, {}, { null }) { false }
+        val row = AccountRow({ _, _ -> }, {}, {}, { false }) { false }
         row.show(InUse("github.com", "me", null, emptyList()))
         assertEquals(listOf(true, "Reviewing as me"), listOf(row.isVisible, row.accessibleContext.accessibleName))
         assertEquals("me", row.login)
@@ -216,20 +247,20 @@ class SwitchTest {
         val table = picks.flatMap { (p, pick) -> reads.map { (r, how) ->
             val viewer = when (how) { null -> pick.account ?: pick.remembered ?: "alice"; "" -> null; else -> how }
             val listing = listed(pick, host(viewer, fails = "offline".takeIf { how == "!" }))
-            val row = listing.inUse?.let { u -> "${u.login}${if (u.signedIn) "" else " (not signed in)"} | " + AccountRow.menuItems(u, null).joinToString(" / ") { it.text.replace(Regex("<[^>]+>"), "").replace("&nbsp;", " ").replace(Regex(" +"), " ").trim() + if (it.enabled) "" else " [off]" } } ?: "no row"
+            val row = listing.inUse?.let { u -> "${u.login}${if (u.signedIn) "" else " (not signed in)"} | " + AccountRow.menuItems(u).joinToString(" / ") { MenuText.plain(it.text) + if (it.enabled) "" else " [off]" } } ?: "no row"
             "$p, $r -> $row"
         } }
         assertEquals(listOf(
-            "own me, read as itself -> me | ✓ me from Review Lens / Sign out of me",
-            "own me, read as bob -> me (not signed in) | ✓ me from Review Lens / Sign out of me",
-            "own me, read names nobody -> me | ✓ me from Review Lens / Sign out of me",
-            "own me, offline -> me | ✓ me from Review Lens / Sign out of me",
+            "own me, read as itself -> me | ✓ me from Review Lens / Sign out of Review Lens as me · in every repository",
+            "own me, read as bob -> me (not signed in) | ✓ me not signed in / Sign out of Review Lens as me · in every repository",
+            "own me, read names nobody -> me | ✓ me from Review Lens / Sign out of Review Lens as me · in every repository",
+            "own me, offline -> me | ✓ me from Review Lens / Sign out of Review Lens as me · in every repository",
             "gh, none remembered, read as itself -> alice | ✓ alice from gh / alice is gh's sign-in: sign out with gh auth logout [off]",
             "gh, none remembered, read as bob -> bob | ✓ bob from gh / alice from gh / bob is gh's sign-in: sign out with gh auth logout [off]",
             "gh, none remembered, read names nobody -> no row",
             "gh, none remembered, offline -> no row",
             "gh as alice, read as itself -> alice | ✓ alice from gh / alice is gh's sign-in: sign out with gh auth logout [off]",
-            "gh as alice, read as bob -> alice (not signed in) | ✓ alice from gh / bob from gh / alice is gh's sign-in: sign out with gh auth logout [off]",
+            "gh as alice, read as bob -> alice (not signed in) | ✓ alice not signed in / bob from gh",
             "gh as alice, read names nobody -> alice | ✓ alice from gh / alice is gh's sign-in: sign out with gh auth logout [off]",
             "gh as alice, offline -> alice | ✓ alice from gh / alice is gh's sign-in: sign out with gh auth logout [off]",
             "glab as alice, unchecked, read as itself -> alice | ✓ alice from glab / alice is glab's sign-in: sign out with glab auth logout [off]",
@@ -445,21 +476,24 @@ class SwitchTest {
             "not installed" to { throw CliException("Cannot run program \"x\": error=2") },
             "too old" to { throw CliException("unknown flag: --hostname") },
             "stuck" to { throw CliException("x didn't answer in 10 s", timedOut = true) },
-            "another account" to { throw UncheckedAccount("x is signed in as carol, not octo") })
+            "couldn't tell" to { throw UncheckedAccount("Couldn't tell which account x's token is: offline") },
+            "another account" to { throw OtherAccount("x", "carol", "octo") })
         fun source(answer: () -> String?) = object : TokenSource { override fun token(timeoutMs: Int) = answer(); override fun renewed(refused: String, timeoutMs: Int): String? = null }
         fun shown(p: Pick) = listOfNotNull("card".takeIf { p.signIn != null }, "said".takeIf { p.why != null }, p.remembered ?: "-").joinToString(" ")
         // the rule (spec/gitlab.md, Signing in, step 7): stuck is said, never the card naming a remembered account; another
-        // account is said; no token at all (none, not installed, too old) is the card where Review Lens signs in, else said
+        // account is said with the card where Review Lens signs in (nothing holds the account); couldn't tell is said; no
+        // token at all (none, not installed, too old) is the card where Review Lens signs in, else said
         fun rule(answer: String, signsIn: Boolean, remembered: String?) = when {
             answer == "stuck" -> listOfNotNull("card".takeIf { signsIn && remembered == null }, "said", remembered ?: "-").joinToString(" ")
-            answer == "another account" -> "said ${remembered ?: "-"}"
+            answer == "couldn't tell" -> "said ${remembered ?: "-"}"
+            answer == "another account" -> listOfNotNull("card".takeIf { signsIn }, "said", remembered ?: "-").joinToString(" ")
             signsIn -> "card ${remembered ?: "-"}"
             else -> "said ${remembered ?: "-"}"
         }
         val got = mutableListOf<String>(); val want = mutableListOf<String>()
         for ((answer, read) in answers) for (signsIn in listOf(true, false)) for (remembered in listOf(null, "octo")) {
             val gh = GitHubKind.connect(git, if (signsIn) "github.com" else "example.invalid", emptyList(), true, remembered, { null }) { source(read) }
-            val gl = GitLabKind.connect(git, if (signsIn) "gitlab.com" else "gitlab.example.invalid", remembered, { null }) { source(read) }
+            val gl = GitLabKind.connect(git, if (signsIn) "gitlab.com" else "gitlab.example.invalid", remembered, { null }, { source(read) })
             val cell = "$answer, ${if (signsIn) "signs in" else "can't"}, ${remembered ?: "none"}"
             got += "$cell: gh ${shown(gh)} | glab ${shown(gl)}"
             want += "$cell: gh ${rule(answer, signsIn, remembered)} | glab ${rule(answer, signsIn, remembered)}"

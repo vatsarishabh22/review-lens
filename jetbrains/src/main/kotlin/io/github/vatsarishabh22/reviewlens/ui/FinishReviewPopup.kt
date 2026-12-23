@@ -6,6 +6,7 @@ import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
+import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.DocumentAdapter
@@ -133,17 +134,20 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         val v = verdict()
         val slot = threads.slot
         val idle = service.ending == null
+        val busy = greyedBy(service.ending, "Finish review")
         val posting = service.ending == ReviewService.Ending.POSTING
         // a review started on the host's website is adopted, and a held one is said in place of "will be posted"
         val said = finishWords(v, outbox, slot?.started ?: 0, slot?.held(outbox, scopeEnd), waiting, viewed, service.changes.size, host)
         choices.forEach { (c, radio) ->
-            radio.toolTipText = choiceLock(c, markLocked, slot) // why it is greyed, on hover
-            radio.isEnabled = radio.toolTipText == null && idle
+            radio.toolTipText = choiceLock(c, markLocked, slot) ?: busy // why it is greyed, on hover
+            radio.isEnabled = radio.toolTipText == null
         }
-        val blocker = submitBlocker(v, markLocked, slot, checked, summary.text, outbox, scopeEnd, host)
+        // the review's sign-in is lost: Submit asks for it (prototype: submitPop); Mark as reviewed posts nothing, so goes on
+        val signIn = service.lost?.takeIf { v != null }
+        val blocker = submitBlocker(v, markLocked, slot, checked, summary.text, outbox, scopeEnd, host).takeIf { signIn == null }
         submit.isEnabled = blocker == null && idle
-        submit.toolTipText = blocker // a greyed-out Submit says why on hover
-        submit.text = if (posting) ReviewService.Ending.POSTING.busy else said.submit
+        submit.toolTipText = blocker ?: busy // a greyed-out Submit says why on hover
+        submit.text = if (posting) ReviewService.Ending.POSTING.busy else signIn?.let { "Sign in as ${it.login} to submit" } ?: said.submit
         submit.icon = if (posting) AnimatedIcon.Default.INSTANCE else null
         cancel.isEnabled = !posting
         summary.isEnabled = v != null && idle // nothing is posted, so a summary has nowhere to go
@@ -161,6 +165,11 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         popup?.pack(false, true) // the notes and the drafts warning come and go
     }
     submit.addActionListener {
+        // the sign-in card is in the Review panel: brought forward, as the popup closes
+        service.lost?.takeIf { verdict() != null }?.let { lost ->
+            popup?.cancel()
+            return@addActionListener ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate { ReviewPanel.of(project)?.signInHere(lost.account) } ?: Unit
+        }
         refused.isVisible = false
         finishReview(project, summary.text.trim(), verdict(), posted = { popup?.cancel() }) { reason ->
             // the host said no: say why here, where the click was; the comments are still drafts
@@ -195,8 +204,10 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
     project.putUserData(OPEN_FINISH, popup)
     Disposer.register(popup) { if (project.getUserData(OPEN_FINISH) === popup) project.putUserData(OPEN_FINISH, null) }
     service.onChanged(popup) { if (!popup.isDisposed) update() } // posting, exiting, a refusal: the one ending state redraws it
-    if (anchor != null && anchor.isShowing) popup.showUnderneathOf(anchor) else popup.showCenteredInCurrentWindow(project)
-    if (checked == null) background(project, "Checking $host for new comments", { threads.reload() }, current = { !popup.isDisposed }) { read ->
+    popup.showUnder(anchor, project)
+    // the same review only: a failure landing after Exit's sweep would never be expired
+    val key = service.meta?.target?.key
+    if (checked == null) background(project, "Checking $host for new comments", { threads.reload() }, current = { !popup.isDisposed && service.meta?.target?.key == key }, inReview = true) { read ->
         checked = read
         update()
     }

@@ -24,6 +24,9 @@ class GitLabApi(
 ) {
     private val transport = HostHttp(host, token, GitLabDialect, tokens, http)
 
+    /** [HostHttp.refused]. */
+    val refused get() = transport.refused
+
     /**
      * A GraphQL read's `data`. Any error in a 200 is GitLab saying no to the read (a field or a variable it refused),
      * which did nothing. ponytail: reads only; a write (Finish) must tell a refusal from a call that may have landed.

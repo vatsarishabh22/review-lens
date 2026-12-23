@@ -10,7 +10,7 @@ sealed interface SignInEnd {
     data object Expired : SignInEnd
     /** Cancel was pressed on the host's page. */
     data object Denied : SignInEnd
-    /** Stopped here: Cancel in the card, or the project closed. */
+    /** Stopped here: Cancel in the card, a new sign-in on it, or the IDE closing. */
     data object Stopped : SignInEnd
 }
 
@@ -22,6 +22,9 @@ interface SignIn {
     /** A new code; throws with the reason when the host gives none. */
     fun code(): DeviceCode
 
-    /** Waits for [code] to be approved, asking at the host's interval, until it ends or [stopped] says so; a signed-in account is stored. */
+    /**
+     * Waits for [code] to be approved, asking at the host's interval, until it ends or [stopped] says so; a signed-in account
+     * is stored.
+     */
     fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd
 }

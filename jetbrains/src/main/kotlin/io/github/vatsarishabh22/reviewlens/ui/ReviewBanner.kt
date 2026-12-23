@@ -63,13 +63,14 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
         val what = JBLabel("Reviewing ${meta.target.ref ?: meta.target.label}").apply {
             font = JBFont.label().asBold(); foreground = ReviewColors.reviewFg
         }
-        val scope = flat(meta.scopeLabel, AllIcons.General.ArrowDown, iconRight = true) { scopeMenu(project, meta, it) }.apply { isEnabled = service.ending == null }
+        val scope = flat(meta.scopeLabel, AllIcons.General.ArrowDown, iconRight = true) { scopeMenu(project, meta, it) }
+            .apply { isEnabled = service.ending == null; toolTipText = greyedBy(service.ending, "Re-scope") }
         val lock = JBLabel(if (ReadOnlyFlash.of(project).on) "Read-only while reviewing. Exit review to edit." else "Read-only", AllIcons.Diff.Lock, SwingConstants.LEFT)
             .apply { font = JBFont.small(); foreground = ReviewColors.reviewFg }
         val prev = flat("Prev", AllIcons.Actions.Back) { service.previous(change?.path)?.let { openChange(project, it) } }
         val next = flat("Next unviewed", AllIcons.Actions.Forward, iconRight = true) {
             service.nextUnreviewed(change?.path)?.let { openChange(project, it) }
-                ?: notify(project, "Every file is viewed", if (meta.target.reviewable) "Finish the review when you're ready." else "Exit the review when you're done.")
+                ?: notifyInReview(project, "Every file is viewed", if (meta.target.reviewable) "Finish the review when you're ready." else "Exit the review when you're done.")
         }.apply { toolTipText = "Next unviewed file (⌥N)" }
         val finish = finishButton(project)
         val exit = exitButton(project, AllIcons.Actions.Exit).flatLook()
@@ -140,9 +141,12 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
         val git = service.git ?: return
         val head = service.active?.head ?: return
         val session = ReviewSession(git)
+        // the same review only, and a sign-in's load meanwhile still lets the menu open: a pick then says what holds the
+        // review (beginReview's claim); a Finish or an Exit begun meanwhile is said instead, so the click never vanishes without a word
         background(project, if (fetch) "Checking ${service.hostName} for new commits" else "Listing commits", {
             if (fetch) session.current(meta.target).let { (target, parent) -> session.load(target, parent) } else session.local(meta.target, head, meta.parentHead)
-        }, current = { service.meta?.target?.key == meta.target.key && service.ending == null }) { loaded ->
+        }, current = { service.meta?.target?.key == meta.target.key }, inReview = true) { loaded ->
+            if (!service.rescopes(meta.target.key)) { service.ending?.let { sayBusy(project, it, "Re-scope") }; return@background }
             fun scope(range: ScopeRange, label: String) = beginReview(project, session, loaded, range, label)
             val all = scopeLabel(loaded.commits, emptyList())
             val items = buildList {
@@ -156,9 +160,9 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
                 }
                 add(ScopeItem("Check ${ReviewService.of(project).hostName} for new commits…", false) { scopeMenu(project, meta, anchor, fetch = true) })
             }
-            if (fetch && loaded.head == head) notify(project, "No new commits", "${meta.target.label} has nothing newer than what you're reviewing.")
+            if (fetch && loaded.head == head) notifyInReview(project, "No new commits", "${meta.target.label} has nothing newer than what you're reviewing.")
             // a stacked PR that can only compare with its base says why: the menu below lists its parent's commits too
-            if (fetch) loaded.note?.let { notify(project, "${meta.target.label} is compared with its base", it, NotificationType.WARNING) }
+            if (fetch) loaded.note?.let { notifyInReview(project, "${meta.target.label} is compared with its base", it, NotificationType.WARNING) }
             JBPopupFactory.getInstance().createPopupChooserBuilder(items)
                 .setRenderer(object : SimpleListCellRenderer<ScopeItem>() {
                     // the factory shortcuts (create) are scheduled for removal in 2026.2; customize is the class's own hook
@@ -168,7 +172,7 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
                 })
                 .setItemChosenCallback { it.pick() }
                 .createPopup()
-                .showUnderneathOf(anchor)
+                .showUnder(anchor, project)
         }
     }
 
