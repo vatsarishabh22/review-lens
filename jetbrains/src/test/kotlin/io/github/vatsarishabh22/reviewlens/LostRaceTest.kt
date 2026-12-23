@@ -317,7 +317,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val fake = object : SignIn {
             override val hostName = "GitHub"
             override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
-            override fun await(code: DeviceCode, saving: () -> Unit, stopped: () -> Boolean): SignInEnd { release.await(); return SignInEnd.SignedIn("other") }
+            override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd { release.await(); return SignInEnd.SignedIn("other") }
         }
         val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ gone.get() }, { _, l, _ -> heard += "panel $l" }, { _, _ -> }, {}, { _, l -> heard += "panel stored $l" },
             signIn = { fake }, heard = { s, l -> heard += "heard $s $l on ${if (com.intellij.openapi.application.ApplicationManager.getApplication().isDispatchThread) "EDT" else "pool"}" }, onFailed = { _, _ -> })
@@ -372,7 +372,7 @@ class LostRaceTest : BasePlatformTestCase() {
                     if (row.ends == "late code") return code
                     throw CliException("Can't reach ${row.host}")
                 }
-                override fun await(code: DeviceCode, saving: () -> Unit, stopped: () -> Boolean): SignInEnd {
+                override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd {
                     val n = calls.incrementAndGet(); answer.await()
                     try {
                         if (stopped()) return SignInEnd.Stopped
@@ -429,7 +429,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val fake = object : SignIn {
             override val hostName = "GitHub"
             override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
-            override fun await(code: DeviceCode, saving: () -> Unit, stopped: () -> Boolean): SignInEnd { release.await(); return SignInEnd.SignedIn("other") }
+            override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd { release.await(); return SignInEnd.SignedIn("other") }
         }
         try {
             val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ gone.get() }, { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, signIn = { fake }, onFailed = { _, _ -> })

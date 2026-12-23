@@ -101,6 +101,10 @@ fun standInUnasked(e: Exception, none: Pick, why: String?): Pick? = when {
 /** [server]'s own account, null when another is [remembered] (its pair isn't read), from the store (it may ask the OS keychain: off EDT). */
 fun ownAccount(server: String, accounts: Accounts = Accounts.ide, remembered: String? = null): OwnAccount? {
     val app = SignInApp.of(server) ?: return null
-    val login = accounts.account(server)?.takeIf { remembered == null || it.equals(remembered, ignoreCase = true) } ?: return null
-    return OwnAccount(login, accounts.tokens(server, login)?.let { SignedInToken(server, login, DeviceFlow(app, accounts), accounts) })
+    fun asked(login: String) = remembered == null || login.equals(remembered, ignoreCase = true)
+    val login = accounts.account(server)?.takeIf(::asked)
+    val pair = login?.let { accounts.tokens(server, it) }
+    // another account's repository never hears, or uses up, what is said of this one
+    accounts.lastSaved(server)?.takeIf { asked(it) && (it != login || pair == null) }?.let { accounts.checkSaved(server) }
+    return login?.let { OwnAccount(it, pair?.let { _ -> SignedInToken(server, it, DeviceFlow(app, accounts), accounts) }) }
 }

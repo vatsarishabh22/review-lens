@@ -24,7 +24,7 @@ interface SignIn {
 
     /**
      * Waits for [code] to be approved, asking at the host's interval, until it ends or [stopped] says so; a signed-in account
-     * is stored, [saving] told while the keychain is still asked to keep it.
+     * is stored.
      */
-    fun await(code: DeviceCode, saving: () -> Unit = {}, stopped: () -> Boolean): SignInEnd
+    fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd
 }

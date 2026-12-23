@@ -151,7 +151,7 @@ class SignInCard(
             val app = ApplicationManager.getApplication()
             // ponytail: a closed window's card and project stay held until this ends (a code lives 15 min at most); a weak
             // reference if that ever matters
-            val end = runCatching { flow.await(code, { later { if (waiting.get() === mine) saving() } }) { mine.cancelled || closing || app.isDisposed } }
+            val end = runCatching { flow.await(code) { mine.cancelled || closing || app.isDisposed } }
             landed { land(mine, end, code) }
         }
     }
@@ -194,11 +194,6 @@ class SignInCard(
     private fun mismatch(wanted: String, got: String) = show(card(bold("You signed in as $got, not $wanted"),
         fine("The browser was signed in to $got. You review ${repository ?: "this repository"} as $wanted. Sign in again as $wanted, or use $got on purpose."),
         vgap(5), buttons(primary("Sign in again as $wanted") { begin() }, JButton("Use $got here").apply { isOpaque = false; addActionListener { onUse(got) } })))
-
-    /** The host approved, and the keychain is still asked to keep it (spec step 3): no Cancel, as nothing stops the write now. */
-    private fun saving() = show(card(bold("Saving your sign-in"),
-        fine("$hostName approved it. Your keychain hasn't answered yet: check for a keychain prompt. The sign-in is kept as soon as it does."),
-        vgap(6), line("Waiting for your keychain…").apply { icon = AnimatedIcon.Default() }))
 
     private fun failed(reason: String) {
         waiting.set(null)
