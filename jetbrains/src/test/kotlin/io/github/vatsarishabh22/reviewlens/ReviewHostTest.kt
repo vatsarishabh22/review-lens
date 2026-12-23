@@ -345,6 +345,11 @@ class ReviewHostTest {
             object : TokenSource { override fun token(timeoutMs: Int): String? = throw CliException("glab didn't answer in 10 s", timedOut = true); override fun renewed(refused: String, timeoutMs: Int): String? = null }
         })
         assertEquals(listOf(null, "octo"), listOf(stuck.signIn, stuck.remembered))
+        // a company GitLab glab holds no account for: no host, and the note says what to run
+        val none = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.example.invalid", "octo", { null }, {
+            object : TokenSource { override fun token(timeoutMs: Int): String? = null; override fun renewed(refused: String, timeoutMs: Int): String? = null }
+        })
+        assertEquals(listOf(null, null, "Sign in to GitLab with glab auth login"), listOf(none.host, none.signIn, none.why))
     }
 
     @Test
