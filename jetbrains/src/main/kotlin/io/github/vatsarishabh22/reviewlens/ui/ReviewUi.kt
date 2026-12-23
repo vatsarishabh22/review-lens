@@ -5,6 +5,7 @@ import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.EditorTextField
 import com.intellij.ui.JBColor
@@ -395,3 +396,6 @@ fun exitButton(project: Project, icon: Icon? = null): JButton {
         addActionListener { exitReview(project) }
     }
 }
+
+/** Shows this popup under [anchor], or centred when the button is gone (its bar was rebuilt while the popup's content was read): never at the screen's corner. */
+fun JBPopup.showUnder(anchor: JComponent?, project: Project) = if (anchor != null && anchor.isShowing) showUnderneathOf(anchor) else showCenteredInCurrentWindow(project)

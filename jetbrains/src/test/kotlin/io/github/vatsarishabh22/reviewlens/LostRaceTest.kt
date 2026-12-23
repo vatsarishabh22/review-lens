@@ -7,6 +7,7 @@ import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
 import io.github.vatsarishabh22.reviewlens.services.Busy
 import io.github.vatsarishabh22.reviewlens.services.ReviewService
 import io.github.vatsarishabh22.reviewlens.ui.exitReview
+import io.github.vatsarishabh22.reviewlens.ui.showUnder
 import java.nio.file.Files
 
 /**
@@ -44,6 +45,9 @@ class LostRaceTest : BasePlatformTestCase() {
     @Volatile private var writeRefused = false
     /** A threads read the host refuses (401): its token is done, and gh holds no other sign-in of it (Finish's check). */
     @Volatile private var threadsRefused = false
+    /** The review's threads on the host, and whether it says no to an edit. */
+    @Volatile private var threadsNow: List<ReviewThread> = emptyList()
+    @Volatile private var editFails = false
     /** Finish's 401 lands after its first write and the undo is refused too: it fails saying it can't tell, not refused. */
     @Volatile private var finishRefusedMidway = false
     /** Review Lens is signed in as another account ("other"): a pick with nothing remembered goes as it. */
@@ -96,12 +100,13 @@ class LostRaceTest : BasePlatformTestCase() {
         override val threads: ThreadSync = object : ThreadSync {
             override fun reviewThreads(number: Int): List<ReviewThread> {
                 if (threadsRefused) { this@LostRaceTest.refused += n; working = false; throw CliException("Bad credentials", refused = true) }
-                return emptyList()
+                return threadsNow
             }
             override fun resolveThread(threadId: String, resolved: Boolean) = Unit
             override fun editComment(commentId: String, body: String) {
                 if (writeRefused) { this@LostRaceTest.refused += n; working = false; throw CliException("Bad credentials", refused = true) }
                 if (writeRefusedThenFails) { this@LostRaceTest.refused += n; throw IllegalStateException("GitHub's answer can't be read") }
+                if (editFails) throw CliException("GitHub said no")
                 edits += "$n:$commentId=$body"
             }
             override fun deleteComment(commentId: String) = Unit
@@ -1563,6 +1568,196 @@ class LostRaceTest : BasePlatformTestCase() {
         edit()
         assertTrue("still lost as ${service.lost?.login} with the account working", recovered())
         assertNotNull("the write went out", editedOn())
+    }
+
+    private val inlays get() = io.github.vatsarishabh22.reviewlens.ui.CommentInlays.of(project)
+    private fun field(o: Any, name: String): Any? = o.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(o)
+    private fun call(name: String, vararg args: Any?): Any? = inlays.javaClass.declaredMethods.single { it.name == name && it.parameterCount == args.size }.apply { isAccessible = true }.invoke(inlays, *args)
+    private fun boxField() = field(inlays, "box")?.let { field(it, "text") as com.intellij.ui.EditorTextField }
+    private fun openBox(e: com.intellij.openapi.editor.Editor, line: Int = 1, thread: ReviewThread? = null, posted: ThreadComment? = null) = call("open", e, line, null, thread, posted, null, null, false)
+    private fun threadAt(line: Int? = 1, commit: String? = head, by: String? = null, id: String = "T", comment: String = "C") = ReviewThread(id, "a.kt", line, 1, false, commit, by != null, by, "u", false,
+        listOf(ThreadComment("dan", "int() raises here", comment, canEdit = true)))
+
+    /** The open box as [e] draws it: hidden, or every word of the card it stands in, its buttons last. */
+    private fun boxSeen(e: com.intellij.openapi.editor.Editor): String {
+        val box = boxField() ?: return "no box"
+        if (!javax.swing.SwingUtilities.isDescendingFrom(box, e.contentComponent)) return "HIDDEN '${box.text}'"
+        val card = generateSequence(box as java.awt.Container) { it.parent }.takeWhile { it !== e.contentComponent }.last()
+        val words = com.intellij.util.ui.UIUtil.uiTraverser(card).mapNotNull { (it as? javax.swing.text.JTextComponent)?.text ?: (it as? javax.swing.JLabel)?.text }.filter { it.isNotBlank() }
+        val buttons = com.intellij.util.ui.UIUtil.findComponentsOfType(card as javax.swing.JComponent, javax.swing.JButton::class.java).filter { it !is com.intellij.ui.components.ActionLink || it.text == "Fold" }.map { it.text }
+        return "'${box.text}' ${(words + "").joinToString(" / ")}$buttons"
+    }
+
+    /** [body] with a.kt's editor over a review with [threadsNow] read, its box let go at the end. */
+    private fun <T> onFile(body: (com.intellij.openapi.editor.Editor) -> T): T {
+        com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess.allowRootAccess(testRootDisposable, repo.toString(), repo.toRealPath().toString())
+        loadWorking(); pump(200)
+        val file = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByNioFile(service.git!!.root.resolve("a.kt"))!!
+        val doc = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(file)!!
+        val factory = com.intellij.openapi.editor.EditorFactory.getInstance()
+        val e = factory.createEditor(doc, project, com.intellij.openapi.editor.EditorKind.MAIN_EDITOR)
+        return try { inlays; pump(200); body(e) } finally { call("close"); factory.releaseEditor(e) }
+    }
+
+    /** The host's threads become [now], read again as after any write. */
+    private fun threadsBecome(now: List<ReviewThread>) { threadsNow = now; io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).reload(); pump(300) }
+
+    fun `test a box with text stays in sight whatever happens to its thread, saying why`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        val now = linkedMapOf("moved to another line" to listOf(threadAt(line = 2)), "outdated" to listOf(threadAt(line = null, commit = null)), "not on this scope" to listOf(threadAt(commit = "f".repeat(40))),
+            "resolved" to listOf(threadAt(by = "dan")), "deleted" to emptyList(), "its comment deleted" to listOf(threadAt(comment = "D")))
+        val seen = onFile { e -> com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) { e.document.setReadOnly(false); e.document.setText("v2\nmore\n") }
+            listOf(null, at.comments[0]).flatMap { posted -> now.map { (what, threads) ->
+                threadsBecome(listOf(at)); openBox(e, thread = at, posted = posted); boxField()!!.text = "mine"; pump(100)
+                threadsBecome(threads)
+                "${if (posted == null) "reply" else "edit"}, $what: ${boxSeen(e)}".also { call("close") }
+            } } }
+        val keys = com.intellij.openapi.keymap.KeymapUtil.getShortcutsText(com.intellij.openapi.actionSystem.CommonShortcuts.getCtrlEnter().shortcuts)
+        val reply = "Posted when you finish the review · $keys reply · Esc cancel / [Cancel, Reply]"; val save = "Saved on GitHub at once · $keys save · Esc cancel / [Cancel, Save]"
+        val elsewhere = "This thread isn't on the version you're reading."
+        fun loose(title: String, why: String, end: String) = "'mine' $title / “int() raises here” / $why / $end"
+        assertEquals(listOf(
+            "reply, moved to another line: IN ITS THREAD $reply",
+            "reply, outdated: ${loose("Your reply to dan", "$elsewhere You can still reply.", reply)}", "reply, not on this scope: ${loose("Your reply to dan", "$elsewhere You can still reply.", reply)}",
+            "reply, resolved: IN ITS THREAD, dan resolved this thread. Your reply still posts, and it stays resolved. $reply",
+            "reply, deleted: ${loose("Your reply to dan", "This thread was deleted on GitHub, so your reply has nowhere to go. Copy your text to keep it.", "Esc cancel / [Cancel, Copy text]")}",
+            "reply, its comment deleted: IN ITS THREAD $reply",
+            "edit, moved to another line: IN ITS THREAD $save",
+            "edit, outdated: ${loose("Your edited comment", "$elsewhere You can still save your edit.", save)}", "edit, not on this scope: ${loose("Your edited comment", "$elsewhere You can still save your edit.", save)}",
+            "edit, resolved: IN ITS THREAD $save",
+            "edit, deleted: ${loose("Your edited comment", "This comment was deleted on GitHub, so there is nothing left to edit. Copy your text to keep it.", "Esc cancel / [Cancel, Copy text]")}",
+            "edit, its comment deleted: ${loose("Your edited comment", "This comment was deleted on GitHub, so there is nothing left to edit. Copy your text to keep it.", "Esc cancel / [Cancel, Copy text]")}",
+        ).joinToString("\n"), seen.map { s ->
+            // a box in its own thread's card: the thread's words are not this test's, the note and the box's foot are
+            if ("HIDDEN" in s) s else if ("“int()" in s) s.substringBefore("'mine'") + "'mine' " + s.substring(maxOf(s.indexOf("Your reply to"), s.indexOf("Your edited comment"))) else s.substringBefore(": ") + ": IN ITS THREAD" + (if ("dan resolved this" in s) ", dan resolved this thread. Your reply still posts, and it stays resolved." else "") + " " + s.substring(s.lastIndexOf(if ("Saved on" in s) "Saved on" else "Posted when")).replace("/ Reply… / [", "/ [")
+        }.joinToString("\n"))
+    }
+
+    fun `test an edit the host refuses comes back in sight though its thread moved, and another box opens once it's cancelled`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        onFile { e ->
+            openBox(e, thread = at, posted = at.comments[0]); boxField()!!.text = "mine"
+            editFails = true; threadsNow = listOf(threadAt(line = null, commit = null)); call("save")
+            assertTrue("refused", waitUntil { boxField() != null }); pump(200)
+            assertTrue(boxSeen(e), "Your edit isn't confirmed on GitHub. Save sends it again. This thread isn't on the version you're reading." in boxSeen(e))
+            call("close"); openBox(e); assertEquals("a new box", "", boxField()?.text)
+        }
+    }
+
+    fun `test saving on a deleted thread copies the text, never a reply that can't post`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        onFile { e ->
+            openBox(e, thread = at); boxField()!!.text = "mine"; threadsBecome(emptyList()); call("save")
+            assertEquals("no box, no draft, copied", "null 0 mine [Your text is on the clipboard.]", "${boxField()} ${service.meta?.drafts.orEmpty().size} ${com.intellij.openapi.ide.CopyPasteManager.getInstance().getContents<String>(java.awt.datatransfer.DataFlavor.stringFlavor)} ${notes.filter { it.title == "Copied" }.map { it.content }}")
+        }
+    }
+
+    fun `test a pending reply being edited keeps its new text when its thread is deleted meanwhile`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        onFile { e ->
+            openBox(e, thread = at); boxField()!!.text = "old"; call("save"); pump(100)
+            val draft = service.meta!!.drafts.orEmpty().single()
+            call("open", e, 1, draft, at, null, null, null, false); boxField()!!.text = "new"; threadsBecome(emptyList()); call("save")
+            assertEquals("no box, the draft and the clipboard hold it", "null [new] new", "${boxField()} ${service.meta!!.drafts.orEmpty().map { it.body }} ${com.intellij.openapi.ide.CopyPasteManager.getInstance().getContents<String>(java.awt.datatransfer.DataFlavor.stringFlavor)}")
+        }
+    }
+
+    fun `test a box on a file left empty stays in sight`() {
+        val seen = onFile { e ->
+            openBox(e); boxField()!!.text = "mine"
+            com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) { e.document.setReadOnly(false); e.document.setText("") }
+            service.update { it.copy() }; pump(200); boxSeen(e)
+        }
+        assertTrue(seen, seen.startsWith("'mine'"))
+    }
+
+    fun `test an edit standing alone says its comment was deleted once a read lacks it`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        val seen = onFile { e -> openBox(e, thread = at, posted = at.comments[0]); boxField()!!.text = "mine"
+            // the thread stays listed, only the comment goes: nothing else the card shows changes
+            listOf("C", "D").map { threadsBecome(listOf(threadAt(line = null, commit = null, comment = it))); "deleted" in boxSeen(e) } }
+        assertEquals(listOf(false, true), seen)
+    }
+
+    fun `test a box is not called deleted while its threads weren't read`() {
+        val at = threadAt(); threadsRefused = true // the load's read fails: no threads known
+        val seen = onFile { e -> openBox(e, thread = at); boxField()!!.text = "mine"; pump(200); boxSeen(e) }
+        assertTrue(seen, "deleted" !in seen && "HIDDEN" !in seen)
+    }
+
+    fun `test a comment on a line the file no longer has stands under its last line`() {
+        assertEquals("'mine'", onFile { e -> openBox(e, line = 40); boxField()!!.text = "mine"; pump(100); boxSeen(e).substringBefore("' ") + "'" })
+    }
+
+    fun `test a box's text outlives its review and its file's scope in a notice, and holds no later comment back`() {
+        val left = onFile { e -> openBox(e); boxField()!!.text = "mine"; said.clear(); notes.clear(); exit(); pump(300)
+            "${boxField()} ${notes.filter { "added" in it.title }.map { "${it.title}: ${it.content} ${it.actions.map { a -> a.templateText }} expired=${it.isExpired} review's=${it is io.github.vatsarishabh22.reviewlens.services.ReviewNotice}" }}" }
+        assertEquals("null [Your comment wasn't added: The review ended with this text still in its box. Copy it to keep it. [Copy text] expired=false review's=false]", left)
+    }
+
+    fun `test a box whose file leaves the scope gives its text back`() {
+        val base = git.revParse("main")
+        val left = onFile { e -> openBox(e); boxField()!!.text = "mine"; notes.clear()
+            ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(base, base)) }; load(); pump(300)
+            "${boxField()} ${notes.filter { "added" in it.title }.map { it.content }}" }
+        assertEquals("null [a.kt isn't in the commits you picked. Copy it to keep it.]", left)
+    }
+
+    fun `test an edit left open when its file leaves the scope says so only when it changed, never that the comment wasn't added`() {
+        val at = threadAt(); threadsNow = listOf(at); val base = git.revParse("main")
+        fun range(r: ScopeRange) { ReviewMeta.change(git, target.key) { it!!.copy(range = r) }; load(); pump(200) }
+        val left = onFile { e -> val whole = service.meta!!.range
+            listOf(false to "old", false to "new", true to "int() raises here", true to "new").map { (posted, words) ->
+                if (posted) openBox(e, thread = at, posted = at.comments[0]) else { openBox(e); boxField()!!.text = "old"; call("save"); pump(100)
+                    call("open", e, 1, service.meta!!.drafts.orEmpty().single(), null, null, null, null, false) }
+                boxField()!!.text = words; notes.clear(); range(ScopeRange(base, base))
+                "${boxField()} ${notes.map { "${it.title}: ${it.content}" }}".also { service.update { m -> m.copy(drafts = emptyList()) }; range(whole) }
+            } }
+        val said = "null [Your edit wasn't saved: a.kt isn't in the commits you picked. Copy it to keep it.]"
+        assertEquals(listOf("null []", said, "null []", said), left)
+    }
+
+    fun `test a box is found again on the line it stands on now`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        val seen = onFile { e ->
+            com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) { e.document.setReadOnly(false); e.document.setText("line\n".repeat(400)) }
+            com.intellij.testFramework.EditorTestUtil.setEditorVisibleSize(e, 80, 20); e.scrollingModel.disableAnimation()
+            openBox(e, thread = at); boxField()!!.text = "mine"; threadsBecome(listOf(threadAt(line = 300)))
+            e.scrollingModel.scrollVertically(0); call("backToBox")
+            val y = e.logicalPositionToXY(com.intellij.openapi.editor.LogicalPosition(299, 0)).y
+            y in e.scrollingModel.visibleAreaOnScrollingFinished.let { it.y..it.y + it.height }
+        }
+        assertTrue("line 300, where the box is, in sight", seen)
+    }
+
+    fun `test a box whose file the picked commits delete gives its text back`() {
+        val left = onFile { e -> openBox(e); boxField()!!.text = "mine"; notes.clear()
+            ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(head, runCli(git.root, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "-m", "gone", "4b825dc642cb6eb9a060e54bf8d69288fbee4904").trim())) }; load(); pump(300)
+            "${service.changes.map { "${it.path} ${it.status}" }} ${boxField()} ${notes.filter { "added" in it.title }.map { it.content }}" }
+        assertEquals("[a.kt D] null [The commits you picked delete a.kt. Copy it to keep it.]", left)
+    }
+
+    fun `test an empty box says nothing when its review ends`() {
+        val left = onFile { e -> openBox(e); notes.clear(); exit(); pump(300); "${boxField()} ${notes.count { "added" in it.title }}" }
+        assertEquals("null 0", left)
+    }
+
+    fun `test the loose card names the review's own host, and your own thread as yours`() {
+        val c = io.github.vatsarishabh22.reviewlens.ui.CommentInlays
+        assertEquals(listOf("Your reply in your own thread", "Your reply to dan", "Your edited comment"), listOf(c.looseTitle(null, false), c.looseTitle("dan", false), c.looseTitle(null, true)))
+        for (host in listOf("GitHub", "GitLab")) for ((gone, edit, unconfirmed) in listOf(Triple(true, false, false), Triple(true, true, false), Triple(false, true, true)))
+            c.looseWhy(gone, edit, unconfirmed, host).let { assertTrue(it, "on $host" in it && (host == "GitHub" || "GitHub" !in it)) }
+    }
+
+    fun `test a menu opens under its button, or centred once the button is gone`() {
+        fun shown(anchor: javax.swing.JComponent?): String {
+            var how = ""
+            val popup = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(com.intellij.openapi.ui.popup.JBPopup::class.java)) { _, m, _ -> how = m.name; null } as com.intellij.openapi.ui.popup.JBPopup
+            popup.showUnder(anchor, project)
+            return how
+        }
+        assertEquals(listOf("showUnderneathOf", "showCenteredInCurrentWindow", "showCenteredInCurrentWindow"),
+            listOf(shown(object : javax.swing.JButton() { override fun isShowing() = true }), shown(javax.swing.JButton()), shown(null)))
     }
 
     private companion object {

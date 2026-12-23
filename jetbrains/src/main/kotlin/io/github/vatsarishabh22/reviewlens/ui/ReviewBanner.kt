@@ -172,7 +172,7 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
                 })
                 .setItemChosenCallback { it.pick() }
                 .createPopup()
-                .showUnderneathOf(anchor)
+                .showUnder(anchor, project)
         }
     }
 

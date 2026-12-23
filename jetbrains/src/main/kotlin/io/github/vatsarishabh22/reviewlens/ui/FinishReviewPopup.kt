@@ -204,7 +204,7 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
     project.putUserData(OPEN_FINISH, popup)
     Disposer.register(popup) { if (project.getUserData(OPEN_FINISH) === popup) project.putUserData(OPEN_FINISH, null) }
     service.onChanged(popup) { if (!popup.isDisposed) update() } // posting, exiting, a refusal: the one ending state redraws it
-    if (anchor != null && anchor.isShowing) popup.showUnderneathOf(anchor) else popup.showCenteredInCurrentWindow(project)
+    popup.showUnder(anchor, project)
     // the same review only: a failure landing after Exit's sweep would never be expired
     val key = service.meta?.target?.key
     if (checked == null) background(project, "Checking $host for new comments", { threads.reload() }, current = { !popup.isDisposed && service.meta?.target?.key == key }, inReview = true) { read ->
