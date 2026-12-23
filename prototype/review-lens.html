@@ -477,9 +477,10 @@ div.cm-row .jump { text-align: left; }
       <option value="push" selected>can push</option><option value="read">can read</option><option value="none">no access</option></select></label>
     <label class="chip-btn" title="The browser that approves the code, or the token you paste, belongs to example-login"><input type="checkbox" id="opt-wrongbrowser"> Sign-in comes back as example-login</label>
     <label class="chip-btn" title="What happens in the browser after Open: approved, Cancel pressed there, or nobody approves before the code runs out">Browser <select id="opt-device">
-      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option><option value="keychain">approves, keychain slow</option><option value="signedout">approves, Sign out meanwhile</option><option value="notkept">approves, keychain doesn't keep it</option><option value="nocode">never opens: GitHub gives no code</option></select></label>
+      <option value="ok" selected>approves</option><option value="denied">cancels</option><option value="expired">code runs out</option><option value="failed">approves, then GitHub fails</option><option value="nocode">never opens: GitHub gives no code</option></select></label>
     <label class="chip-btn" title="With 'Review Lens, git's account': its token was revoked on the host, or unused for 6 months, so renewing it was refused"><input type="checkbox" id="opt-ended"> Review Lens sign-in ended</label>
-    <label class="chip-btn" title="On a Mac, with 'Review Lens, git's account': Deny was clicked on the keychain's prompt, or the keychain is locked, and gh doesn't hold the account. Nothing is signed out"><input type="checkbox" id="opt-refused"> Keychain refuses Review Lens</label>
+    <label class="chip-btn" title="With 'Review Lens, git's account', which gh doesn't hold. Refuses a read: on a Mac, Deny on the keychain's prompt, or a locked keychain; nothing is signed out. Didn't save: locked when you signed in, said once at the next refresh">Keychain <select id="opt-refused">
+      <option value="" selected>answers</option><option value="read">refuses a read</option><option value="save">didn't save the last sign-in</option></select></label>
     <button class="chip-btn" id="opt-reload" title="The account changed during the review, and loading the review again failed">Review doesn't load again</button>
     <button class="chip-btn" id="opt-limited" title="GitLab answers 429: about 30 calls at once hit its per-minute limit">GitLab busy</button>
     <button class="chip-btn" id="opt-webdrafts" title="You wrote 2 comments on GitLab's own page and never submitted them">Drafts from GitLab's page</button>
@@ -1086,11 +1087,11 @@ function repoPop() {
     : item("parent", PARENT_REPO, S.fork === "gone" ? "The fork's parent can't be read" : "The repository this fork was made from", S.fork === "gone") + item("origin", FORK_REPO, "This fork (origin)");
   return `<div class="pop acct-pop" style="width:300px"><div class="pop-label">Pull requests from</div>${rows}${gh}</div>`;
 }
-// Review Lens's own sign-in can't be read (spec/gitlab.md, Signing in, step 6): said, with no card and no other tool asked
-const keychainRefused = () => S.mode !== "review" && S.signed === "rl" && document.getElementById("opt-refused").checked;
+// Review Lens's own sign-in can't be read (spec/gitlab.md, Signing in, step 6) or wasn't saved (step 3): said, with no card and no other tool asked
+const keychainRefused = () => S.mode !== "review" && S.signed === "rl" && document.getElementById("opt-refused").value;
 // what the panel shows instead of the PR list until an account is picked
 function signIn() {
-  if (keychainRefused()) return `<div class="detail signin"><p class="fineprint">Your keychain didn't let Review Lens read its sign-in; wait a minute, then refresh to be asked again · showing branches</p></div>`;
+  if (keychainRefused()) return `<div class="detail signin"><p class="fineprint">${keychainRefused() === "read" ? "Your keychain didn't let Review Lens read its sign-in; wait a minute, then refresh to be asked again" : `Your keychain no longer has your sign-in as ${esc(S.account || S.tokens[0].login)}: it didn't save it, or another IDE changed it`} · showing branches</p></div>`;
   const cancel = `<button class="secondary" data-act="signin-cancel">Cancel</button>`;
   if (S.auth === "gone") return `<div class="detail signin">${lostCard(S.goneAs, S.account, "It was signed out in another window, or its sign-in ended.")}
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
@@ -1099,14 +1100,6 @@ function signIn() {
       <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
   if (S.ended && S.auth !== "code") return `<div class="detail signin">${lostCard(S.ended, null, `GitHub no longer takes Review Lens's token for it: revoked on github.com, or unused for 6 months.`, `<button class="secondary" data-act="ended-signout">Sign out of ${esc(S.ended)}</button>`)}
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
-  // a Sign out of the same account while the keychain kept the sign-in waiting wins (spec/gitlab.md, Signing in, step 3)
-  if (S.auth === "code" && S.codeEnd === "signedout") return `<div class="detail signin"><div class="card"><b>Couldn't sign in to GitHub</b>
-      <span class="fineprint">Signed out while this sign-in was being saved, so nothing was kept. Approving again takes a new code.</span>
-      <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
-  // the keychain didn't have the account when read back, twice (spec/gitlab.md, Signing in, step 3)
-  if (S.auth === "code" && S.codeEnd === "notkept") return `<div class="detail signin"><div class="card"><b>Couldn't sign in to GitHub</b>
-      <span class="fineprint">Your keychain didn't keep the sign-in, so nothing was kept. Approving again takes a new code.</span>
-      <div class="btns"><button class="primary" data-act="signin">Try again</button>${cancel}</div></div></div>`;
   // the ask for a code failed; with the card gone (a review started) the plugin says it in a balloon (step 2)
   if (S.auth === "code" && S.codeEnd === "nocode") return `<div class="detail signin"><div class="card"><b>Couldn't sign in to GitHub</b>
       <span class="fineprint">Can't reach github.com, so nothing was kept. Approving again takes a new code.</span>
@@ -1117,9 +1110,6 @@ function signIn() {
   if (S.auth === "code" && S.codeEnd === "denied") return `<div class="detail signin"><div class="card"><b>Sign-in was cancelled on GitHub</b>
       <span class="fineprint">Cancel was pressed on github.com, so Review Lens got no token.</span>
       <div class="btns"><button class="primary" data-act="signin">Sign in again</button><button class="secondary" data-act="token">Use a token</button>${cancel}</div></div></div>`;
-  if (S.auth === "code" && S.codeEnd === "keychain") return `<div class="detail signin"><div class="card"><b>Saving your sign-in</b>
-      <span class="fineprint">GitHub approved it. Your keychain hasn't answered yet: check for a keychain prompt. The sign-in is kept as soon as it does.</span>
-      <div class="wait fineprint"><span class="spin"></span> Waiting for your keychain…</div></div></div>`;
   if (S.auth === "code") return `<div class="detail signin"><div class="card"><b>Enter this code on GitHub</b>
       <div class="devcode">4TSN-3TS0 <button class="secondary" data-act="copy-code">Copy</button></div>
       <div class="btns"><button class="primary" data-act="open-browser">Open github.com/login/device</button>${cancel}</div>
@@ -1185,7 +1175,7 @@ function tool() {
     ${S.mode === "review" ? '<p class="fineprint">Nothing to commit. Review mode is read-only; your parked changes come back when you exit.</p>' : S.dirty ? `<p class="fineprint">Changes on feat/my-work</p>${DIRTY.map(d => `<div class="row" style="padding-left:4px;font:12px var(--mono)">${esc(d)}</div>`).join("")}` : '<p class="fineprint">No changes.</p>'}</div></aside>`;
   if (S.tool === "project") return `<aside class="tool"><div class="tool-head">Project</div><div class="tool-body">${projectTree(S.mode === "review")}</div></aside>`;
   const title = S.mode === "review" ? "Review" : S.panel === "list" ? "Pull requests" : "Pull request";
-  const out = S.mode !== "review" && S.auth !== "in" || keychainRefused();
+  const out = S.mode !== "review" && S.auth !== "in" || !!keychainRefused();
   const body = out ? signIn() : (S.mode === "review" ? reviewFiles() : S.panel === "list" ? prList() : prDetail());
   const limit = S.limited ? '<div class="limit fineprint"><span class="spin"></span> GitLab is busy (too many calls this minute): trying again in 12 s</div>' : "";
   return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
@@ -1647,18 +1637,13 @@ document.getElementById("ide").addEventListener("click", e => {
         // the card moved on (here: Exit review while the code waits, in a lost review): the sign-in goes on, said in a
         // balloon when it lands (spec step 2); the plugin also goes on when a review starts, which this page can't do with a code up
         if (S.auth !== "code") {
-          if (end === "keychain" && !late) { setTimeout(() => approved(true), 3000); return; } // said once the keychain answers
           if (end === "failed") return say("Couldn't sign in to GitHub", "GitHub didn't say who signed in (502), so nothing was kept.");
-          if (end === "signedout") return say("Couldn't sign in to GitHub", "Signed out while this sign-in was being saved, so nothing was kept.");
-          if (end === "notkept") return say("Couldn't sign in to GitHub", "Your keychain didn't keep the sign-in, so nothing was kept.");
-          if (end !== "ok" && end !== "keychain") return; // ran out, or cancelled on GitHub: nothing to say
+          if (end !== "ok") return; // ran out, or cancelled on GitHub: nothing to say
           if (!S.tokens.some(t => t.login === got)) S.tokens.push({ login: got, via: "Signed in with Review Lens" });
           decide(S);
           say(`Signed in to GitHub as ${got}${asked && got !== asked ? `, not ${asked}` : ""}`, "Kept in your IDE's password store."); render(); renderTable(); return;
         }
         S.approving = false;
-        // the keychain answers late: the sign-in is kept then, never said as failed
-        if (end === "keychain" && !late) { S.codeEnd = end; render(); setTimeout(() => { S.codeEnd = null; approved(true); }, 3000); return; }
         if (end !== "ok" && !late) { S.codeEnd = end; render(); return; }
         const token = { login: got, via: "Signed in with Review Lens" };
         if (asked && got !== asked) { S.pending = token; S.auth = "mismatch"; S.got = got; S.asked = asked; render(); return; }

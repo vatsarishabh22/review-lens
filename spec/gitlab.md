@@ -98,17 +98,14 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    and its refresh token about 6 months; GitLab's lasts 2 h (all measured with our own apps). `GET /user` then names the
    account. The pair is kept in the IDE's password store under the server and the account, never in the project.
    It is stored new pair first, then the server's account (the one write that makes the sign-in), and only then is an
-   account signed in before it on the server forgotten (a forget that fails leaves the sign-in made), so a keychain
-   that fails partway never loses the account in use. The account's write is waited for, however long the keychain
-   takes ("Waiting for your keychain…"): once asked, it may land at any moment, so the sign-in ends signed in when
-   it does, said even if Cancel was pressed meanwhile (with its window closed, the other windows' reviews still hear
-   it), and never as "couldn't sign in" with the account changing later in silence. The account is read back once
-   written, as the keychain may have still been writing another's (a Sign out); one it doesn't keep when asked again
-   is said ("Couldn't sign in to GitHub": "Your keychain didn't keep the sign-in, so nothing was kept."): a sign-in that fails takes back the pair it stored, unless its account was the server's already. Until it lands, only another sign-in to that server waits, its card saying so; a
-   renewal is kept and a Sign out goes ahead (said as step 6 says when the keychain doesn't answer it either). A Sign
-   out of the same account meanwhile wins: the sign-in finds its pair gone, forgets the account too and says "Signed out
-   while this sign-in was being saved" ("couldn't sign in"), and the Sign out reads its forget back, as it may have
-   joined the sign-in's write of the account. A first
+   account signed in before it on the server forgotten. The IDE keeps each save in memory, returns at once and saves in the
+   background, in order (measured on its keychain wrapper and its password file), so a sign-in never waits on the keychain,
+   and one step at a time on a server (a sign-in, a Sign out, a renewal) leaves one whole account or none. A keychain that
+   refuses a save (one left locked, its prompt cancelled; an unlocked Mac keychain asks nothing for one, measured) tells
+   nobody, and reads give the new value back until then. So Review Lens remembers the account it saved, and the first pick
+   that asks for it and doesn't find it whole says so, once: "Your keychain no longer has your sign-in as <account>: it
+   didn't save it, or another IDE changed it", with no card, then goes by what the store holds. The account before may
+   have lost its pair by then: one entry for both is next. A first
    account spelled another way (`Octo` for `octo`) keeps the store's spelling.
 4. **Renewal.** A 401 is renewed with the refresh token and the client id alone (200 on
    both, measured). A renewal spends the refresh token: the new pair replaces the old at once, the old access token stops
@@ -131,8 +128,7 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    It forgets only the account it names (a stale menu never signs out another), in every open project, a review
    included: one reviewing as it loads again, after the step under way (a Finish posting) ends, going on as gh's or
    glab's same login when its token works, else as a lost sign-in (step 7); its ticks wait for that load, none going
-   out on the removed token once the Sign out is done (one clicked while a slow keychain is still writing, up to 10 s,
-   can). A removal that never began, as the keychain couldn't be read, says so and leaves those reviews as they are; one
+   out on the removed token once the Sign out is done. A removal that never began, as the keychain couldn't be read, says so and leaves those reviews as they are; one
    that fails partway says so and still loads them again, as the pair may be gone. A load after a sign-in change that fails itself (a git read that didn't answer, a
    cancellation) says so ("Couldn't load the review again", with the reason and "It loads again when your next step
    ends.") and runs again when your next step ends or the sign-in changes again; until then the review's
@@ -155,8 +151,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    out, as no answer says nothing of the account. With none of these, no row. One rule decides it for the list and a
    review alike, except a branch's review: it asks the host nothing and posts nothing, so it goes as no account and shows no
    row, even where the list above it had one; Exit first to switch or sign out.
-6. **The password store** may ask the OS keychain, which can wait on a prompt nobody answers: every read and write
-   stops after 10 s (a sign-in's account write aside, step 3) and says "check for a keychain prompt", with no card,
+6. **The password store** may ask the OS keychain, which can wait on a prompt nobody answers: every read
+   stops after 10 s and says "check for a keychain prompt", with no card,
    and is never taken as "not signed in" (that
    would fall back to gh's or glab's account). The repository's remembered account is still asked of gh or glab, by its
    name (glab's token checked to be its), so another account's sign-in that can't be read never stops it; said when they
