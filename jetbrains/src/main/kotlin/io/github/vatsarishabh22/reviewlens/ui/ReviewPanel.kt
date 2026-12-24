@@ -185,8 +185,10 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
                     when {
                         goesOn != null -> signedOutWords(login, goesOn, reviewing = false)
                         read?.cardFor(login) == true -> {
-                            signedOutWords(login, null, reviewing = false)
-                            git?.let { g -> background(project, "Forgetting $login here", { AccountFile(g).forget(server, login) }, current = { true }) { if (it) listAgain() } }
+                            // said once it's so: a review opened or opening meanwhile keeps its account, and says itself that it's lost
+                            git?.let { g -> background(project, "Forgetting $login here", { service.forgetOutsideReview(g, server, login) }, current = { true }) { forgot ->
+                                if (forgot) { signedOutWords(login, null, reviewing = false); listAgain() } else notify(project, "Signed out of Review Lens as $login", "In every repository.")
+                            } }
                         }
                         else -> notify(project, "Signed out of Review Lens as $login", "In every repository.")
                     }
