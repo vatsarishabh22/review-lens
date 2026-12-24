@@ -1859,6 +1859,19 @@ class LostRaceTest : BasePlatformTestCase() {
         assertFalse(service.isActive)
     }
 
+    fun `test a Finish summary being typed keeps its box while a sign-in's load runs, and waits under any other step`() {
+        loadWorking()
+        io.github.vatsarishabh22.reviewlens.ui.showFinishReview(project, null); pump(300)
+        val popup = com.intellij.openapi.util.Key.findKeyByName("review-lens.finishPopup")!!.let { project.getUserData(it) } as com.intellij.openapi.ui.popup.JBPopup
+        try {
+            val summary = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, com.intellij.ui.components.JBTextArea::class.java).single { it.isEditable }
+            val submit = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.JButton::class.java).single { it.text.startsWith("Submit") }
+            fun under(ending: ReviewService.Ending): String { val c = hold(ending); pump(200); return "${summary.isEnabled} ${submit.isEnabled}".also { service.busy.release(c); pump(200) } }
+            assertEquals("the box, Submit", listOf("true false", "false false"), listOf(under(ReviewService.Ending.SIGN_IN), under(ReviewService.Ending.SWITCHING)))
+            assertTrue(summary.isEnabled)
+        } finally { popup.cancel() }
+    }
+
     private fun io.github.vatsarishabh22.reviewlens.ui.ReviewPanel.field(name: String) = javaClass.getDeclaredField(name).apply { isAccessible = true }
 
     /** The Review panel on this checkout (the light project's own folder is none). */

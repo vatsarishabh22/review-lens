@@ -150,7 +150,8 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         submit.text = if (posting) ReviewService.Ending.POSTING.busy else signIn?.let { "Sign in as ${it.login} to submit" } ?: said.submit
         submit.icon = if (posting) AnimatedIcon.Default.INSTANCE else null
         cancel.isEnabled = !posting
-        summary.isEnabled = v != null && idle // nothing is posted, so a summary has nowhere to go
+        // marked as reviewed posts nothing, so a summary has nowhere to go; a sign-in's load starts by itself, so it never takes the box typed in
+        summary.isEnabled = v != null && (idle || service.ending == ReviewService.Ending.SIGN_IN)
         keep.text = said.keep.orEmpty()
         keep.isVisible = said.keep != null
         fineprint.text = said.fineprint
