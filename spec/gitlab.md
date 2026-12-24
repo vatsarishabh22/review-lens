@@ -127,7 +127,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
 5. **Sign out**, from the account menu ("Reviewing as <account> ▾"), removes the pair and the account from the store.
    It forgets only the account it names (a stale menu never signs out another), in every open project, a review
    included: one reviewing as it loads again, after the step under way (a Finish posting) ends, going on as gh's or
-   glab's same login when its token works, else as a lost sign-in (step 7); its ticks wait for that load, none going
+   glab's same login when its token works, else as a lost sign-in (step 7), and one that ended meanwhile (an Exit under
+   way) lists again once its repository forgot the account; its ticks wait for that load, none going
    out on the removed token once the Sign out is done. A removal that never began, as the keychain couldn't be read, says so and leaves those reviews as they are; one
    that fails partway says so and still loads them again, as the pair may be gone. A load after a sign-in change that fails itself (a git read that didn't answer, a
    cancellation) says so ("Couldn't load the review again", with the reason and "It loads again when your next step
@@ -137,6 +138,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    same way, the loss yours in the window that signed in (no "isn't signed in" warning there); one already lost, or
    going on gh's or glab's token, is untouched. A pick under way when a Sign out or such a sign-in ends its account
    (another window listing, a Start) is made again once it returns, so none is kept or used on that pair after it; a
+   review still opening then (a Start, one restored when the editor opens) picks its account again before it shows, so
+   nothing of it goes out on that pair either; lost then, it says its ticks wait, whoever ended it; a
    switch whose pick was made before writes its account and picks again at the next call. An account switch under way
    still reads the old account once for its carry, sending nothing (step 7). Not covered yet, as on `main` with gh
    alone: a review restored after a restart, or a project closed
@@ -233,7 +236,8 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
      per review), so no tick or write goes on the nameless token. Not covered yet: a merge request has no Viewed read, so
      one on glab's token with none remembered (its list named nobody, or the file wasn't written) goes on as whoever glab
      holds. Your own Sign out forgets the repository's account, the window you clicked in only and only when no
-     other tool's sign-in of that login works (the list or the load read after it says): at once outside a review, when
+     other tool's sign-in of that login works (the list or the load read after it says): at once outside a review (not while one is
+     opening: its next call would go as whoever gh holds, so the card stays), when
      the review exits in one, picked again then (gh signed in as it since keeps it); until then the card names it. A list that
      failed, or a CLI that didn't answer, forgets nothing.
      Other windows keep theirs and show the card. That it was yours is known in memory only: after a restart it reads as
