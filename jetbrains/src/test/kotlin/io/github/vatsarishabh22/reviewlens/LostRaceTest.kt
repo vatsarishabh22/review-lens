@@ -848,7 +848,10 @@ class LostRaceTest : BasePlatformTestCase() {
     }
 
     /** Your Sign out of me in this window, the password store done, as the account row's Sign out does it. */
-    private fun signOutHere() = ReviewService.signedOut(project, "github.com", "me", { true }) { _, _, _ -> }
+    private fun signOutHere() = ReviewService.signedOut(project, "github.com", "me", { true }) { _, lost, tool -> heardBy("me", lost, tool) }
+
+    /** What this window does once its Sign out's load ran: nothing, or the panel's own words and list. */
+    @Volatile private var heardBy: (String, ReviewService.Lost?, String?) -> Unit = { _, _, _ -> }
 
     fun `test A3 - your Sign out during a load that picked before it stays yours`() {
         loadWorking()
@@ -1854,6 +1857,23 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("0 false", "${reviews.size} ${service.owing}")
         service.reload(claim); service.busy.release(claim)
         assertFalse(service.isActive)
+    }
+
+    private fun io.github.vatsarishabh22.reviewlens.ui.ReviewPanel.field(name: String) = javaClass.getDeclaredField(name).apply { isAccessible = true }
+
+    /** The Review panel on this checkout (the light project's own folder is none). */
+    private fun panelHere() = io.github.vatsarishabh22.reviewlens.ui.ReviewPanel(project, com.intellij.toolWindow.ToolWindowHeadlessManagerImpl.MockToolWindow(project)).also {
+        com.intellij.openapi.util.Disposer.register(testRootDisposable, it)
+        it.field("git").set(it, git)
+    }
+
+    fun `test your Sign out while the review exits lists again once the account is forgotten`() {
+        val panel = panelHere()
+        heardBy = { login, lost, tool -> panel.signOutHeard(login, lost, tool) }
+        assertNull("the repository forgets the account", signOutDuringExit(ghHolds = false))
+        pump(500)
+        assertEquals("the list on screen was read after that", "listed remembered=null",
+            (panel.field("listing").get(panel) as io.github.vatsarishabh22.reviewlens.services.Listing?)?.let { "listed remembered=${it.remembered}" })
     }
 
     private companion object {

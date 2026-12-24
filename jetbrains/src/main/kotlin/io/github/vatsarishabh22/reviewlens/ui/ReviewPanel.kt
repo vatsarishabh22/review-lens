@@ -156,8 +156,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
      */
     private fun signInChanged(server: String, login: String, then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
         // another account's pair forgotten by it: this window's review says what it went on with, as your Sign out of it
-        return ReviewPanel.signInChanged(server, login, project, { p, out, lost, tool -> if (p == project) signedOutWords(out, tool.takeIf { lost == null },
-            reviewing = service.isActive, service.meta?.target?.unit?.viewedOnHost != false) }, then)
+        return ReviewPanel.signInChanged(server, login, project, { p, out, lost, tool -> if (p == project) signOutHeard(out, lost, tool) }, then)
     }
 
     /**
@@ -169,8 +168,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         val git = gitHere()
         background(project, "Signing out of $server", {
             // this window says what its review loaded as, through the tool it goes on with, or that its ticks wait
-            ReviewService.signedOut(project, server, login, { ReviewHosts.signOut(server, login) }) { p, lost, tool -> if (p == project) signedOutWords(login, tool.takeIf { lost == null },
-                reviewing = service.isActive, service.meta?.target?.unit?.viewedOnHost != false) }
+            ReviewService.signedOut(project, server, login, { ReviewHosts.signOut(server, login) }) { p, lost, tool -> if (p == project) signOutHeard(login, lost, tool) }
         }, current = { true }, failed = { if (!service.isActive) listAgain() }) { (done, reviews) ->
             // the account changed meanwhile: the list shows who is signed in now; a review's pick is its own, never the hidden list's
             if (!done) { notify(project, "$login was no longer signed in", "The account changed meanwhile; the list shows who is signed in now."); if (!service.isActive) listAgain(); return@background }
@@ -195,6 +193,15 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
                 }
             }
         }
+    }
+
+    /**
+     * What this window's review found once your click ended [login]'s sign-in: said, and with the review ended by then (Exit
+     * under way at the click) listed again, as the list its end started still read the account that load forgot since.
+     */
+    internal fun signOutHeard(login: String, lost: ReviewService.Lost?, tool: String?) {
+        signedOutWords(login, tool.takeIf { lost == null }, reviewing = service.isActive, service.meta?.target?.unit?.viewedOnHost != false)
+        if (!service.isActive) listAgain()
     }
 
     /** "Signed out of Review Lens as <login>" (prototype: said()), or [tool]'s same login going on for it. */
