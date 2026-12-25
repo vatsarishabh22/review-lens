@@ -5,7 +5,10 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
 import io.github.vatsarishabh22.reviewlens.services.Busy
+import io.github.vatsarishabh22.reviewlens.services.LoadedTarget
+import io.github.vatsarishabh22.reviewlens.services.ReviewDrafts
 import io.github.vatsarishabh22.reviewlens.services.ReviewService
+import io.github.vatsarishabh22.reviewlens.services.ReviewSession
 import io.github.vatsarishabh22.reviewlens.ui.exitReview
 import io.github.vatsarishabh22.reviewlens.ui.showUnder
 import java.nio.file.Files
@@ -50,6 +53,9 @@ class LostRaceTest : BasePlatformTestCase() {
     @Volatile private var editFails = false
     /** Finish's 401 lands after its first write and the undo is refused too: it fails saying it can't tell, not refused. */
     @Volatile private var finishRefusedMidway = false
+    /** Finish is taken: what it posted. */
+    @Volatile private var finishTakes = false
+    private val posted = java.util.concurrent.CopyOnWriteArrayList<String>()
     /** Review Lens is signed in as another account ("other"): a pick with nothing remembered goes as it. */
     @Volatile private var asOther = false
     /** Review Lens holds the remembered login's own pair (until [gone]), as a real review loaded on it does; gh holds it too while [ghHolds]. */
@@ -111,9 +117,10 @@ class LostRaceTest : BasePlatformTestCase() {
             }
             override fun deleteComment(commentId: String) = Unit
         }
-        override val finish: FinishSync? get() = if (!finishRefusedMidway) null else object : FinishSync {
+        override val finish: FinishSync? get() = if (!finishRefusedMidway && !finishTakes) null else object : FinishSync {
             override fun reviewSlot(number: Int): ReviewSlot = throw UnsupportedOperationException()
             override fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>) {
+                if (finishTakes) { posted += summary; return }
                 this@LostRaceTest.refused += n; working = false
                 throw CliException("Review Lens can't tell what reached GitHub")
             }
@@ -1688,10 +1695,11 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("'mine'", onFile { e -> openBox(e, line = 40); boxField()!!.text = "mine"; pump(100); boxSeen(e).substringBefore("' ") + "'" })
     }
 
-    fun `test a box's text outlives its review and its file's scope in a notice, and holds no later comment back`() {
-        val left = onFile { e -> openBox(e); boxField()!!.text = "mine"; said.clear(); notes.clear(); exit(); pump(300)
-            "${boxField()} ${notes.filter { "added" in it.title }.map { "${it.title}: ${it.content} ${it.actions.map { a -> a.templateText }} expired=${it.isExpired} review's=${it is io.github.vatsarishabh22.reviewlens.services.ReviewNotice}" }}" }
-        assertEquals("null [Your comment wasn't added: The review ended with this text still in its box. Copy it to keep it. [Copy text] expired=false review's=false]", left)
+    fun `test an edit of a posted comment outlives its review in a notice, and holds no later comment back`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        val left = onFile { e -> openBox(e, thread = at, posted = at.comments[0]); boxField()!!.text = "mine"; said.clear(); notes.clear(); exit(); pump(300)
+            "${savedReview().typing} ${boxField()} ${notes.filter { "Your " in it.title }.map { "${it.title}: ${it.content} ${it.actions.map { a -> a.templateText }} expired=${it.isExpired} review's=${it is io.github.vatsarishabh22.reviewlens.services.ReviewNotice}" }}" }
+        assertEquals("null null [Your edit wasn't saved: The review ended with this text still in its box. Copy it to keep it. [Copy text] expired=false review's=false]", left)
     }
 
     fun `test a box whose file leaves the scope gives its text back`() {
@@ -1867,6 +1875,283 @@ class LostRaceTest : BasePlatformTestCase() {
             assertEquals("the box, Submit", listOf("true false", "false false"), listOf(under(ReviewService.Ending.SIGN_IN), under(ReviewService.Ending.SWITCHING)))
             assertTrue(summary.isEnabled)
         } finally { popup.cancel() }
+    }
+
+    /** [target]'s review, or [other]'s, started again after an Exit on [range] (the saved one when null) and loaded. */
+    private fun startAgain(other: ReviewTarget = target, range: ScopeRange? = null) {
+        ReviewLifecycle(git).start(other, range?.to ?: head)
+        if (range != null) ReviewMeta.change(git, other.key) { it!!.copy(range = range) }
+        if (other != target) ReviewMeta.change(git, other.key) { it ?: ReviewMeta(other, ScopeRange(git.revParse("main"), head), "All", emptyMap()) }
+        load(ReviewService.Ending.SWITCHING); pump(300)
+    }
+
+    private fun finishPopup() = com.intellij.openapi.util.Key.findKeyByName("review-lens.finishPopup")?.let { project.getUserData(it) } as com.intellij.openapi.ui.popup.JBPopup?
+
+    /** Finish review opened, its summary box and the popup handed to [body], the popup closed after. */
+    private fun <T> inFinish(body: (com.intellij.ui.components.JBTextArea, com.intellij.openapi.ui.popup.JBPopup) -> T): T {
+        io.github.vatsarishabh22.reviewlens.ui.showFinishReview(project, null); pump(300)
+        val popup = finishPopup()!!
+        return try { body(com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, com.intellij.ui.components.JBTextArea::class.java).single { it.isEditable }, popup) } finally { popup.cancel() }
+    }
+
+    private fun savedReview(key: String = target.key) = ReviewMeta.load(git, key)!!
+
+    fun `test a Finish summary stays with its own review, saved, and never shows in the next one`() {
+        loadWorking()
+        inFinish { box, _ -> box.text = "looks good" }
+        exit()
+        val other = ReviewTarget.forPr(next.incrementAndGet(), "t2", "pr", "main", unit = ReviewUnit.PR)
+        startAgain(other)
+        assertEquals("the next review's box", "", inFinish { box, _ -> box.text })
+        exit()
+        startAgain()
+        assertEquals("its own box", "looks good", inFinish { box, _ -> box.text })
+    }
+
+    fun `test the summary is saved whichever way its box closes, empty saves none, and a load or a tick keeps it`() {
+        loadWorking()
+        inFinish { box, _ -> box.text = "first" }
+        assertEquals("closed", "first", savedReview().summary)
+        load(); tick(); pump(200)
+        assertEquals("a load and a tick after", "first", savedReview().summary)
+        inFinish { box, _ -> box.text = "" }
+        assertEquals("emptied: none saved, none back", "null ''", "${savedReview().summary} '${inFinish { box, _ -> box.text }}'")
+        inFinish { box, popup -> box.text = "at exit"; exit(); assertTrue("the box closes with its review", popup.isDisposed) }
+        assertEquals("Exit", "at exit", savedReview().summary)
+        startAgain()
+        inFinish { box, _ -> box.text = "at quit"; ReviewDrafts.of(project).dispose(); assertEquals("the project closing", "at quit", savedReview().summary) }
+        ReviewDrafts.of(project).run { typeSummary("pr-0", "unsaved"); keepSummary(); assertEquals("no file to save to: kept for its own review only", "unsaved, at quit", "${summary("pr-0")}, ${summary(target.key)}"); typeSummary(target.key, "") }
+    }
+
+    fun `test posting clears the summary, a refused post and Mark as reviewed keep it`() {
+        fun finish(verdict: Verdict?) = inFinish { box, popup ->
+            box.text = "looks good" + if (finishTakes) ", now" else "" // typed anew: not saved yet as it posts
+            io.github.vatsarishabh22.reviewlens.ui.finishReview(project, box.text, verdict) {}; pump(500)
+            "ended=${!service.isActive} closed=${popup.isDisposed} posted=$posted"
+        }.let { "$it saved=${savedReview().summary}" }
+        loadWorking()
+        assertEquals("refused", "ended=false closed=false posted=[] saved=looks good", finish(Verdict.COMMENT))
+        assertEquals("marked", "ended=true closed=true posted=[] saved=looks good", finish(null))
+        startAgain(); finishTakes = true
+        assertEquals("posted", "ended=true closed=true posted=[looks good, now] saved=null", finish(Verdict.COMMENT))
+        startAgain()
+        assertEquals("the next Start's box", "", inFinish { box, _ -> box.text })
+    }
+
+    /** What stands at the next Start for [typed] in the box [open] made: the box as drawn, or the notices; and what is still saved. */
+    private fun backAfterExit(range: ScopeRange? = null, typed: String = "half a tho", meanwhile: () -> Unit = {}, open: (com.intellij.openapi.editor.Editor) -> Unit): String = onFile { e ->
+        open(e); boxField()!!.text = typed; said.clear(); notes.clear(); exit()
+        val atExit = notes.filter { "Your " in it.title }.map { it.title }
+        assertNull("no box outlives its review", boxField())
+        meanwhile(); startAgain(range = range)
+        val now = notes.filter { "Your " in it.title }.map { "${it.title}: ${it.content}" }.drop(atExit.size)
+        "$atExit ${if (boxField() == null) "no box" else boxSeen(e)} $now".also { assertEquals("saved while its box is open, gone with a notice", boxField() != null, savedReview().typing != null) }
+    }
+
+    fun `test a comment being typed at Exit is back in its box at the next Start`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        val comment = backAfterExit { openBox(it) }
+        assertTrue(comment, comment.startsWith("[] 'half a tho'") && comment.endsWith("[Cancel, Add comment, Suggest a change] []") || comment.contains("Add comment"))
+        val reply = backAfterExit(meanwhile = { threadsNow = listOf(threadAt(by = "dan")) }) { openBox(it, thread = at) }
+        assertTrue("resolved meanwhile, it still posts: $reply", "dan resolved this thread. Your reply still posts" in reply)
+        val moved = backAfterExit(meanwhile = { threadsNow = listOf(threadAt(line = null, commit = null)) }) { openBox(it, thread = at) }
+        assertTrue("off this version: $moved", "Your reply to dan" in moved)
+    }
+
+    fun `test a comment on several lines comes back on those lines`() = onFile { e ->
+        call("open", e, 1, null, null, null, null, 1, false); boxField()!!.text = "both"; exit(); startAgain()
+        call("save"); pump(100)
+        assertEquals("both 1-1", service.meta!!.drafts!!.single().let { "${it.body} ${it.startLine}-${it.line}" })
+    }
+
+    fun `test an edit of a pending comment comes back as that edit, or as a new comment once that one is gone`() {
+        fun edited(meanwhile: () -> Unit) = onFile { e ->
+            openBox(e); boxField()!!.text = "old"; call("save"); pump(100)
+            call("open", e, 1, service.meta!!.drafts!!.single(), null, null, null, null, false); boxField()!!.text = "new"; exit()
+            val kept = savedReview().drafts!!.map { it.body }
+            meanwhile(); startAgain(); call("save"); pump(100)
+            "$kept ${service.meta!!.drafts!!.map { "${it.body} posted=${it.posted}" }}".also { service.update { it.copy(drafts = null) }; exit(); ReviewLifecycle(git).start(target, head) }
+        }
+        assertEquals("the old words until Save", "[old] [new posted=false]", edited {})
+        assertEquals("[old] [old posted=true, new posted=false]", edited { ReviewMeta.change(git, target.key) { m -> m!!.copy(drafts = m.drafts!!.map { it.copy(posted = true) }) } })
+    }
+
+    fun `test what has no place at the next Start goes into a notice, never on a guessed line`() {
+        val at = threadAt(); threadsNow = listOf(at); val base = git.revParse("main")
+        fun commit(tree: String, parent: String) = runCli(git.root, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "-p", parent, "-m", "x", tree).trim()
+        val gone = commit("4b825dc642cb6eb9a060e54bf8d69288fbee4904", head)
+        sh("checkout", "-q", "pr"); Files.writeString(repo.resolve("a.kt"), "v3\n"); sh("commit", "-qam", "push"); val pushed = git.revParse("HEAD")
+        sh("checkout", "-q", "-B", "review/${target.key}", head)
+        fun again() { exit(); ReviewLifecycle(git).start(target, head); ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(base, head)) } }
+        val notice = "[] no box [Your comment wasn't added:"
+        assertEquals("another version", "$notice The commits you picked show another version of a.kt. Copy it to keep it.]", backAfterExit(ScopeRange(base, pushed)) { openBox(it) }); again()
+        assertEquals("outside the scope", "$notice a.kt isn't in the commits you picked. Copy it to keep it.]", backAfterExit(ScopeRange(base, base)) { openBox(it) }); again()
+        assertEquals("deleted by it", "$notice The commits you picked delete a.kt. Copy it to keep it.]", backAfterExit(ScopeRange(head, gone)) { openBox(it) }); again()
+        assertEquals("its thread deleted", "$notice The thread you were replying to was deleted on GitHub. Copy it to keep it.]", backAfterExit(meanwhile = { threadsNow = emptyList() }) { openBox(it, thread = at) })
+        threadsNow = listOf(at); again()
+        val reply = backAfterExit(ScopeRange(base, pushed)) { openBox(it, thread = at) }
+        assertTrue("a reply goes by its thread, not the version: $reply", "Your reply to dan" in reply)
+    }
+
+    fun `test a reply waits for a read that brings its thread, and is never called deleted before`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        val seen = onFile { e ->
+            openBox(e, thread = at); boxField()!!.text = "mine"; exit(); notes.clear()
+            // as after an IDE restart: no threads known from before, and this load's read refused
+            io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).let { h -> h.javaClass.getDeclaredField("threadsRead").apply { isAccessible = true }.set(h, null) }
+            threadsRefused = true; startAgain()
+            val waiting = "${boxField()} ${savedReview().typing?.draft?.body} ${notes.count { "wasn't added" in it.title }}"
+            openBox(e); boxField()!!.text = "second"; exit(); val both = "${savedReview().typing?.draft?.body} ${notes.filter { "wasn't added" in it.title }.map { it.content }}"
+            threadsRefused = false; working = true; refused.clear(); ReviewHosts.picked.clear(); startAgain()
+            "$waiting | $both | ${boxField()?.text} ${savedReview().typing?.draft?.body}"
+        }
+        assertEquals("null mine 0 | mine [The review ended with this text still in its box. Copy it to keep it.] | mine mine", seen)
+    }
+
+    fun `test a brought back comment stays saved until its box is done, so a crash never loses it`() {
+        val base = git.revParse("main"); val left = linkedMapOf<String, String>()
+        fun saved() = "${savedReview().typing?.draft?.body}"
+        /** A comment brought back as "mine", then [act]: what is saved after, and in the next load's box. */
+        fun after(what: String, act: (com.intellij.openapi.editor.Editor) -> Unit) = onFile { e ->
+            openBox(e); boxField()!!.text = "mine"; exit(); startAgain()
+            assertEquals("back and still saved", "mine mine", "${boxField()?.text} ${saved()}")
+            act(e); pump(200); left[what] = "${saved()} box=${boxField()?.text}"
+            service.update { it.copy(typing = null, drafts = null, range = ScopeRange(base, head)) }; call("close"); load(); pump(100)
+        }
+        after("crash") { inlays.javaClass.getDeclaredField("box").apply { isAccessible = true }.set(inlays, null); load() }
+        after("add") { call("save"); load() }
+        after("cancel") { call("close"); load() }
+        after("emptied, exit") { boxField()!!.text = ""; exit(); startAgain() }
+        after("emptied, another box") { e -> boxField()!!.text = ""; openBox(e); call("close"); load() }
+        after("out of scope") { ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(base, base)) }; load() }
+        after("refused while posting") { val c = hold(ReviewService.Ending.POSTING); call("save"); service.busy.release(c) }
+        after("refused, then cancelled") { val c = hold(ReviewService.Ending.POSTING); call("save"); service.busy.release(c); call("close"); load() }
+        after("more typed, exit") { boxField()!!.text = "mine, longer"; exit(); startAgain() }
+        after("more typed, closed") { boxField()!!.text = "mine, longer"; inlays.dispose() }
+        assertEquals(linkedMapOf("crash" to "mine box=mine", "add" to "null box=null", "cancel" to "null box=null", "emptied, exit" to "null box=null", "emptied, another box" to "null box=null",
+            "out of scope" to "null box=null", "refused while posting" to "mine box=mine", "refused, then cancelled" to "null box=null", "more typed, exit" to "mine, longer box=mine, longer", "more typed, closed" to "mine, longer box=mine, longer").entries.joinToString("\n"), left.entries.joinToString("\n"))
+    }
+
+    fun `test a kept comment that waited behind another box comes back in sight once that one is cancelled`() {
+        val seen = onFile { e ->
+            openBox(e); boxField()!!.text = "kept"; exit()
+            ReviewLifecycle(git).start(target, head); val typing = savedReview().typing
+            ReviewMeta.change(git, target.key) { it!!.copy(typing = null) }; load(); pump(200)
+            openBox(e); boxField()!!.text = "other"
+            ReviewMeta.change(git, target.key) { it!!.copy(typing = typing) }; load(); pump(200)
+            call("close"); pump(100); boxSeen(e)
+        }
+        assertTrue(seen, seen.startsWith("'kept'"))
+    }
+
+    fun `test a comment added just as its review ended is kept for the next Start, as one left in its box`() {
+        val left = onFile { e ->
+            openBox(e); boxField()!!.text = "mine"; notes.clear(); ReviewLifecycle(git).exit(); load() // ended, not redrawn yet
+            call("save"); pump(200); "${savedReview().typing?.draft?.body} ${notes.count { "wasn't added" in it.title }}"
+        }
+        assertEquals("mine 0", left)
+    }
+
+    fun `test nothing comes back twice, nor what was never typed`() {
+        val left = onFile { e ->
+            openBox(e); exit(); val empty = savedReview().typing
+            startAgain(); openBox(e); boxField()!!.text = "mine"; exit(); startAgain(); call("close"); exit(); startAgain()
+            "$empty ${boxField()}"
+        }
+        assertEquals("null null", left)
+    }
+
+    fun `test words typed while Exit runs are kept, a failed Exit leaves the box and a review that can't be saved gives a notice`() {
+        val left = onFile { e ->
+            openBox(e); boxField()!!.text = "mine"
+            sh("branch", "-m", "main", "away"); exitReview(project); pump(500)
+            val failed = "${service.isActive} ${boxField()?.text} ${savedReview().typing}"
+            sh("branch", "-m", "away", "main"); ReviewLifecycle(git).exit(); load(); boxField()!!.text = "mine, longer"; pump(300)
+            val late = savedReview().typing?.draft?.body
+            startAgain(); notes.clear(); ReviewLifecycle(git).exit(); load(); Files.delete(git.gitDir.resolve("review-lens/${target.key}.json")); pump(300)
+            "$failed | $late | ${notes.filter { "wasn't added" in it.title }.map { it.content }}"
+        }
+        assertEquals("true mine null | mine, longer | [The review ended with this text still in its box. Copy it to keep it.]", left)
+    }
+
+    fun `test a redraw while the load that ends the review publishes still keeps the comment being typed`() {
+        val kept = onFile { e ->
+            openBox(e); boxField()!!.text = "mine"; notes.clear()
+            ReviewLifecycle(git).exit()
+            val claim = hold(ReviewService.Ending.EXITING)
+            val viewed = io.github.vatsarishabh22.reviewlens.services.HostViewed.of(project)
+            // the load stops between its writes: it needs this lock, held here while the redraw runs
+            val load = synchronized(viewed.javaClass.getDeclaredField("answerLock").apply { isAccessible = true }.get(viewed)) {
+                val on = com.intellij.openapi.application.ApplicationManager.getApplication().executeOnPooledThread { service.reload(claim) }
+                val end = System.currentTimeMillis() + WAIT_MS
+                while (service.changes.isNotEmpty() && System.currentTimeMillis() < end) Thread.sleep(10)
+                inlays.letGo(); on
+            }
+            load.get(WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS); service.busy.release(claim); pump(200)
+            "${savedReview().typing?.draft?.body} ${notes.filter { "wasn't added" in it.title }.map { it.content }}"
+        }
+        assertEquals("mine []", kept)
+    }
+
+    fun `test the project closing with a box open saves its text, and the next load brings it back`() {
+        val left = onFile { e ->
+            openBox(e); boxField()!!.text = "mine"; inlays.dispose()
+            val saved = savedReview().typing?.draft?.body
+            call("close"); load(); pump(200)
+            "$saved ${boxField()?.text}"
+        }
+        assertEquals("mine mine", left)
+    }
+
+    fun `test a kept comment stays saved until its file is open, never in a box out of sight`() {
+        onFile { e -> openBox(e); boxField()!!.text = "mine"; exit() }
+        startAgain()
+        assertEquals("null mine", "${boxField()} ${savedReview().typing?.draft?.body}")
+        assertEquals("mine mine", onFile { _ -> "${boxField()?.text} ${savedReview().typing?.draft?.body}" })
+    }
+
+    fun `test a kept comment with no place, that can't be taken out of the file, stays saved, unsaid, and breaks no redraw`() {
+        val dir = git.gitDir.resolve("review-lens").toFile(); var after = 0
+        val seen = onFile { e ->
+            openBox(e); boxField()!!.text = "mine"; exit(); ReviewLifecycle(git).start(target, head); notes.clear()
+            ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(git.revParse("main"), git.revParse("main"))) } // its file isn't in the scope
+            service.onChanged(testRootDisposable) { after++ }
+            // the load writes too, so the folder closes once it has: the redraw then finds the comment saved
+            val claim = hold(ReviewService.Ending.SWITCHING); service.reload(claim); dir.setWritable(false)
+            try { service.busy.release(claim); pump(300); "${boxField()} ${savedReview().typing?.draft?.body} ${notes.count { "wasn't added" in it.title }}" } finally { dir.setWritable(true) }
+        }
+        assertEquals("null mine 0", seen); assertTrue("the listeners after it heard", after > 0)
+    }
+
+    fun `test Exit says it is back though the review's file can't be read`() {
+        val said = onFile { _ -> notes.clear(); Files.writeString(git.gitDir.resolve("review-lens/${target.key}.json"), "{broken"); exit(); notes.map { it.title } }
+        assertTrue("$said", "Back on main" in said)
+    }
+
+    fun `test Exit whose parked work is missing says the unfinished comment is kept too`() {
+        val said = onFile { e ->
+            val active = git.gitDir.resolve("review-lens/active.json")
+            Files.writeString(active, com.google.gson.Gson().toJson(ReviewLifecycle(git).active()!!.copy(stashMessage = "gone"))); load()
+            openBox(e); boxField()!!.text = "mine"; notes.clear(); exit(); notes.single { "Back on" in it.title }.content
+        }
+        assertTrue(said, "stash was not found" in said && said.endsWith("Your unfinished comment is kept too."))
+    }
+
+    fun `test Exit says the unfinished comment is kept, and Start opens its file at its line`() {
+        val (words, plain, opened) = onFile { e ->
+            unlisted = true // the host has no Viewed box for it, so the tick below stays
+            openBox(e); boxField()!!.text = "mine"; notes.clear(); exit()
+            val words = notes.single { "Back on" in it.title }.content
+            ReviewMeta.change(git, target.key) { m -> m!!.copy(reviewed = mapOf("a.kt" to m.typing!!.draft.blob)) } // viewed: a Start opens no file for it
+            val loaded = LoadedTarget(target, head, git.revParse("main"), listOf(Commit(head, "pr")))
+            io.github.vatsarishabh22.reviewlens.ui.beginReview(project, ReviewSession(git), loaded, ScopeRange(loaded.start, head), "All commits (1)"); pump(1000)
+            val opened = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openFiles.map { it.name }
+            call("close"); notes.clear(); exit()
+            Triple(words, notes.single { "Back on" in it.title }.content, "$opened")
+        }
+        assertTrue(words, words.endsWith("Your unfinished comment is kept too."))
+        assertFalse(plain, "unfinished" in plain)
+        assertEquals("[a.kt]", opened)
     }
 
     private companion object {

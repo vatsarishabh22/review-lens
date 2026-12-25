@@ -144,13 +144,13 @@ class ReviewTargets(
         picked.signIn?.takeIf { picked.host == null || failure?.refused == true && picked.account == null }
 
     /**
-     * Progress of a review this reviewer started (a tick, a pending draft or a posted verdict), counted in its own saved
-     * scope and against the PR's head now; null when it was only opened.
+     * Progress of a review this reviewer started (a tick, a pending draft, a posted verdict, or words still being
+     * typed), counted in its own saved scope and against the PR's head now; null when it was only opened.
      */
     fun progress(listed: ListedTarget): ReviewProgress? {
         val meta = ReviewMeta.load(git, listed.target.key) ?: return null
         val drafts = meta.drafts.orEmpty().count { !it.posted }
-        if (meta.reviewed.isEmpty() && meta.verdict == null && drafts == 0) return null
+        if (meta.reviewed.isEmpty() && meta.verdict == null && drafts == 0 && meta.summary == null && meta.typing == null) return null
         val changes = runCatching { git.changes(meta.range) }.getOrNull() ?: return null
         return ReviewProgress(meta.viewedNow(changes).size, changes.size, meta.verdict, meta.headMoved(listed.pr?.headSha), drafts, meta.reviewed.isNotEmpty())
     }

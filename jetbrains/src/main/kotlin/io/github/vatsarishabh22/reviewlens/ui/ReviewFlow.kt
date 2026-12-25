@@ -62,7 +62,8 @@ private fun claimed(project: Project, ending: ReviewService.Ending, step: String
     ReviewService.of(project).busy.claim(ending) { sayBusy(project, it, step) }
 
 /**
- * Parks the reviewer's work, checks the PR out here, and opens the first file to review.
+ * Parks the reviewer's work, checks the PR out here, and opens the first file to review, or the one whose
+ * comment was being typed when this review last ended.
  * [progress] hears each stage on EDT; [failed] runs after the error balloon.
  */
 fun beginReview(
@@ -83,7 +84,7 @@ fun beginReview(
         service.busy.release(claim)
         refreshViews(project)
         ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate(null)
-        service.nextUnreviewed(null)?.let { openChange(project, it) }
+        if (wasActive || !CommentInlays.of(project).openWaiting()) service.nextUnreviewed(null)?.let { openChange(project, it) }
         if (!wasActive) notify(project, "Reviewing ${review.target.label}",
             if (review.stashMessage != null) "Your changes on ${review.originalRef} are parked. Exit review brings them back."
             else "Read-only. Exit review takes you back to ${review.originalRef}.", NotificationType.INFORMATION, ActionManager.getInstance().getAction("ReviewLens.Exit"))
@@ -94,17 +95,16 @@ fun beginReview(
  * Ends the review with [verdict] posted to GitHub as one review, or with nothing posted (null: Mark as reviewed), then
  * exits and shows the PR list for the next one. On a refusal the comments stay drafts and the review stays open.
  */
-fun finishReview(project: Project, summary: String, verdict: Verdict?, posted: () -> Unit, failed: (String) -> Unit) {
+fun finishReview(project: Project, summary: String, verdict: Verdict?, failed: (String) -> Unit) {
     val service = ReviewService.of(project)
     val finished = service.meta?.target?.takeIf { it.prNumber != null } ?: return
     val claim = claimed(project, ReviewService.Ending.POSTING, "Finish review") ?: return
-    if (verdict == null) { endReview(project, claim, finished, "Marked as reviewed. Nothing was posted to ${service.hostName}."); return posted() }
+    if (verdict == null) return endReview(project, claim, finished, "Marked as reviewed. Nothing was posted to ${service.hostName}.")
     // the host's refusal is the popup's to say, where the click was: caught here, so no second balloon says it too
     // a refusal may be the sign-in lost (a 401 no renewal replaced): the review then says so, its row and Finish ask
     background(project, "Posting your review", { runCatching { ReviewDrafts.of(project).submit(summary, verdict) }.onFailure(service::recheck) }, current = { true }) { result ->
         result.onSuccess { sent ->
             endReview(project, claim, finished, "${verdict.posted} on ${service.hostName}${if (sent.isEmpty()) "" else " with $sent"}.")
-            posted()
         }.onFailure { service.busy.release(claim); failed("${it.message}. Your comments are kept as drafts.") }
     }
 }
@@ -195,7 +195,8 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
     val branch = service.active?.originalRef
     if (git == null || branch == null) return service.busy.release(claim) // nothing to exit
     service.busy.hand(claim, ReviewService.Ending.EXITING)
-    val kept = keptText(service.meta?.drafts.orEmpty())
+    closeFinishReview(project) // once handed on: while it posts, the popup stays
+    val meta = service.meta
     // ticks on functions this scope no longer changes go now (kept across re-scopes until Exit); unknown until searched.
     // A failed save loses only those ticks, never the exit
     runCatching { project.serviceIfCreated<ImpactService>()?.functions()?.let { keys -> service.update { it.keepChecked(keys) } } }
@@ -205,6 +206,8 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
     }, current = { true }, failed = { service.busy.release(claim) }) { exited ->
         service.busy.release(claim)
         refreshViews(project)
+        CommentInlays.of(project).letGo() // saves the comment being typed, before what was kept is said
+        val kept = keptText(meta?.drafts.orEmpty(), unfinished = runCatching { meta?.let { ReviewMeta.load(git, it.target.key) }?.typing }.getOrNull() != null)
         NotificationsManager.getNotificationsManager().getNotificationsOfType(Notification::class.java, project)
             .filter(::endsWithReview).forEach(Notification::expire)
         val title = finished?.let { "Finished ${it.ref}" } ?: "Back on $branch"
@@ -221,8 +224,8 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
             when (exited.restored) {
                 Restored.RESTORED -> notify(project, title, "${lead}Your parked changes are restored.$kept", NotificationType.INFORMATION, *next)
                 Restored.NOTHING_TO_RESTORE -> notify(project, title, "${lead}Nothing was parked, so nothing to restore.$kept", NotificationType.INFORMATION, *next)
-                Restored.KEPT_IN_STASH -> notify(project, "$title: your changes need a hand", "${lead}Your parked changes didn't apply cleanly, so they are still safe in the stash \"review-lens: parked from $branch…\". Resolve the conflicts, or run git stash pop.", NotificationType.WARNING)
-                Restored.STASH_MISSING -> notify(project, title, "${lead}The parked stash was not found; it may have been popped by hand.", NotificationType.WARNING, *next)
+                Restored.KEPT_IN_STASH -> notify(project, "$title: your changes need a hand", "${lead}Your parked changes didn't apply cleanly, so they are still safe in the stash \"review-lens: parked from $branch…\". Resolve the conflicts, or run git stash pop.$kept", NotificationType.WARNING)
+                Restored.STASH_MISSING -> notify(project, title, "${lead}The parked stash was not found; it may have been popped by hand.$kept", NotificationType.WARNING, *next)
             }
         }
         val toolWindow = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)
@@ -274,9 +277,9 @@ fun openChange(project: Project, change: FileChange) {
 
 /**
  * Opens the repository file at [path], the one way every view opens a file, at [line] (1-based) when given, with
- * [columns] of that line selected when given; [missing] runs when it isn't on disk.
+ * [columns] of that line selected when given; [missing] runs when it isn't on disk, [opened] once it shows.
  */
-fun openPath(project: Project, path: String, missing: () -> Unit = {}, line: Int? = null, columns: IntRange? = null) {
+fun openPath(project: Project, path: String, missing: () -> Unit = {}, line: Int? = null, columns: IntRange? = null, opened: () -> Unit = {}) {
     val file = ReviewService.of(project).git?.root?.resolve(path) ?: return
     // A VFS lookup can hit disk, which is not allowed on EDT: find the file in the background, open it on EDT.
     ReadAction.nonBlocking<VirtualFile?> { LocalFileSystem.getInstance().findFileByNioFile(file) }
@@ -288,6 +291,7 @@ fun openPath(project: Project, path: String, missing: () -> Unit = {}, line: Int
                 val start = editor.caretModel.offset
                 editor.selectionModel.setSelection(start, start + columns.count())
             }
+            opened()
             ReviewBlame.of(project).blameText(found, 0) // starts the blame early so it is ready when the editor paints
         }
         .expireWith(ReviewService.of(project))

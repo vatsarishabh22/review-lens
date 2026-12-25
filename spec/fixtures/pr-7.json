@@ -17,6 +17,7 @@
     "invoices/export.py": "dismissed"
   },
   "seenHead": "7ea9ca986520dde5e9ba47a75c28bd8d6b8cd838",
+  "parentHead": "7c0317803d5f7ca8e71c9824addfc550b5f29788",
   "unsent": {
     "invoices/retry.py": true
   },
@@ -52,6 +53,17 @@
       "posted": false
     }
   ],
+  "typing": {
+    "draft": {
+      "path": "invoices/export.py",
+      "line": 22,
+      "blob": "14d6ed33afe668fd14bca587acaf79544436afb1",
+      "body": "Retry only on connection errors, never on 4xx or",
+      "posted": false
+    },
+    "was": "Retry only on connection errors, not on 4xx."
+  },
+  "summary": "Good shape. One question on the retries",
   "verdict": "APPROVE",
   "checked": {
     "invoices/retry.py#retry": {

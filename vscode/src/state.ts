@@ -13,8 +13,14 @@ export interface ReviewMeta {
   scopeLabel: string;
   reviewed: Record<string, string>;
   seenHead?: string | null;
+  /** The stack parent's head at the review's last load (spec/README.md, Stacks). */
+  parentHead?: string | null;
   unsent?: Record<string, boolean> | null;
   drafts?: Draft[] | null;
+  /** The comment still being typed when the review ended, for the next Start; `was`: the pending comment's words it edits. */
+  typing?: { draft: Draft; was?: string | null } | null;
+  /** The Finish review summary not posted yet. */
+  summary?: string | null;
   verdict?: "COMMENT" | "APPROVE" | "REQUEST_CHANGES" | null;
   /** The impact map's ticks: function key -> the places checked while its text hashed to [hash] (spec/impact.md). */
   checked?: Record<string, { hash: string; places: string[] }> | null;
@@ -29,16 +35,19 @@ function pick<T>(o: Json, keys: string[]): T {
 
 const target = (o: Json) => pick<ReviewTarget>(o, ["key", "label", "prNumber", "head", "base", "repo", "origin"]);
 
+const draft = (o: Json) => pick<Draft>(o, ["path", "startLine", "line", "blob", "body", "posted", "replyTo"]);
+
 export function parseActive(o: Json): ActiveReview {
   return { ...pick<ActiveReview>(o, ["head", "reviewBranch", "originalRef", "stashMessage"]), target: target(o.target) };
 }
 
 export function parseMeta(o: Json): ReviewMeta {
-  const meta = pick<ReviewMeta>(o, ["scopeLabel", "reviewed", "seenHead", "unsent", "verdict"]);
+  const meta = pick<ReviewMeta>(o, ["scopeLabel", "reviewed", "seenHead", "parentHead", "unsent", "summary", "verdict"]);
   meta.target = target(o.target);
   meta.range = pick(o.range, ["from", "to"]);
   if ("checked" in o) meta.checked = o.checked && Object.fromEntries(Object.entries(o.checked as Json).map(([k, v]: [string, any]) => [k, pick(v, ["hash", "places"])]));
-  if ("drafts" in o) meta.drafts = o.drafts && o.drafts.map((d: Json) => pick<Draft>(d, ["path", "startLine", "line", "blob", "body", "posted", "replyTo"]));
+  if ("drafts" in o) meta.drafts = o.drafts && o.drafts.map(draft);
+  if ("typing" in o) meta.typing = o.typing && { ...pick(o.typing, ["was"]), draft: draft(o.typing.draft) };
   return meta;
 }
 

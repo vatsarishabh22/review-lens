@@ -102,7 +102,9 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
     val host = service.hostName
     val threads = HostThreads.of(project)
     val drafts = ReviewDrafts.of(project)
-    val summary = JBTextArea(drafts.summary, 4, 0).apply {
+    // the review it opened on: its summary is that one's, whatever is under way when the popup closes
+    val key = service.meta?.target?.key ?: return
+    val summary = JBTextArea(drafts.summary(key), 4, 0).apply {
         lineWrap = true; wrapStyleWord = true; font = JBFont.label(); emptyText.text = "Leave a summary (optional)"
     }
     // the threads read again, for what changed since the review loaded: null while reading, false when it failed
@@ -172,7 +174,7 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
             return@addActionListener ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate { ReviewPanel.of(project)?.signInHere(lost) } ?: Unit
         }
         refused.isVisible = false
-        finishReview(project, summary.text.trim(), verdict(), posted = { popup?.cancel() }) { reason ->
+        finishReview(project, summary.text.trim(), verdict()) { reason ->
             // the host said no: say why here, where the click was; the comments are still drafts
             refused.text = reason
             refused.isVisible = true
@@ -180,7 +182,7 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         }
     }
     summary.document.addDocumentListener(object : DocumentAdapter() {
-        override fun textChanged(e: DocumentEvent) { drafts.summary = summary.text; update() }
+        override fun textChanged(e: DocumentEvent) { drafts.typeSummary(key, summary.text); update() }
     })
     choices.values.forEach { it.addActionListener { update() } }
     update()
@@ -203,16 +205,18 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         .setCancelCallback { service.ending != ReviewService.Ending.POSTING } // while it posts, the popup stays: it is where the answer shows
         .createPopup()
     project.putUserData(OPEN_FINISH, popup)
-    Disposer.register(popup) { if (project.getUserData(OPEN_FINISH) === popup) project.putUserData(OPEN_FINISH, null) }
+    Disposer.register(popup) { drafts.keepSummary(); if (project.getUserData(OPEN_FINISH) === popup) project.putUserData(OPEN_FINISH, null) }
     service.onChanged(popup) { if (!popup.isDisposed) update() } // posting, exiting, a refusal: the one ending state redraws it
     popup.showUnder(anchor, project)
     // the same review only: a failure landing after Exit's sweep would never be expired
-    val key = service.meta?.target?.key
     if (checked == null) background(project, "Checking $host for new comments", { threads.reload() }, current = { !popup.isDisposed && service.meta?.target?.key == key }, inReview = true) { read ->
         checked = read
         update()
     }
 }
+
+/** The review ends: its Finish popup goes with it, the summary saved unless it was posted. */
+internal fun closeFinishReview(project: Project) { project.getUserData(OPEN_FINISH)?.cancel() }
 
 private val OPEN_FINISH = Key.create<JBPopup>("review-lens.finishPopup")
 

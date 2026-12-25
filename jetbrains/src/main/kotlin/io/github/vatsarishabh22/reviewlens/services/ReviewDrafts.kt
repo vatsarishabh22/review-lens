@@ -1,20 +1,40 @@
 package io.github.vatsarishabh22.reviewlens.services
 
 import com.intellij.notification.NotificationType
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.project.Project
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.*
 
-/** The review's draft comments and summary, and posting them; the drafts are saved in [ReviewMeta.drafts] through [ReviewService.update]. */
+/**
+ * The review's draft comments and summary, and posting them; the drafts are saved in [ReviewMeta.drafts] through
+ * [ReviewService.update], the summary in [ReviewMeta.summary] by its review's key, as its box can outlive the review.
+ */
 @Service(Service.Level.PROJECT)
-class ReviewDrafts(private val project: Project) {
+class ReviewDrafts(private val project: Project) : Disposable {
 
-    private val review get() = ReviewService.of(project)
+    private val review = ReviewService.of(project) // held: [dispose] can't look a service up
 
-    /** The Finish review summary while it is being written; cleared once the review is posted. */
-    @Volatile var summary = ""
+    /** The Finish summary as its box holds it, by its review's key, until it is saved or posted. */
+    @Volatile private var typed: Pair<String, String>? = null
+
+    /** The summary of review [key]: what its box held last, else what is saved. */
+    fun summary(key: String): String = typed?.takeIf { it.first == key }?.second ?: review.git?.let { ReviewMeta.load(it, key) }?.summary.orEmpty()
+
+    fun typeSummary(key: String, text: String) { typed = key to text }
+
+    /** Saves what the summary's box held with its own review, whichever is under way now; a failed save keeps it in memory. */
+    fun keepSummary() {
+        val (key, text) = typed ?: return
+        runCatching { ReviewMeta.change(review.git!!, key) { it!!.copy(summary = text.ifBlank { null }) } }
+            .onSuccess { typed = null }.onFailure { thisLogger().warn("Finish summary not saved", it) }
+    }
+
+    /** The project closes, its Finish box maybe still open. */
+    override fun dispose() = keepSummary()
 
     /** Comments on [change]'s file as this scope shows it; posted ones stay visible as "on <host>" until the host's own threads are loaded. */
     fun on(change: FileChange): List<Draft> = mine().filter { it.path == change.path && it.blob == change.newBlob }
@@ -55,8 +75,8 @@ class ReviewDrafts(private val project: Project) {
         val host = review.callHost()
         (host.finish ?: throw CliException("${host.name} takes no review here")).submitReview(number, meta.range.to, summary, verdict, sending.comments, sending.replies)
         val sent = (sending.comments + sending.replies).toSet()
-        review.update { m -> m.copy(drafts = m.drafts?.map { if (it in sent) it.copy(posted = true) else it }, verdict = verdict) }
-        this.summary = ""
+        typed = null // posted: the box closing after this saves nothing back
+        review.update { m -> m.copy(drafts = m.drafts?.map { if (it in sent) it.copy(posted = true) else it }, summary = null, verdict = verdict) }
         return sending.text
     }
 

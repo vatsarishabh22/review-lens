@@ -8,6 +8,9 @@ package io.github.vatsarishabh22.reviewlens.core
  */
 data class Draft(val path: String, val line: Int, val blob: String, val body: String, val posted: Boolean = false, val replyTo: String? = null, val startLine: Int? = null)
 
+/** A comment or reply still in its box when the review ended: [draft] as typed; [was], the pending comment's words when it edits one. */
+data class Typing(val draft: Draft, val was: String? = null)
+
 /** Where a comment sits, as the lists say it: `line 15`, or `lines 15–17` for one on several lines. */
 fun span(startLine: Int?, line: Int) = if (startLine == null) "line $line" else "lines $startLine–$line"
 
@@ -76,9 +79,9 @@ fun draftsText(comments: Int, replies: Int): String = listOfNotNull(
     replies.takeIf { it > 0 }?.let { "$it repl${if (it > 1) "ies" else "y"}" },
 ).joinToString(" and ")
 
-/** What Exit says it kept: " 1 comment and 1 reply kept as drafts for next time.", or "" when nothing is waiting. */
-fun keptText(drafts: List<Draft>): String {
+/** What Exit says it kept: " 1 comment and 1 reply kept as drafts for next time.", the [unfinished] one too; "" when nothing is waiting. */
+fun keptText(drafts: List<Draft>, unfinished: Boolean): String {
     val waiting = drafts.filter { !it.posted }
     val text = draftsText(waiting.count { it.replyTo == null }, waiting.count { it.replyTo != null })
-    return if (text.isEmpty()) "" else " $text kept as drafts for next time."
+    return (if (text.isEmpty()) "" else " $text kept as drafts for next time.") + if (unfinished) " Your unfinished comment is kept too." else ""
 }

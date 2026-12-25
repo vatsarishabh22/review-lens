@@ -74,9 +74,11 @@ class ReviewCommentsTest {
     @Test
     fun `Exit names what it kept, comments and replies apart, and nothing once all are posted`() {
         val comment = Draft("a.py", 7, "a2", "c"); val reply = Draft("a.py", 7, "a2", "r", replyTo = "T1")
-        assertEquals(" 1 comment and 1 reply kept as drafts for next time.", keptText(listOf(comment, reply, Draft("a.py", 8, "a2", "sent", posted = true))))
-        assertEquals(" 2 replies kept as drafts for next time.", keptText(listOf(reply, reply.copy(body = "r2"))))
-        assertEquals("", keptText(listOf(comment.copy(posted = true))))
+        assertEquals(" 1 comment and 1 reply kept as drafts for next time.", keptText(listOf(comment, reply, Draft("a.py", 8, "a2", "sent", posted = true)), unfinished = false))
+        assertEquals(" 2 replies kept as drafts for next time.", keptText(listOf(reply, reply.copy(body = "r2")), unfinished = false))
+        assertEquals("", keptText(listOf(comment.copy(posted = true)), unfinished = false))
+        assertEquals(" 1 comment kept as drafts for next time. Your unfinished comment is kept too.", keptText(listOf(comment), unfinished = true))
+        assertEquals(" Your unfinished comment is kept too.", keptText(emptyList(), unfinished = true))
     }
 
     @Test

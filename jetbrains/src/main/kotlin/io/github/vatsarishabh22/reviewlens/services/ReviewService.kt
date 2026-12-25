@@ -290,6 +290,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
             // leaves it working
             if (key != null && if (isActive) pick?.let { ReviewHosts.endedSince(since, it) } == true else ReviewHosts.forgetCount() != since) return false
             val lostNow = pick?.let(ReviewHosts::lostOf)
+            // a review that ended reads as ended before its files go: a redraw in between never takes them for out of scope
+            if (heard == null) meta = null
             changes = changed
             trackedFiles = tracked
             // every load answers for the review it publishes, none once it ended: a tick still out for one gone answers

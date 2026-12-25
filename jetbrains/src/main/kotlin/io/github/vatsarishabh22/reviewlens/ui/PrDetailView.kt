@@ -65,6 +65,11 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
     private var loaded: LoadedTarget? = null
     private var progress: ReviewProgress? = null
     private var picked: Set<Int> = emptySet()
+    /** The commits this review's last scope covered, picked again until the reviewer picks by hand ([preselect]), and its range. */
+    private var saved: Set<Int> = emptySet()
+    private var savedRange: ScopeRange? = null
+    /** The head just fetched isn't the one last reviewed; the list may be older than a push, and knows no branch's head. */
+    private var moved = false
     /** "Since your last review" for a returning reviewer (null when nothing is new), and whether it is the chosen scope. */
     private var since: Pair<ScopeRange, String>? = null
     private var sinceChosen = false
@@ -84,19 +89,23 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
      * [listFiles] are the list's: whether it counts the PR's own files, and its count.
      */
     fun open(git: GitClient, target: ListedTarget, progress: ReviewProgress?, stacked: Boolean, listFiles: Int?) {
-        listed = target; this.progress = progress; this.stacked = stacked; this.listFiles = listFiles; loaded = null; own = null; picked = emptySet(); since = null; sinceChosen = false; scopePicked = false; fetchFailed = false
+        listed = target; this.progress = progress; this.stacked = stacked; this.listFiles = listFiles; loaded = null; own = null; picked = emptySet(); saved = emptySet(); since = null; sinceChosen = false; scopePicked = false; fetchFailed = false
         session = ReviewSession(git)
         val opening = ++opened
         build()
         val session = session!!
         background(project, "Fetching ${target.target.label}", {
             val loaded = session.load(target.target, target.parent)
-            Triple(loaded, sinceLastReview(loaded.head, loaded.commits, ReviewMeta.load(git, target.target.key)?.seenHead),
-                loaded.parent?.let { git.changes(ScopeRange(loaded.start, loaded.head)) })
-        }, current = { opened == opening }, failed = { fetchFailed = true; showStart(); showScope() }) { (result, sinceRange, ownChanges) ->
-            // new commits since a finished review: what's new is the scope to review, already chosen; the progress as it
-            // is now, which the host's answer on what changed may have updated while this fetched
-            loaded = result; own = ownChanges; since = sinceRange; sinceChosen = sinceRange != null && this.progress?.newCommits == true
+            val meta = ReviewMeta.load(git, target.target.key)
+            // a side branch merged since can sit between the last picks: all commits then, never a tick the saved range leaves out
+            val again = meta?.let { savedPicks(it.range, it.scopeLabel, loaded.commits) }.orEmpty().takeIf { it.isEmpty() || git.commitShas(meta!!.range).containsAll(it.map { i -> loaded.commits[i].sha }) }
+            Triple(loaded, meta to again.orEmpty(), loaded.parent?.let { git.changes(ScopeRange(loaded.start, loaded.head)) })
+        }, current = { opened == opening }, failed = { fetchFailed = true; showStart(); showScope() }) { (result, last, ownChanges) ->
+            val (meta, again) = last
+            loaded = result; own = ownChanges; since = sinceLastReview(result.head, result.commits, meta?.seenHead)
+            savedRange = meta?.range; saved = again; moved = meta?.headMoved(result.head) == true
+            this.progress = this.progress?.let(::asFetched)
+            preselect()
             showStack(); showStats(); showStart(); showScope()
         }
         target.pr?.let { pr ->
@@ -115,10 +124,25 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
     /** The open PR's progress again, once the host said what changed since: its button, and its pre-chosen scope unless picked by hand. */
     fun progress(all: Map<String, ReviewProgress>) {
         val p = all[listed?.target?.key ?: return] ?: return
-        progress = p
+        progress = if (loaded == null) p else asFetched(p)
         if (starting) return
-        if (loaded != null && !scopePicked) sinceChosen = since != null && p.newCommits
+        if (loaded != null && !scopePicked) preselect()
         showStart(); showScope()
+    }
+
+    /** The list's [p] with the head this page fetched: the host's count of changed files is the list's head's, so it goes with another. */
+    private fun asFetched(p: ReviewProgress) =
+        p.copy(headMoved = moved, changedSince = p.changedSince.takeIf { listed?.pr?.headSha.let { it == null || it == loaded?.head } })
+
+    /**
+     * The scope chosen before the reviewer picks one: with new commits to review, those alone, or all when a force-push
+     * leaves no telling which they are; else the last scope's commits.
+     */
+    private fun preselect() {
+        // the progress as it is now, which the host's answer on what changed may have updated while the page fetched
+        val news = progress?.newCommits == true
+        sinceChosen = since != null && news
+        picked = if (news) emptySet() else saved
     }
 
     private fun build() {
@@ -257,7 +281,9 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         }.flatMap { listOf(it, vgap(6)) }.toTypedArray()))
         showSteps(1)
         val picks = picked.map { loaded.commits[it] }
-        val (range, label) = since?.takeIf { sinceChosen } ?: (resolveScope(loaded.start, loaded.commits, picks) to scopeLabel(loaded.commits, picks))
+        // the last scope again is its own range: one rebuilt from its commits takes in more where a side branch was merged
+        val again = savedRange?.takeIf { picked.isNotEmpty() && picked == saved }
+        val (range, label) = since?.takeIf { sinceChosen } ?: ((again ?: resolveScope(loaded.start, loaded.commits, picks)) to scopeLabel(loaded.commits, picks))
         beginReview(project, session!!, loaded, range, label,
             progress = { step -> showSteps(steps.indexOfFirst { if (step == StartStep.PARK) it.startsWith("Parking") else it.startsWith("Checking out") }) },
             failed = ::showStart,

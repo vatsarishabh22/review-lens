@@ -54,6 +54,23 @@
       }
     },
     {
+      "name": "only a summary or a comment being typed",
+      "given": {
+        "viewed": 0,
+        "ticked": false,
+        "total": 5,
+        "verdict": null,
+        "headMoved": true,
+        "drafts": 0,
+        "sinceOffered": false
+      },
+      "expect": {
+        "label": "Resume · 0 of 5 viewed",
+        "button": "Resume review",
+        "done": false
+      }
+    },
+    {
       "name": "a tick on an older version still outranks drafts",
       "given": {
         "viewed": 0,
