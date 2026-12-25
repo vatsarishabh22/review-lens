@@ -128,6 +128,7 @@ you were writing, and the comment you hadn't added yet, in its box.
 |---|---|
 | "Couldn't get pull requests from GitHub · showing branches" | `gh` is missing, signed out or offline. Run `gh auth status`. When GitHub gives a reason (for example "Bad credentials"), the list shows it instead. |
 | "gh didn't answer in 10 s; check for a keychain prompt" | Your keychain may be asking whether `gh` can read its token. Allow it, then try again. |
+| "… is signed out" during a review | The account's sign-in ended or was signed out elsewhere. Keep reading: your work is kept on this laptop. Exit, sign in from the list, and start the review again to continue. |
 | "Your keychain didn't let Review Lens read its sign-in…" | Deny was clicked on your Mac's keychain prompt, or the keychain is locked. You are still signed in: wait a minute, refresh, and allow it when asked. |
 | "Your keychain no longer has your sign-in as …" | The keychain was locked when you signed in and didn't save it, or another JetBrains IDE signed in or out since. Unlock the keychain and sign in again. |
 | "This review is on *a/b*, but `origin` now names *c/b*" | `origin` was pointed elsewhere mid-review (`gh repo fork --remote` does this). Point it back, or exit the review. |
