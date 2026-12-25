@@ -1562,7 +1562,7 @@ function startReview() {
     }
     // the comment you were typing at Exit: its file opens with the box and your text back
     const back = S.typing; S.typing = null;
-    if (back) { openPath(back.path); S.draft = back.draft; S.replyTo = back.replyTo; S.draftText = back.text; } else nextUnviewed();
+    if (back) { openPath(back.path); S.draft = back.draft; S.replyTo = back.replyTo; S.kept = back.kept; S.postedEdit = back.postedEdit; S.draftText = back.text; } else nextUnviewed();
     say(S.resume ? "Picked up where you left off" : "Reviewing #148 in this window", S.resume ? "config.py and observability.py changed since you viewed them, so they're back in your queue." : S.dirty ? "Your 3 changes on feat/my-work are parked. Exit brings them back." : "Exit review takes you back to feat/my-work.");
     render();
   };
@@ -1578,13 +1578,12 @@ function finishReview(what) {
 }
 function exitReview() {
   const edited = !!S.postedEdit, pend = pendingCount(), typed = (S.draft || S.replyTo || S.kept && edited) && S.draftText.trim();
-  // comes back at the next Start; an edit of a posted comment doesn't, so its words go into the notice below
-  if (typed && !edited) S.typing = { path: S.draft?.path ?? S.threads.find(t => t.id === S.replyTo)?.path ?? S.open, draft: S.draft, replyTo: S.replyTo, text: S.draftText };
+  // comes back at the next Start, an edit of a posted comment too, in its thread
+  if (typed) S.typing = { path: S.draft?.path ?? S.kept?.path ?? S.threads.find(t => t.id === S.replyTo)?.path ?? S.open, draft: S.draft, replyTo: S.replyTo, kept: edited ? S.kept : null, postedEdit: S.postedEdit, text: S.draftText };
   S.draft = S.replyTo = S.kept = S.postedEdit = null;
   if (S.lostAs || S.revAs) { settleLost(); S.revAs = null; S.asked = null; if (["code", "mismatch"].includes(S.auth)) S.auth = "in"; decide(S); }
   S.mode = "normal"; S.tool = "project"; S.panel = "list"; S.tabs = [OWN_FILE.path]; S.open = OWN_FILE.path; S.pop = null; S.diff = false; S.caret = null; S.resume = started();
   say("Back on feat/my-work", (allViewed() ? `All ${scopedFiles().length} files reviewed. ` : "") + (S.dirty ? "Your 3 parked changes are restored." : "Nothing to restore.") + (pend ? ` Your ${drafts()} kept for next time.` : "") + (S.typing ? " Your unfinished comment is kept too." : ""));
-  if (typed && edited) say("Your edit wasn't saved", "The review ended with this text still in its box. Copy it to keep it.", [["Copy text", "copy-kept"]]);
 }
 
 document.getElementById("ide").addEventListener("click", e => {

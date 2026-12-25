@@ -51,6 +51,9 @@ class LostRaceTest : BasePlatformTestCase() {
     /** The review's threads on the host, and whether it says no to an edit. */
     @Volatile private var threadsNow: List<ReviewThread> = emptyList()
     @Volatile private var editFails = false
+    /** An edit's call held until this opens; [editEntered] once it waits. */
+    @Volatile private var editGate: java.util.concurrent.CountDownLatch? = null
+    private val editEntered = java.util.concurrent.CountDownLatch(1)
     /** Finish's 401 lands after its first write and the undo is refused too: it fails saying it can't tell, not refused. */
     @Volatile private var finishRefusedMidway = false
     /** Finish is taken: what it posted. */
@@ -112,6 +115,7 @@ class LostRaceTest : BasePlatformTestCase() {
             override fun editComment(commentId: String, body: String) {
                 if (writeRefused) { this@LostRaceTest.refused += n; working = false; throw CliException("Bad credentials", refused = true) }
                 if (writeRefusedThenFails) { this@LostRaceTest.refused += n; throw IllegalStateException("GitHub's answer can't be read") }
+                editGate?.let { editEntered.countDown(); it.waited() }
                 if (editFails) throw CliException("GitHub said no")
                 edits += "$n:$commentId=$body"
             }
@@ -1695,11 +1699,107 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("'mine'", onFile { e -> openBox(e, line = 40); boxField()!!.text = "mine"; pump(100); boxSeen(e).substringBefore("' ") + "'" })
     }
 
-    fun `test an edit of a posted comment outlives its review in a notice, and holds no later comment back`() {
+    fun `test an edit of a posted comment being typed at Exit is back on its comment at the next Start, or says why not`() {
+        val at = threadAt(); fun now(c: ThreadComment?) = listOf(at.copy(comments = listOf(ThreadComment("dan", "first", "F")) + listOfNotNull(c)))
+        val mine = at.comments[0]
+        val meanwhile = linkedMapOf("nothing" to now(mine), "changed on the host" to now(mine.copy(body = "theirs")), "already says it" to now(mine.copy(body = "mine\r\nnew\n")),
+            "deleted" to now(null), "its thread deleted" to emptyList(), "not yours to edit" to now(mine.copy(canEdit = false)))
+        val seen = meanwhile.map { (what, threads) ->
+            threadsNow = listOf(at); edits.clear()
+            onFile { e ->
+                openBox(e, thread = at, posted = mine); boxField()!!.text = "mine\nnew"; notes.clear(); exit()
+                val atExit = notes.count { "Your " in it.title }
+                threadsNow = threads; startAgain()
+                val back = "${boxField()?.text} saved=${typed()} ${notes.filter { "Your " in it.title }.drop(atExit).map { "${it.title}: ${it.content} ${it.actions.map { a -> a.templateText }}" }}"
+                if (boxField() != null) { call("save"); waitUntil { edits.isNotEmpty() && !savedReview().typing.orEmpty().any() } }
+                "$what: notices at Exit=$atExit back=$back sent=${edits.map { it.substringAfter(':') }} left=${typed()}".also { exit(); ReviewMeta.change(git, target.key) { it!!.copy(typing = null) }; ReviewLifecycle(git).start(target, head) }
+            }
+        }
+        val back = "back=mine\nnew saved=mine\nnew [] sent=[C=mine\nnew] left=null"
+        fun gone(why: String) = "back=null saved=null [Your edit wasn't saved: $why Copy it to keep it. [Copy text]] sent=[] left=null"
+        assertEquals(listOf("nothing: notices at Exit=0 $back", "changed on the host: notices at Exit=0 $back", "already says it: notices at Exit=0 back=null saved=null [] sent=[] left=null",
+            "deleted: notices at Exit=0 ${gone("This comment was deleted on GitHub.")}", "its thread deleted: notices at Exit=0 ${gone("This comment was deleted on GitHub.")}",
+            "not yours to edit: notices at Exit=0 ${gone("GitHub doesn't let you edit this comment now.")}").joinToString("\n"), seen.joinToString("\n"))
+    }
+
+    fun `test an edit of a posted comment waits for a read of its thread, never standing as a comment of its own`() {
         val at = threadAt(); threadsNow = listOf(at)
-        val left = onFile { e -> openBox(e, thread = at, posted = at.comments[0]); boxField()!!.text = "mine"; said.clear(); notes.clear(); exit(); pump(300)
-            "${savedReview().typing} ${boxField()} ${notes.filter { "Your " in it.title }.map { "${it.title}: ${it.content} ${it.actions.map { a -> a.templateText }} expired=${it.isExpired} review's=${it is io.github.vatsarishabh22.reviewlens.services.ReviewNotice}" }}" }
-        assertEquals("null null [Your edit wasn't saved: The review ended with this text still in its box. Copy it to keep it. [Copy text] expired=false review's=false]", left)
+        val seen = onFile { e ->
+            openBox(e, thread = at, posted = at.comments[0]); boxField()!!.text = "mine"; exit(); notes.clear()
+            forgetThreads(); threadsRefused = true; startAgain()
+            "${boxField()} ${typed()} ${notes.count { "Your " in it.title }}"
+        }
+        assertEquals("null mine 0", seen)
+    }
+
+    /** As after an IDE restart: no threads known from before. */
+    private fun forgetThreads() = io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).let { h -> h.javaClass.getDeclaredField("threadsRead").apply { isAccessible = true }.set(h, null) }
+
+    fun `test an edit on its way to the host stays saved until it lands, whatever closes meanwhile`() {
+        val at = threadAt(); threadsNow = listOf(at); val pending = { io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).pending.isNotEmpty() }
+        fun sending(refused: Boolean, meanwhile: (com.intellij.openapi.editor.Editor) -> Unit): String = onFile { e ->
+            openBox(e, thread = at, posted = at.comments[0]); boxField()!!.text = "mine"
+            val gate = java.util.concurrent.CountDownLatch(1); editGate = gate; editFails = refused; call("save"); pump(200)
+            val out = "${typed()} box=${boxField()?.text}"
+            meanwhile(e); gate.countDown(); assertTrue(waitUntil { !pending() }); pump(300)
+            "$out | ${typed()} box=${boxField()?.text} ${notes.filter { "Your " in it.title }.map { it.content }}".also {
+                editGate = null; editFails = false; call("close"); if (service.meta?.target?.key != target.key) { if (service.isActive) exit(); ReviewLifecycle(git).start(target, head) }
+                ReviewMeta.change(git, target.key) { m -> m!!.copy(typing = null) }; load(); pump(100); notes.clear() }
+        }
+        assertEquals("landed", "mine box=null | null box=null []", sending(false) {})
+        assertEquals("refused", "mine box=null | mine box=mine []", sending(true) {})
+        assertEquals("refused, another box typed in meanwhile", "mine box=null | mine box=other []", sending(true) { e -> openBox(e); boxField()!!.text = "other" })
+        assertEquals("refused after its review ended", "mine box=null | mine box=null []", sending(true) { exit() })
+        val other = ReviewTarget.forPr(next.incrementAndGet(), "t2", "pr", "main", unit = ReviewUnit.PR)
+        assertEquals("refused after another review began", "mine box=null | mine box=null []", sending(true) { exit(); startAgain(other) })
+        assertNull("the other review holds none of it", savedReview(other.key).typing)
+    }
+
+    fun `test a kept comment whose file is closed is said once the box before it is done, with a way to it`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        fun said() = notes.filter { "unfinished comment is in" in it.title }.map { "${it.title}: ${it.content} ${it.actions.map { a -> a.templateText }}" }
+        val seen = linkedMapOf<String, String>()
+        sh("checkout", "-q", "pr"); Files.writeString(repo.resolve("b.kt"), "b\n"); sh("add", "."); sh("commit", "-qm", "b"); val both = git.revParse("HEAD")
+        sh("checkout", "-q", "-B", "review/${target.key}", both)
+        ReviewLifecycle(git).exit(); ReviewLifecycle(git).start(target, both); ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(it.range.from, both)) }
+        onFile { e ->
+            val blob = service.changes.single { it.path == "b.kt" }.newBlob
+            fun waiting() = service.update { it.copy(typing = listOf(Typing(Draft("b.kt", 1, blob, "in b")))) }
+            // a reply nobody read the thread of yet: its file would open on no box, so nothing points there
+            forgetThreads(); service.update { it.copy(typing = listOf(Typing(Draft("b.kt", 1, blob, "reply", replyTo = "T")))) }; openBox(e); call("close"); pump(100); seen["its thread unread"] = "${said()}"
+            waiting(); pump(100); seen["while another box may open"] = "${said()}"
+            openBox(e); boxField()!!.text = "x"; call("close"); pump(100); seen["cancelled"] = "${said()}"
+            openBox(e); boxField()!!.text = "x"; call("save"); pump(100); seen["said once"] = "${said().size}"
+            notes.single { "unfinished comment is in" in it.title }.let { com.intellij.notification.Notification.fire(it, it.actions.single(), null) }; pump(1000)
+            seen["opened"] = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openFiles.map { it.name }.toString()
+            com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).let { m -> m.openFiles.forEach(m::closeFile) }
+            service.update { it.copy(typing = null, drafts = null) }; call("close"); notes.clear()
+        }
+        // an edit refused after its own file was closed
+        val e2 = onFile { e -> openBox(e, thread = at.copy(commit = both), posted = at.comments[0]); boxField()!!.text = "mine"
+            val gate = java.util.concurrent.CountDownLatch(1); editGate = gate; editFails = true; call("save"); assertTrue(editEntered.waited()); gate }
+        notes.clear(); e2.countDown(); assertTrue(waitUntil { said().isNotEmpty() }); seen["refused, its file closed"] = "${said()} ${typed()}"
+        val b = "[Your unfinished comment is in %s: Open it to go on typing. [Open %s]]"
+        assertEquals(linkedMapOf("its thread unread" to "[]", "while another box may open" to "[]", "cancelled" to b.format("b.kt", "b.kt"), "said once" to "1", "opened" to "[b.kt]", "refused, its file closed" to "${b.format("a.kt", "a.kt")} mine").entries.joinToString("\n"), seen.entries.joinToString("\n"))
+    }
+
+    /** The project closed: what its boxes held is written, and they are gone without a Cancel. */
+    private fun projectCloses() { inlays.dispose(); inlays.javaClass.getDeclaredField("box").apply { isAccessible = true }.set(inlays, null) }
+
+    fun `test several unfinished comments are all kept, and come back one box at a time`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        val seen = onFile { e ->
+            openBox(e, thread = at); boxField()!!.text = "reply"; exit(); notes.clear()
+            forgetThreads(); threadsRefused = true; startAgain() // the reply waits: no read brought its thread
+            openBox(e); boxField()!!.text = "second"; notes.clear(); exit()
+            val said = notes.single { "Back on" in it.title }.content.substringAfter("restore.")
+            val kept = typed()
+            startAgain(); val next = "${boxField()?.text}" // the reply still waits, and holds nothing back
+            openBox(e); boxField()!!.text = "second, longer"; projectCloses(); val closed = typed()
+            threadsRefused = false; working = true; refused.clear(); ReviewHosts.picked.clear(); load(); pump(300)
+            "$said | $kept | $next | $closed | ${boxField()?.text} ${typed()}"
+        }
+        assertEquals(" Your 2 unfinished comments are kept too. | reply + second | second | reply + second, longer | reply reply + second, longer", seen)
     }
 
     fun `test a box whose file leaves the scope gives its text back`() {
@@ -1896,6 +1996,9 @@ class LostRaceTest : BasePlatformTestCase() {
 
     private fun savedReview(key: String = target.key) = ReviewMeta.load(git, key)!!
 
+    /** The words of every comment still being typed the file keeps, in order; null with none. */
+    private fun typed(key: String = target.key) = savedReview(key).typing?.joinToString(" + ") { it.draft.body }
+
     fun `test a Finish summary stays with its own review, saved, and never shows in the next one`() {
         loadWorking()
         inFinish { box, _ -> box.text = "looks good" }
@@ -2014,20 +2117,18 @@ class LostRaceTest : BasePlatformTestCase() {
         val at = threadAt(); threadsNow = listOf(at)
         val seen = onFile { e ->
             openBox(e, thread = at); boxField()!!.text = "mine"; exit(); notes.clear()
-            // as after an IDE restart: no threads known from before, and this load's read refused
-            io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).let { h -> h.javaClass.getDeclaredField("threadsRead").apply { isAccessible = true }.set(h, null) }
-            threadsRefused = true; startAgain()
-            val waiting = "${boxField()} ${savedReview().typing?.draft?.body} ${notes.count { "wasn't added" in it.title }}"
-            openBox(e); boxField()!!.text = "second"; exit(); val both = "${savedReview().typing?.draft?.body} ${notes.filter { "wasn't added" in it.title }.map { it.content }}"
+            forgetThreads(); threadsRefused = true; startAgain()
+            val waiting = "${boxField()} ${typed()} ${notes.count { "wasn't added" in it.title }}"
+            openBox(e); boxField()!!.text = "second"; exit(); val both = "${typed()} ${notes.filter { "wasn't added" in it.title }.map { it.content }}"
             threadsRefused = false; working = true; refused.clear(); ReviewHosts.picked.clear(); startAgain()
-            "$waiting | $both | ${boxField()?.text} ${savedReview().typing?.draft?.body}"
+            "$waiting | $both | ${boxField()?.text} ${typed()}"
         }
-        assertEquals("null mine 0 | mine [The review ended with this text still in its box. Copy it to keep it.] | mine mine", seen)
+        assertEquals("null mine 0 | mine + second [] | mine mine + second", seen)
     }
 
     fun `test a brought back comment stays saved until its box is done, so a crash never loses it`() {
         val base = git.revParse("main"); val left = linkedMapOf<String, String>()
-        fun saved() = "${savedReview().typing?.draft?.body}"
+        fun saved() = "${typed()}"
         /** A comment brought back as "mine", then [act]: what is saved after, and in the next load's box. */
         fun after(what: String, act: (com.intellij.openapi.editor.Editor) -> Unit) = onFile { e ->
             openBox(e); boxField()!!.text = "mine"; exit(); startAgain()
@@ -2064,7 +2165,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test a comment added just as its review ended is kept for the next Start, as one left in its box`() {
         val left = onFile { e ->
             openBox(e); boxField()!!.text = "mine"; notes.clear(); ReviewLifecycle(git).exit(); load() // ended, not redrawn yet
-            call("save"); pump(200); "${savedReview().typing?.draft?.body} ${notes.count { "wasn't added" in it.title }}"
+            call("save"); pump(200); "${typed()} ${notes.count { "wasn't added" in it.title }}"
         }
         assertEquals("mine 0", left)
     }
@@ -2084,7 +2185,7 @@ class LostRaceTest : BasePlatformTestCase() {
             sh("branch", "-m", "main", "away"); exitReview(project); pump(500)
             val failed = "${service.isActive} ${boxField()?.text} ${savedReview().typing}"
             sh("branch", "-m", "away", "main"); ReviewLifecycle(git).exit(); load(); boxField()!!.text = "mine, longer"; pump(300)
-            val late = savedReview().typing?.draft?.body
+            val late = typed()
             startAgain(); notes.clear(); ReviewLifecycle(git).exit(); load(); Files.delete(git.gitDir.resolve("review-lens/${target.key}.json")); pump(300)
             "$failed | $late | ${notes.filter { "wasn't added" in it.title }.map { it.content }}"
         }
@@ -2105,16 +2206,16 @@ class LostRaceTest : BasePlatformTestCase() {
                 inlays.letGo(); on
             }
             load.get(WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS); service.busy.release(claim); pump(200)
-            "${savedReview().typing?.draft?.body} ${notes.filter { "wasn't added" in it.title }.map { it.content }}"
+            "${typed()} ${notes.filter { "wasn't added" in it.title }.map { it.content }}"
         }
         assertEquals("mine []", kept)
     }
 
     fun `test the project closing with a box open saves its text, and the next load brings it back`() {
         val left = onFile { e ->
-            openBox(e); boxField()!!.text = "mine"; inlays.dispose()
-            val saved = savedReview().typing?.draft?.body
-            call("close"); load(); pump(200)
+            openBox(e); boxField()!!.text = "mine"; projectCloses()
+            val saved = typed()
+            load(); pump(200)
             "$saved ${boxField()?.text}"
         }
         assertEquals("mine mine", left)
@@ -2123,8 +2224,8 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test a kept comment stays saved until its file is open, never in a box out of sight`() {
         onFile { e -> openBox(e); boxField()!!.text = "mine"; exit() }
         startAgain()
-        assertEquals("null mine", "${boxField()} ${savedReview().typing?.draft?.body}")
-        assertEquals("mine mine", onFile { _ -> "${boxField()?.text} ${savedReview().typing?.draft?.body}" })
+        assertEquals("null mine", "${boxField()} ${typed()}")
+        assertEquals("mine mine", onFile { _ -> "${boxField()?.text} ${typed()}" })
     }
 
     fun `test a kept comment with no place, that can't be taken out of the file, stays saved, unsaid, and breaks no redraw`() {
@@ -2135,7 +2236,7 @@ class LostRaceTest : BasePlatformTestCase() {
             service.onChanged(testRootDisposable) { after++ }
             // the load writes too, so the folder closes once it has: the redraw then finds the comment saved
             val claim = hold(ReviewService.Ending.SWITCHING); service.reload(claim); dir.setWritable(false)
-            try { service.busy.release(claim); pump(300); "${boxField()} ${savedReview().typing?.draft?.body} ${notes.count { "wasn't added" in it.title }}" } finally { dir.setWritable(true) }
+            try { service.busy.release(claim); pump(300); "${boxField()} ${typed()} ${notes.count { "wasn't added" in it.title }}" } finally { dir.setWritable(true) }
         }
         assertEquals("null mine 0", seen); assertTrue("the listeners after it heard", after > 0)
     }
@@ -2159,7 +2260,7 @@ class LostRaceTest : BasePlatformTestCase() {
             unlisted = true // the host has no Viewed box for it, so the tick below stays
             openBox(e); boxField()!!.text = "mine"; notes.clear(); exit()
             val words = notes.single { "Back on" in it.title }.content
-            ReviewMeta.change(git, target.key) { m -> m!!.copy(reviewed = mapOf("a.kt" to m.typing!!.draft.blob)) } // viewed: a Start opens no file for it
+            ReviewMeta.change(git, target.key) { m -> m!!.copy(reviewed = mapOf("a.kt" to m.typing!!.single().draft.blob)) } // viewed: a Start opens no file for it
             val loaded = LoadedTarget(target, head, git.revParse("main"), listOf(Commit(head, "pr")))
             io.github.vatsarishabh22.reviewlens.ui.beginReview(project, ReviewSession(git), loaded, ScopeRange(loaded.start, head), "All commits (1)"); pump(1000)
             val opened = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openFiles.map { it.name }

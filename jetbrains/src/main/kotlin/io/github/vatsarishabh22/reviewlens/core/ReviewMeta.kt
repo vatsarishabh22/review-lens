@@ -14,7 +14,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
  * changes start without asking the host; every load replaces it.
  * [unsent] holds ticks GitHub has not confirmed yet (path → viewed); each load sends them again and they win until confirmed.
  * [drafts] are the reviewer's inline comments, kept here (across exit) until Finish review posts them.
- * [typing] is the comment still being typed when the review ended, for the next Start; [summary] the Finish summary not
+ * [typing] are the comments still being typed when the review ended, oldest first, for the next Start; [summary] the Finish summary not
  * posted yet (null when empty).
  * [verdict] is the last verdict GitHub accepted from this reviewer (Mark as reviewed leaves it), for the PR list.
  * [checked] holds the impact map's ticks: per changed function (`path#Class.method`), the places outside the PR the
@@ -29,7 +29,7 @@ data class ReviewMeta(
     val parentHead: String? = null,
     val unsent: Map<String, Boolean>? = null,
     val drafts: List<Draft>? = null,
-    val typing: Typing? = null,
+    val typing: List<Typing>? = null,
     val summary: String? = null,
     val verdict: Verdict? = null,
     val checked: Map<String, CheckedFunction>? = null,
@@ -41,6 +41,13 @@ data class ReviewMeta(
     fun tick(function: String, hash: String, place: String, on: Boolean): ReviewMeta {
         val places = checkedPlaces(function, hash).let { if (on) it + place else it - place }
         return copy(checked = (checked.orEmpty() + (function to CheckedFunction(hash, places.sorted()))).ifEmpty { null })
+    }
+
+    /** [new] kept among [typing] in place of [old], or added last; a null [new] takes [old] out. */
+    fun retyped(old: Typing?, new: Typing?): ReviewMeta {
+        val at = typing.orEmpty().indexOf(old)
+        val rest = typing.orEmpty().filterIndexed { i, _ -> i != at }
+        return copy(typing = (if (new == null) rest else if (at < 0) rest + new else rest.take(at) + new + rest.drop(at)).ifEmpty { null })
     }
 
     /** Of [changes] (the scope's files now), the ones ticked at the version they have: "x of N viewed". */

@@ -113,8 +113,8 @@ class HostThreads internal constructor(
         return threads.orEmpty().filter { it.path == change.path }.map { it to it.lineAt(end) }
     }
 
-    /** [failed] gets the host's refusal on EDT, so the caller can reopen the box with [body]: nothing typed is lost. */
-    fun edit(comment: ThreadComment, body: String, failed: (Throwable) -> Unit) = write(comment.id, "Saving…", failed) { it.editComment(comment.id, body) }
+    /** [saved] hears on EDT that the host took it; [failed] gets its refusal, so the caller can reopen the box with [body]: nothing typed is lost. */
+    fun edit(comment: ThreadComment, body: String, saved: () -> Unit = {}, failed: (Throwable) -> Unit) = write(comment.id, "Saving…", failed, saved) { it.editComment(comment.id, body) }
 
     fun delete(comment: ThreadComment, failed: (Throwable) -> Unit) = write(comment.id, "Deleting…", failed) { it.deleteComment(comment.id) }
 
@@ -126,7 +126,7 @@ class HostThreads internal constructor(
         runCatching { on().threads?.reviewThreads(number) }.onFailure { thisLogger().info("Host review threads not loaded", it) }
 
     /** One write per thread or comment at a time: a second, while the first is on its way, is refused with why. */
-    private fun write(id: String, saying: String, failed: (Throwable) -> Unit, call: (ThreadSync) -> Unit) {
+    private fun write(id: String, saying: String, failed: (Throwable) -> Unit, done: () -> Unit = {}, call: (ThreadSync) -> Unit) {
         writing.putIfAbsent(id, saying)?.let { return failed(IllegalStateException("It is still ${it.lowercase().removeSuffix("…")}: wait for that to finish.")) }
         changed()
         pool {
@@ -138,7 +138,7 @@ class HostThreads internal constructor(
             reload(if (picked.getOrNull()?.refused == true) host else { { picked.getOrThrow() } })
             onEdt {
                 writing -= id
-                sent.onFailure(failed)
+                sent.fold({ done() }, failed)
                 changed()
             }
         }

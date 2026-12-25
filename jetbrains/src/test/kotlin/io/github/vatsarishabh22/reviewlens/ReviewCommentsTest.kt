@@ -72,13 +72,24 @@ class ReviewCommentsTest {
     }
 
     @Test
+    fun `a comment still being typed keeps its place as its words change, beside the others`() {
+        fun t(body: String) = Typing(Draft("a.py", 1, "b", body))
+        val none = ReviewMeta(ReviewTarget.forPr(7, "t", "h", "main", unit = ReviewUnit.PR), ScopeRange("a", "b"), "All")
+        fun ReviewMeta.words() = typing?.map { it.draft.body }
+        val two = none.retyped(null, t("one")).retyped(null, t("two"))
+        assertEquals(listOf(listOf("one", "two"), listOf("one, longer", "two"), listOf("two"), listOf("one", "two"), null),
+            listOf(two, two.retyped(t("one"), t("one, longer")), two.retyped(t("one"), null), two.retyped(t("gone"), null), two.retyped(t("one"), null).retyped(t("two"), null)).map { it.words() })
+    }
+
+    @Test
     fun `Exit names what it kept, comments and replies apart, and nothing once all are posted`() {
         val comment = Draft("a.py", 7, "a2", "c"); val reply = Draft("a.py", 7, "a2", "r", replyTo = "T1")
-        assertEquals(" 1 comment and 1 reply kept as drafts for next time.", keptText(listOf(comment, reply, Draft("a.py", 8, "a2", "sent", posted = true)), unfinished = false))
-        assertEquals(" 2 replies kept as drafts for next time.", keptText(listOf(reply, reply.copy(body = "r2")), unfinished = false))
-        assertEquals("", keptText(listOf(comment.copy(posted = true)), unfinished = false))
-        assertEquals(" 1 comment kept as drafts for next time. Your unfinished comment is kept too.", keptText(listOf(comment), unfinished = true))
-        assertEquals(" Your unfinished comment is kept too.", keptText(emptyList(), unfinished = true))
+        assertEquals(" 1 comment and 1 reply kept as drafts for next time.", keptText(listOf(comment, reply, Draft("a.py", 8, "a2", "sent", posted = true)), unfinished = 0))
+        assertEquals(" 2 replies kept as drafts for next time.", keptText(listOf(reply, reply.copy(body = "r2")), unfinished = 0))
+        assertEquals("", keptText(listOf(comment.copy(posted = true)), unfinished = 0))
+        assertEquals(" 1 comment kept as drafts for next time. Your unfinished comment is kept too.", keptText(listOf(comment), unfinished = 1))
+        assertEquals(" Your unfinished comment is kept too.", keptText(emptyList(), unfinished = 1))
+        assertEquals(" Your 2 unfinished comments are kept too.", keptText(emptyList(), unfinished = 2))
     }
 
     @Test

@@ -207,7 +207,7 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
         service.busy.release(claim)
         refreshViews(project)
         CommentInlays.of(project).letGo() // saves the comment being typed, before what was kept is said
-        val kept = keptText(meta?.drafts.orEmpty(), unfinished = runCatching { meta?.let { ReviewMeta.load(git, it.target.key) }?.typing }.getOrNull() != null)
+        val kept = keptText(meta?.drafts.orEmpty(), unfinished = runCatching { meta?.let { ReviewMeta.load(git, it.target.key) }?.typing }.getOrNull().orEmpty().size)
         NotificationsManager.getNotificationsManager().getNotificationsOfType(Notification::class.java, project)
             .filter(::endsWithReview).forEach(Notification::expire)
         val title = finished?.let { "Finished ${it.ref}" } ?: "Back on $branch"

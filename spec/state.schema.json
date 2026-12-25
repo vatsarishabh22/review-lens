@@ -200,24 +200,34 @@
         },
         "typing": {
           "type": [
-            "object",
+            "array",
             "null"
           ],
-          "additionalProperties": false,
-          "required": [
-            "draft"
-          ],
-          "description": "the comment or reply still being typed when the review ended, back in its box at the next Start; never posted from here",
-          "properties": {
-            "draft": {
-              "$ref": "#/$defs/draft"
-            },
-            "was": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "it edits a pending comment: that comment's body, still in drafts"
+          "description": "the comments and replies still being typed when the review ended, oldest first, back in their boxes at the next Start; never posted from here; absent when none",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "draft"
+            ],
+            "properties": {
+              "draft": {
+                "$ref": "#/$defs/draft"
+              },
+              "was": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "it edits a pending comment: that comment's body, still in drafts"
+              },
+              "comment": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "it edits a comment already posted: that comment's id on the host, in the thread draft.replyTo; kept until the host has the new words"
+              }
             }
           }
         },

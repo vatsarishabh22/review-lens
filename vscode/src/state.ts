@@ -17,8 +17,8 @@ export interface ReviewMeta {
   parentHead?: string | null;
   unsent?: Record<string, boolean> | null;
   drafts?: Draft[] | null;
-  /** The comment still being typed when the review ended, for the next Start; `was`: the pending comment's words it edits. */
-  typing?: { draft: Draft; was?: string | null } | null;
+  /** The comments still being typed when the review ended, for the next Start; `was`: the pending comment's words one edits, `comment`: the posted comment it edits. */
+  typing?: { draft: Draft; was?: string | null; comment?: string | null }[] | null;
   /** The Finish review summary not posted yet. */
   summary?: string | null;
   verdict?: "COMMENT" | "APPROVE" | "REQUEST_CHANGES" | null;
@@ -47,7 +47,7 @@ export function parseMeta(o: Json): ReviewMeta {
   meta.range = pick(o.range, ["from", "to"]);
   if ("checked" in o) meta.checked = o.checked && Object.fromEntries(Object.entries(o.checked as Json).map(([k, v]: [string, any]) => [k, pick(v, ["hash", "places"])]));
   if ("drafts" in o) meta.drafts = o.drafts && o.drafts.map(draft);
-  if ("typing" in o) meta.typing = o.typing && { ...pick(o.typing, ["was"]), draft: draft(o.typing.draft) };
+  if ("typing" in o) meta.typing = o.typing && o.typing.map((t: Json) => ({ ...pick<Json>(t, ["was", "comment"]), draft: draft(t.draft) }));
   return meta;
 }
 

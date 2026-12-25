@@ -237,7 +237,7 @@ class ReviewLifecycleTest {
         assertEquals("Resume · 1 draft", ReviewTargets(git).progress(at(head))!!.label)
         assertFalse("drafts alone don't make a push news", ReviewTargets(git).progress(at(moved))!!.newCommits)
         val opened = ReviewMeta(target, range, "All commits (1)", seenHead = head)
-        for (started in listOf(opened.copy(summary = "looks good"), opened.copy(typing = Typing(Draft("app.py", 1, "b", "half"))))) {
+        for (started in listOf(opened.copy(summary = "looks good"), opened.copy(typing = listOf(Typing(Draft("app.py", 1, "b", "half")))))) {
             saved(git, started)
             assertEquals("Resume · 0 of 2 viewed", ReviewTargets(git).progress(at(head))?.label)
         }

@@ -53,16 +53,29 @@
       "posted": false
     }
   ],
-  "typing": {
-    "draft": {
-      "path": "invoices/export.py",
-      "line": 22,
-      "blob": "14d6ed33afe668fd14bca587acaf79544436afb1",
-      "body": "Retry only on connection errors, never on 4xx or",
-      "posted": false
+  "typing": [
+    {
+      "draft": {
+        "path": "invoices/export.py",
+        "line": 22,
+        "blob": "14d6ed33afe668fd14bca587acaf79544436afb1",
+        "body": "Retry only on connection errors, never on 4xx or",
+        "posted": false
+      },
+      "was": "Retry only on connection errors, not on 4xx."
     },
-    "was": "Retry only on connection errors, not on 4xx."
-  },
+    {
+      "draft": {
+        "path": "invoices/export.py",
+        "line": 23,
+        "blob": "14d6ed33afe668fd14bca587acaf79544436afb1",
+        "body": "Log the attempt number, and the bucket",
+        "posted": false,
+        "replyTo": "PRRT_kwDOdemo23"
+      },
+      "comment": "PRRC_kwDOdemo41"
+    }
+  ],
   "summary": "Good shape. One question on the retries",
   "verdict": "APPROVE",
   "checked": {

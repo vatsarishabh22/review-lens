@@ -15,6 +15,7 @@ import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import com.intellij.openapi.Disposable
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.actionSystem.AnAction
@@ -90,7 +91,7 @@ class CommentInlays(private val project: Project) : Disposable {
     ) {
         /** Opened by a click and not drawn yet: the caret goes into it as it is. */
         var fresh = false
-        /** Its copy in the file, when it came back from there ([takeBack]): gone once the box is done with ([forget]). */
+        /** Its copy in the file, when it came back from there ([takeBack]) or was written ([kept]): gone once the box is done with ([forget]). */
         var saved: Typing? = null
     }
 
@@ -106,6 +107,8 @@ class CommentInlays(private val project: Project) : Disposable {
     private var confirming: String? = null
     /** Resolved threads the reviewer unfolded, by URL. */
     private val unfolded = HashSet<String>()
+    /** The comments waiting in a closed file already said ([next]). */
+    private val pointed = HashSet<Typing>()
 
     init {
         val factory = EditorFactory.getInstance()
@@ -217,8 +220,18 @@ class CommentInlays(private val project: Project) : Disposable {
     private fun close() {
         box?.let(::forget)
         box = null
-        takeBack() // one that waited behind this box
+        next()
+    }
+
+    /** The box is done with: one that waited behind it comes back, or its closed file is said, once, with the way to it. */
+    private fun next() {
+        takeBack()
         editors().forEach(::render)
+        if (box != null) return
+        val draft = review.meta?.typing.orEmpty().firstOrNull { !unanswered(it) && shownAt(it.draft.path) != null && pointed.add(it) }?.draft ?: return
+        val name = draft.path.substringAfterLast('/')
+        ReviewNotice("Your unfinished comment is in $name", "Open it to go on typing.", NotificationType.INFORMATION)
+            .addAction(NotificationAction.createSimpleExpiring("Open $name") { openAt(draft.path, draft.line) }).notify(project)
     }
 
     /** Adds the box's comment (or saves the edited draft); an empty box stays open. */
@@ -230,7 +243,8 @@ class CommentInlays(private val project: Project) : Disposable {
         box = null
         val comments = ReviewDrafts.of(project)
         if (open.posted != null) {
-            HostThreads.of(project).edit(open.posted, body) { refused(it, "Couldn't save the edit"); reopen(open, body) }
+            kept(open, body) // until the host has it: the editor may close before it answers
+            HostThreads.of(project).edit(open.posted, body, saved = { forget(open); next() }) { refused(it, "Couldn't save the edit"); reopen(open, body) }
             return
         }
         val made = when {
@@ -240,7 +254,7 @@ class CommentInlays(private val project: Project) : Disposable {
         }
         // refused: while Finish posts, the box comes back as it was; for a draft no longer pending, as a new comment, so the
         // text is never lost and Save can succeed
-        if (made) forget(open) else reopen(open, body, stillEditing = ReviewService.of(project).ending == ReviewService.Ending.POSTING)
+        if (made) { forget(open); next() } else reopen(open, body, stillEditing = ReviewService.of(project).ending == ReviewService.Ending.POSTING)
     }
 
     /** The box grows with its text from [COMMENT_BOX_MIN] to [MAX_BOX], then scrolls; the embedded block is resized so the line below moves with it. */
@@ -529,70 +543,88 @@ class CommentInlays(private val project: Project) : Disposable {
     }
 
     /**
-     * Whether [body], typed in [open] as its review ended or the project closes, is saved for the next Start. Not an edit
-     * of a posted comment, nor over one still waiting there for its thread, nor when the file can't be written: those go
-     * into a notice.
+     * Whether [body], typed in [open], is saved for when its box can stand again: its review ended, the project closes, or
+     * it is an edit of a posted comment on its way. Beside whatever else waits there; a file that can't be written keeps
+     * nothing, and it goes into a notice.
      */
     private fun kept(open: Box, body: String): Boolean {
-        if (open.posted != null) return false
         val draft = open.editing?.copy(body = body) ?: Draft(open.change.path, open.line, open.change.newBlob, body, replyTo = open.thread?.id, startLine = open.startLine)
-        return store(open, Typing(draft, was = open.editing?.body))
+        val typing = Typing(draft, was = open.editing?.body, comment = open.posted?.id)
+        return store(open, typing).also { if (it) open.saved = typing }
     }
 
     /** [open] is done with (added, cancelled, copied, emptied): its copy in the file goes too, so it never comes back. */
     private fun forget(open: Box) { if (open.saved != null) store(open, null) }
 
-    /** Makes [typing] what the file keeps of [open], in place of its own copy only, never another box's; whether it does now. */
+    /** Makes [typing] what the file keeps of [open], in place of its own copy only, never another box's; whether it was written. */
     private fun store(open: Box, typing: Typing?): Boolean {
-        val change = { m: ReviewMeta -> if (m.typing == null || m.typing == open.saved) m.copy(typing = typing) else m }
+        val change = { m: ReviewMeta -> m.retyped(open.saved, typing) }
         return runCatching {
             // through the service while the review is on, so what it holds in memory loses the copy as well
-            if (review.meta?.target?.key == open.key && review.update(change)) review.meta?.typing == typing
-            else ReviewMeta.change(review.git!!, open.key) { change(it!!) }.typing == typing
+            if (review.meta?.target?.key != open.key || !review.update(change)) ReviewMeta.change(review.git!!, open.key) { change(it!!) }
+            true
         }.onFailure { thisLogger().warn("Comment being typed not saved", it) }.getOrDefault(false)
     }
 
     /**
-     * The comment being typed when this review last ended, back in its box: a comment on the version it was written on, a
-     * reply on its thread wherever that is now (waiting while no read brought the threads), an edit as an edit while its
-     * comment is pending, else a new one. It stays saved until its file is open, so never out of sight, and takes no caret:
-     * you may be typing elsewhere. Its copy stays in the file until the box is done with ([forget]), so a crash loses
-     * nothing. What has no place here goes into a notice, never on a guessed line.
+     * The first of the comments being typed when this review last ended that has a place now, back in its box: a comment on
+     * the version it was written on, a reply on its thread wherever that is now (waiting while no read brought the threads),
+     * an edit as an edit while its comment is pending, else a new one, an edit of a posted comment on that comment. It stays
+     * saved until its file is open, so never out of sight, and takes no caret: you may be typing elsewhere. Its copy stays in
+     * the file until the box is done with ([forget]), so a crash loses nothing; the next one then comes. What has no place
+     * here goes into a notice, never on a guessed line.
      */
-    private fun takeBack() {
-        val typing = review.meta?.typing ?: return
+    private fun takeBack() { if (box == null) review.meta?.typing.orEmpty().firstOrNull(::takenBack) }
+
+    /** Whether [typing] waits for the host: a read of its thread, or the answer to its own Save. */
+    private fun unanswered(typing: Typing) = HostThreads.of(project).let { typing.draft.replyTo != null && it.threads == null || typing.comment != null && typing.comment in it.pending }
+
+    /** Whether [typing] is back in its box; one the host already says, or with no place here, leaves the file. */
+    private fun takenBack(typing: Typing): Boolean {
+        if (unanswered(typing)) return false
         val draft = typing.draft
         val threads = HostThreads.of(project).threads
-        if (box != null || draft.replyTo != null && threads == null) return
         val change = shownAt(draft.path)
         val thread = threads?.find { it.id == draft.replyTo }
+        val posted = typing.comment?.let { id -> thread?.comments?.find { it.id == id } }
+        // its Save landed, unheard: the editor closed, or the answer never came
+        if (posted != null && posted.body.replace("\r\n", "\n").trim() == draft.body) return false.also { taken(typing) }
         val lost = when {
+            typing.comment != null && posted == null -> "This comment was deleted on $host."
+            posted?.canEdit == false -> "$host doesn't let you edit this comment now."
             draft.replyTo != null && thread == null -> "The thread you were replying to was deleted on $host."
             change == null -> notShown(draft.path)
             thread == null && change.newBlob != draft.blob -> "The commits you picked show another version of ${change.name}."
             else -> null
         }
-        if (lost == null && editors().none { changeIn(it)?.path == draft.path }) return
+        if (lost == null && editors().none { changeIn(it)?.path == draft.path }) return false
         val editing = review.meta?.drafts?.find { typing.was != null && it == draft.copy(body = typing.was) }
-        if (lost == null) { box = newBox(change!!, draft.line, draft.body, editing, thread, startLine = draft.startLine)?.apply { saved = typing }; return }
+        if (lost == null) { box = newBox(change!!, draft.line, draft.body, editing, thread, posted, startLine = draft.startLine)?.apply { saved = typing }; return box != null }
         // the notice holds it only once it left the file: a review ended meanwhile, or a failed write, keeps it saved
-        val taken = runCatching { review.update { it.copy(typing = null) } }.onFailure { thisLogger().warn("Kept comment not taken back", it) }
-        if (taken.getOrDefault(false)) keepText(draft.body, lost, edit = typing.was != null)
+        if (taken(typing)) keepText(draft.body, lost, edit = typing.was != null || typing.comment != null)
+        return false
     }
 
+    /** [typing] out of the file; false when the review ended or the file can't be written. */
+    private fun taken(typing: Typing): Boolean =
+        runCatching { review.update { it.retyped(typing, null) } }.onFailure { thisLogger().warn("Kept comment not taken back", it) }.getOrDefault(false)
+
     /**
-     * At Start: opens the file whose comment was being typed when this review last ended, the caret in its box; false when
-     * there is none.
+     * At Start: opens the file of the first comment being typed when this review last ended, the caret in its box; false
+     * when there is none.
      */
     fun openWaiting(): Boolean {
         takeBack()
         val open = box
-        val waiting = review.meta?.typing?.draft?.takeIf { shownAt(it.path) != null }
-        openPath(project, open?.change?.path ?: waiting?.path ?: return false, line = open?.let { threadLine(it) ?: it.line } ?: waiting?.line) {
-            takeBack(); editors().forEach(::render)
-            box?.text?.let { SwingUtilities.invokeLater { IdeFocusManager.getInstance(project).requestFocus(it, true) } }
-        }
+        val waiting = review.meta?.typing.orEmpty().firstOrNull { shownAt(it.draft.path) != null }?.draft
+        openAt(open?.change?.path ?: waiting?.path ?: return false, open?.let { threadLine(it) ?: it.line } ?: waiting?.line)
         return true
+    }
+
+    /** Opens [path] at [line], where a comment waits, the caret in its box. */
+    private fun openAt(path: String, line: Int?) = openPath(project, path, line = line) {
+        takeBack(); editors().forEach(::render)
+        box?.text?.let { SwingUtilities.invokeLater { IdeFocusManager.getInstance(project).requestFocus(it, true) } }
     }
 
     /** [body] in a notice to copy: a plain one, as a review's own is expired at Exit. */
@@ -608,11 +640,12 @@ class CommentInlays(private val project: Project) : Disposable {
 
     /** A refused save reopens its box with the text, so nothing typed is lost; as an edit of its draft while [stillEditing]. */
     private fun reopen(was: Box, body: String, stillEditing: Boolean = true) {
-        if (review.meta?.target?.key != was.key && kept(was, body)) return // the review just ended: for its next Start
         val editor = editors().firstOrNull { changeIn(it)?.path == was.change.path }
-        // its file was closed meanwhile, or another box holds text (a posted edit is refused seconds later): the text goes
-        // into a notice to copy instead, so nothing typed is ever lost
-        if (editor == null || box?.text?.text?.isNotBlank() == true) return keepText(body, "Its box couldn't open again here.", edit = was.editing != null || was.posted != null, unconfirmed = was.posted != null).also { forget(was) }
+        // its review just ended, its file was closed meanwhile, or another box holds text (a posted edit is refused seconds
+        // later): it waits with what was kept, else goes into a notice to copy, so nothing typed is ever lost
+        val waits = review.meta?.target?.key != was.key || editor == null || box?.text?.text?.isNotBlank() == true
+        if (waits && kept(was, body)) return next()
+        if (editor == null || waits) return keepText(body, "Its box couldn't open again here.", edit = was.editing != null || was.posted != null, unconfirmed = was.posted != null).also { forget(was) }
         open(editor, was.line, editing = was.editing?.takeIf { stillEditing }, thread = was.thread, posted = was.posted, text = body, startLine = was.startLine ?: was.editing?.startLine, unconfirmed = was.posted != null)
         box?.saved = was.saved
     }
