@@ -169,7 +169,7 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         // the sign-in card is in the Review panel: brought forward, as the popup closes
         service.lost?.takeIf { verdict() != null }?.let { lost ->
             popup?.cancel()
-            return@addActionListener ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate { ReviewPanel.of(project)?.signInHere(lost.account) } ?: Unit
+            return@addActionListener ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate { ReviewPanel.of(project)?.signInHere(lost) } ?: Unit
         }
         refused.isVisible = false
         finishReview(project, summary.text.trim(), verdict(), posted = { popup?.cancel() }) { reason ->

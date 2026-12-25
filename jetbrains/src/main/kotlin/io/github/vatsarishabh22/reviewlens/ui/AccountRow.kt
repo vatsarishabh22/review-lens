@@ -28,6 +28,8 @@ class AccountRow(
     private val onSignIn: (InUse) -> Unit,
     /** Whether this project reviews now: the menu says what a switch keeps. */
     private val inReview: () -> Boolean,
+    /** Why signing out of an account on a server waits (a review), or null. */
+    private val signOutWaits: (String, String) -> String?,
     /** Whether the review's sign-in is lost ([ReviewService.lost]): the row asks, never only because nothing is signed in. */
     private val lost: () -> Boolean,
 ) : JButton() {
@@ -96,7 +98,7 @@ class AccountRow(
     private fun popup() {
         if (checking != null) return
         val now = shown ?: return
-        val items = menuItems(now, lost())
+        val items = menuItems(now, lost(), signOutWaits(now.server, now.login))
         JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<Item>(if (now.signedIn) "Signed in to ${now.server}" else now.server, items) {
             override fun getTextFor(value: Item) = value.text
             override fun isSelectable(value: Item) = value.enabled
@@ -117,14 +119,15 @@ class AccountRow(
         /**
          * The account menu's sign-out line for [now] (prototype: acctPop), or none: Review Lens's own sign-in of it, or its
          * ended one another tool is known to stand in for ([InUse.handover]), is signed out in every repository, the tool's own staying;
-         * another tool's sign-in says how to sign out of it there, never here; an account nothing signs in has none.
+         * another tool's sign-in says how to sign out of it there, never here; an account nothing signs in has none. Greyed
+         * with its reason while a review holds it ([waits]).
          */
-        internal fun signOutItem(now: InUse): Item? {
+        internal fun signOutItem(now: InUse, waits: String? = null): Item? {
             // the sign-in in use holds it too, whatever the held list read: Review Lens's own when no tool is named
             val from = now.held.firstOrNull { it.login.equals(now.login, ignoreCase = true) }?.from.orEmpty() + listOfNotNull(HeldAccount.OWN.takeIf { now.signedIn && now.cli == null })
             val tool = now.cli ?: from.firstOrNull { it != HeldAccount.OWN }
             return when {
-                HeldAccount.OWN in from || now.handover -> Item("Sign out of Review Lens as ${now.login} · in every repository${tool?.let { "; $it's ${now.login} stays" }.orEmpty()}", signOut = true)
+                HeldAccount.OWN in from || now.handover -> Item("Sign out of Review Lens as ${now.login} · ${waits ?: "in every repository${tool?.let { "; $it's ${now.login} stays" }.orEmpty()}"}", signOut = true, enabled = waits == null)
                 now.signedIn && tool != null -> Item("${now.login} is $tool's sign-in: sign out with $tool auth logout", enabled = false)
                 else -> null
             }
@@ -135,14 +138,14 @@ class AccountRow(
          * the review [lost] it (where Review Lens signs in), never because a CLI didn't answer, which it says ("couldn't
          * check"); each other held account to switch to; then the sign-out line.
          */
-        internal fun menuItems(now: InUse, lost: Boolean = false): List<Item> {
+        internal fun menuItems(now: InUse, lost: Boolean = false, signOutWaits: String? = null): List<Item> {
             val mine = { a: HeldAccount -> a.login.equals(now.login, ignoreCase = true) }
             val first = when {
                 now.signedIn -> Item(heldLine(now.held.firstOrNull(mine) ?: HeldAccount(now.login, listOf(now.cli ?: HeldAccount.OWN)), true), use = now.login, current = true)
                 lost -> Item(lostLine(now.login), signIn = true)
                 else -> Item(heldLine(HeldAccount(now.login, emptyList()), true, "couldn't check".takeIf { now.unanswered }), current = true)
             }
-            return listOf(first) + now.held.filterNot(mine).map { Item(heldLine(it, false), use = it.login) } + listOfNotNull(signOutItem(now))
+            return listOf(first) + now.held.filterNot(mine).map { Item(heldLine(it, false), use = it.login) } + listOfNotNull(signOutItem(now, signOutWaits))
         }
 
         /** The account in use, whose sign-in is lost: "✓ me · not signed in · sign in again". */

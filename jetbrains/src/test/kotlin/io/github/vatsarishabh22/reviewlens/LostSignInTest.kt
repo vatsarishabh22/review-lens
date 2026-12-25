@@ -95,58 +95,32 @@ class LostSignInTest {
     }
 
     @Test
-    fun `after a load the review is lost as the pick says, yours only when you just signed it out, and a branch never`() {
+    fun `after a load the review is lost as the pick says, said when new, and a branch never`() {
         val other = me.copy(login = "other")
-        val befores = listOf("none" to null, "me elsewhere" to ReviewService.Lost(me, false), "me yours" to ReviewService.Lost(me, true), "other elsewhere" to ReviewService.Lost(other, false))
+        val befores = listOf("none" to null, "me" to me, "other" to other)
         // the review (null: none; false: a branch; true: a pull or merge request) and what the pick made after the load found
         val loads = listOf("no review" to Triple(null, null, false), "branch, pick lost me" to Triple(false, me, false),
             "review, pick lost me" to Triple(true, me, false), "review, pick has a host" to Triple(true, null, true), "review, couldn't tell" to Triple(true, null, false))
-        fun show(l: ReviewService.Lost?) = l?.let { "${it.login}${if (it.byYou) " yours" else ""}" } ?: "-"
-        val rows = befores.flatMap { (b, before) -> loads.flatMap { (v, load) -> listOf(null, "me").map { out ->
-            val (kept, said) = ReviewService.lostAfterLoad(before, load.first, load.second, load.third, out)
-            "$b, $v${out?.let { ", you signed out $it" }.orEmpty()} -> ${show(kept)}, say ${show(said)}"
-        } } }
+        val rows = befores.flatMap { (b, before) -> loads.map { (v, load) ->
+            val (kept, said) = ReviewService.lostAfterLoad(before, load.first, load.second, load.third)
+            "$b, $v -> ${kept?.login ?: "-"}, say ${said?.login ?: "-"}"
+        } }
         assertEquals(listOf(
             "none, no review -> -, say -",
-            "none, no review, you signed out me -> -, say -",
             "none, branch, pick lost me -> -, say -",
-            "none, branch, pick lost me, you signed out me -> -, say -",
             "none, review, pick lost me -> me, say me",
-            "none, review, pick lost me, you signed out me -> me yours, say me yours",
             "none, review, pick has a host -> -, say -",
-            "none, review, pick has a host, you signed out me -> -, say -",
             "none, review, couldn't tell -> -, say -",
-            "none, review, couldn't tell, you signed out me -> -, say -",
-            "me elsewhere, no review -> -, say -",
-            "me elsewhere, no review, you signed out me -> -, say -",
-            "me elsewhere, branch, pick lost me -> -, say -",
-            "me elsewhere, branch, pick lost me, you signed out me -> -, say -",
-            "me elsewhere, review, pick lost me -> me, say -",
-            "me elsewhere, review, pick lost me, you signed out me -> me yours, say -",
-            "me elsewhere, review, pick has a host -> -, say -",
-            "me elsewhere, review, pick has a host, you signed out me -> -, say -",
-            "me elsewhere, review, couldn't tell -> me, say -",
-            "me elsewhere, review, couldn't tell, you signed out me -> me, say -",
-            "me yours, no review -> -, say -",
-            "me yours, no review, you signed out me -> -, say -",
-            "me yours, branch, pick lost me -> -, say -",
-            "me yours, branch, pick lost me, you signed out me -> -, say -",
-            "me yours, review, pick lost me -> me yours, say -",
-            "me yours, review, pick lost me, you signed out me -> me yours, say -",
-            "me yours, review, pick has a host -> -, say -",
-            "me yours, review, pick has a host, you signed out me -> -, say -",
-            "me yours, review, couldn't tell -> me yours, say -",
-            "me yours, review, couldn't tell, you signed out me -> me yours, say -",
-            "other elsewhere, no review -> -, say -",
-            "other elsewhere, no review, you signed out me -> -, say -",
-            "other elsewhere, branch, pick lost me -> -, say -",
-            "other elsewhere, branch, pick lost me, you signed out me -> -, say -",
-            "other elsewhere, review, pick lost me -> me, say me",
-            "other elsewhere, review, pick lost me, you signed out me -> me yours, say me yours",
-            "other elsewhere, review, pick has a host -> -, say -",
-            "other elsewhere, review, pick has a host, you signed out me -> -, say -",
-            "other elsewhere, review, couldn't tell -> other, say -",
-            "other elsewhere, review, couldn't tell, you signed out me -> other, say -",
+            "me, no review -> -, say -",
+            "me, branch, pick lost me -> -, say -",
+            "me, review, pick lost me -> me, say -",
+            "me, review, pick has a host -> -, say -",
+            "me, review, couldn't tell -> me, say -",
+            "other, no review -> -, say -",
+            "other, branch, pick lost me -> -, say -",
+            "other, review, pick lost me -> me, say me",
+            "other, review, pick has a host -> -, say -",
+            "other, review, couldn't tell -> other, say -",
         ).joinToString("\n"), rows.joinToString("\n"))
     }
 
@@ -172,7 +146,7 @@ class LostSignInTest {
     fun `the row says the account isn't signed in only when the review lost it, and names it otherwise`() {
         for (reviewing in listOf(true, false)) {
             // lost only in a review whose sign-in is lost; a branch review with nothing signed in is no loss
-            val row = AccountRow({ _, _ -> }, {}, {}, { true }) { reviewing }
+            val row = AccountRow({ _, _ -> }, {}, {}, { true }, { _, _ -> null }) { reviewing }
             row.show(me)
             assertEquals(if (reviewing) "me isn't signed in · choose" else "Reviewing as me", row.accessibleContext.accessibleName)
             row.show(me.copy(signedIn = true))
@@ -204,13 +178,9 @@ class LostSignInTest {
 
     @Test
     fun `the notices after a sign-in change say what the load found, a review a Finish ended included`() {
-        val out = listOf("gh" to true, "gh" to false, null to true, null to false).map { (tool, reviewing) ->
-            "${tool ?: "no tool"}, ${if (reviewing) "review" else "no review"} -> ${io.github.vatsarishabh22.reviewlens.ui.ReviewPanel.signedOutLines("me", tool, reviewing).second}" }
-        assertEquals(listOf("gh, review -> gh is signed in as me too, so nothing else changes.", "gh, no review -> gh is signed in as me too, so nothing else changes.",
-            "no tool, review -> The review keeps going: ticks wait until you sign in again or pick another account in the account row.",
-            "no tool, no review -> In every repository. This one picks its account again."), out)
+        assertEquals(listOf("gh is signed in as me too, so nothing else changes.", "In every repository. This one picks its account again."),
+            listOf("gh", null).map { io.github.vatsarishabh22.reviewlens.ui.ReviewPanel.signedOutLines("me", it).second })
         // a merge request's ticks never go to GitLab: nothing waits, so nothing says it does
-        assertEquals("The review keeps going; ticks stay on this laptop.", io.github.vatsarishabh22.reviewlens.ui.ReviewPanel.signedOutLines("me", null, true, viewedOnHost = false).second)
         assertEquals(listOf("Keep reading and ticking: ticks wait. The account row asks when you want to send.", "Keep reading and ticking: ticks stay on this laptop. The account row signs you in again."),
             listOf(true, false).map(ReviewService::lostLine))
         val inLines = listOf(true, false).flatMap { reviewing -> listOf(false, true).flatMap { lost -> listOf(0, 1, 2).map { w ->
@@ -308,7 +278,7 @@ class LostSignInTest {
     }
     @Test
     fun `a tick that waits for a lost account asks once whether it works again, never while an ask is out`() {
-        val lostMe = ReviewService.Lost(InUse("github.com", "me", "gh", emptyList(), signedIn = false), byYou = false)
+        val lostMe = InUse("github.com", "me", "gh", emptyList(), signedIn = false)
         val tick = mapOf("a.kt" to true)
         val rows = mapOf("lost, a tick" to Triple(lostMe, tick, false), "lost, an ask out" to Triple(lostMe, tick, true),
             "lost, nothing sendable (a merge request)" to Triple(lostMe, emptyMap(), false), "signed in" to Triple(null, tick, false))
@@ -319,14 +289,50 @@ class LostSignInTest {
             "refused, a tick -> ${ReviewService.asksIfBack(null, tick, false, refused = true)}, refused, an ask out -> ${ReviewService.asksIfBack(null, tick, true, refused = true)}")
     }
     @Test
-    fun `Exit forgets your signed-out account only while a pick made now finds it lost`() {
-        val rows = mapOf("still lost" to Pick(null, signIn = "github.com", remembered = "me", server = "github.com"),
-            "gh signed in as it since" to Pick(sameHost, cli = "gh", remembered = "me", server = "github.com"),
-            "gh couldn't be asked" to Pick(null, signIn = "github.com", remembered = "me", server = "github.com", unanswered = true),
-            "lost as another" to Pick(null, signIn = "github.com", remembered = "other", server = "github.com"), "no pick" to null)
-        assertEquals(listOf("still lost -> me", "gh signed in as it since -> null", "gh couldn't be asked -> null", "lost as another -> null", "no pick -> null"),
-            rows.map { (k, p) -> "$k -> ${ReviewService.forgets("ME", p)?.login}" })
+    fun `an account is lost only when nothing holds it, never when a tool couldn't be asked`() {
+        val rows = mapOf("nothing holds it" to Pick(null, signIn = "github.com", remembered = "me", server = "github.com"),
+            "gh holds it" to Pick(sameHost, cli = "gh", remembered = "me", server = "github.com"),
+            "gh couldn't be asked" to Pick(null, signIn = "github.com", remembered = "me", server = "github.com", unanswered = true))
+        assertEquals(listOf("nothing holds it -> me", "gh holds it -> null", "gh couldn't be asked -> null"), rows.map { (k, p) -> "$k -> ${ReviewHosts.lostOf(p)?.login}" })
     }
+
+    @Test
+    fun `a Sign out waits for this window's review, one another window has as the account, and any still opening`() {
+        val states = listOf("no review" to (false to null), "a review" to (true to null), "posting" to (true to ReviewService.Ending.POSTING), "exiting" to (true to ReviewService.Ending.EXITING),
+            "re-scoping" to (true to ReviewService.Ending.SWITCHING), "starting" to (false to ReviewService.Ending.SWITCHING), "restoring" to (false to ReviewService.Ending.LOADING),
+            "switching account" to (false to ReviewService.Ending.ACCOUNT), "a review switching account" to (true to ReviewService.Ending.ACCOUNT))
+        fun hold(b: Boolean?) = when (b) { null -> "free"; true -> "opening"; false -> "review" }
+        assertEquals(listOf(
+            "no review: here free, other as it free, other as another free",
+            "a review: here review, other as it review, other as another free",
+            "posting: here review, other as it review, other as another free",
+            "exiting: here review, other as it review, other as another free",
+            "re-scoping: here review, other as it review, other as another free",
+            "starting: here opening, other as it opening, other as another opening",
+            "restoring: here opening, other as it opening, other as another opening",
+            "switching account: here free, other as it free, other as another free",
+            "a review switching account: here review, other as it review, other as another opening",
+        ), states.map { (k, v) -> val (active, ending) = v
+            "$k: here ${hold(ReviewService.holdsSignOut(active, ending, here = true, goesAs = false))}, other as it ${hold(ReviewService.holdsSignOut(active, ending, here = false, goesAs = true))}, " +
+                "other as another ${hold(ReviewService.holdsSignOut(active, ending, here = false, goesAs = false))}" })
+    }
+
+    @Test
+    fun `a waiting Sign out is greyed with what to do, and a late click says the same`() {
+        val panel = io.github.vatsarishabh22.reviewlens.ui.ReviewPanel
+        val rows = listOf(false to null, false to "shop-api", true to null, true to "shop-api").map { (opening, window) ->
+            val item = AccountRow.signOutItem(InUse("github.com", "me", null, emptyList()), panel.waitLine(opening, window))!!
+            "${item.text}${if (item.enabled) "" else " [off]"} | ${panel.waitText(opening, window)}"
+        }
+        assertEquals(listOf(
+            "Sign out of Review Lens as me · exit this review first [off] | Exit this review first.",
+            "Sign out of Review Lens as me · exit the review in shop-api first [off] | Exit the review in shop-api first, or switch it to another account in \"Reviewing as\".",
+            "Sign out of Review Lens as me · a review is opening here [off] | A review is opening in this window. Try again in a moment.",
+            "Sign out of Review Lens as me · a review is opening in shop-api [off] | A review is opening in shop-api. Try again in a moment.",
+        ), rows)
+        assertEquals("Sign out of Review Lens as me · in every repository", AccountRow.menuItems(InUse("github.com", "me", null, emptyList())).last().text)
+    }
+
     @Test
     fun `signing in again says the waited ticks sent only when the load took the host's answer`() {
         assertEquals(listOf(3, 0, 0), HostViewed.Status.entries.map { ReviewService.sentAfter(3, it) })

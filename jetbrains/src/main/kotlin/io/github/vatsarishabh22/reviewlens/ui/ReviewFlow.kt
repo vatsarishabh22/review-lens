@@ -201,12 +201,7 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
     runCatching { project.serviceIfCreated<ImpactService>()?.functions()?.let { keys -> service.update { it.keepChecked(keys) } } }
         .onFailure { logger<ReviewService>().warn("Impact ticks not trimmed at exit", it) }
     background(project, "Exiting review", {
-        ReviewLifecycle(git).exit().also {
-            // your own Sign out during the review forgets the repository's account now that it ends (spec/gitlab.md, step 7),
-            // before the load that ends the review, so the list it starts never reads the account
-            service.forgetAtExit()
-            afterCheckout(project, git, claim)
-        }
+        ReviewLifecycle(git).exit().also { afterCheckout(project, git, claim) }
     }, current = { true }, failed = { service.busy.release(claim) }) { exited ->
         service.busy.release(claim)
         refreshViews(project)

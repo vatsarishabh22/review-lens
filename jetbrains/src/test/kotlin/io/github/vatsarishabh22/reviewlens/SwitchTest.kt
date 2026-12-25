@@ -155,7 +155,7 @@ class SwitchTest {
 
     @Test
     fun `the row names the account in use, says when it switches, and hides with none`() {
-        val row = AccountRow({ _, _ -> }, {}, {}, { false }) { false }
+        val row = AccountRow({ _, _ -> }, {}, {}, { false }, { _, _ -> null }) { false }
         row.show(InUse("github.com", "me", null, emptyList()))
         assertEquals(listOf(true, "Reviewing as me"), listOf(row.isVisible, row.accessibleContext.accessibleName))
         assertEquals("me", row.login)
