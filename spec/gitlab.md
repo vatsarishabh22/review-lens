@@ -125,21 +125,28 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
    kept only while that account is still the server's: a Sign out, or another account's sign-in, while it was on its
    way wins.
 5. **Sign out**, from the account menu ("Reviewing as <account> ▾"), removes the pair and the account from the store.
-   It forgets only the account it names (a stale menu never signs out another), in every open project, a review
-   included: one reviewing as it loads again, after the step under way (a Finish posting) ends, going on as gh's or
-   glab's same login when its token works, else as a lost sign-in (step 7), and one that ended meanwhile (an Exit under
-   way) lists again once its repository forgot the account; its ticks wait for that load, none going
-   out on the removed token once the Sign out is done. A removal that never began, as the keychain couldn't be read, says so and leaves those reviews as they are; one
+   It forgets only the account it names (a stale menu never signs out another), in every repository, so it waits for the
+   reviews: it is offered on the list only. In a review its line is greyed ("exit this review first"), and on the list
+   while another window of the IDE reviews as that account, through any tool or lost as it, or goes as an account
+   nobody could name yet ("exit the review in <project> first"); a window still opening a review, or switching its
+   account, holds it too, as whom it goes as isn't known yet ("a review is opening in <project>"). Asked again at the
+   click, as a review may have begun since the menu opened: "Sign out of <account> waits", with the same reason, nothing
+   removed. The ended card's "Sign out of <account>" (step 4) isn't greyed and is asked the same way, a review lost as
+   the account in another window holding it too: that window exits, or the card signs in again. That can't be complete (a
+   review opening as the pair is removed, another IDE), so a review it still reaches loads again as for any other loss,
+   after the step under way ends: going on as gh's or glab's same login when its token works, else as a lost sign-in
+   (step 7); its ticks wait for that load, none going out on the removed token once the Sign out is done. A removal that
+   never began, as the keychain couldn't be read, says so and leaves everything as it was; one
    that fails partway says so and still loads them again, as the pair may be gone. A load after a sign-in change that fails itself (a git read that didn't answer, a
    cancellation) says so ("Couldn't load the review again", with the reason and "It loads again when your next step
    ends.") and runs again when your next step ends or the sign-in changes again; until then the review's
    calls pick again and its ticks wait. A new sign-in as another account on the same server forgets the first
-   account's pair, and ends it as this Sign out does: a review going as it on Review Lens's own token loads again the
-   same way, the loss yours in the window that signed in (no "isn't signed in" warning there); one already lost, or
+   account's pair, without waiting: a review going as it on Review Lens's own token loads again the same way, warned
+   like any other loss in every window, and its repository keeps the account, or goes on as gh's or glab's same login, said once (step 7); one already lost, or
    going on gh's or glab's token, is untouched. A pick under way when a Sign out or such a sign-in ends its account
    (another window listing, a Start) is made again once it returns, so none is kept or used on that pair after it; a
-   review still opening then (a Start, one restored when the editor opens) picks its account again before it shows, so
-   nothing of it goes out on that pair either; lost then, it says its ticks wait, whoever ended it; a
+   review still opening then (a Start, one restored when the editor opens), or loading as the account just switched to,
+   picks its account again before it shows, so nothing of it goes out on that pair either; lost then, it says its ticks wait; a
    switch whose pick was made before writes its account and picks again at the next call. An account switch under way
    still reads the old account once for its carry, sending nothing (step 7). Not covered yet, as on `main` with gh
    alone: a review restored after a restart, or a project closed
@@ -229,19 +236,16 @@ Once you sign in, a refused renewal brings back the card naming your account, ne
      answered) loses nothing: the menu names the account "couldn't check", never "not signed in"; the account row says
      "<account> isn't signed in · choose" and Finish's submit "Sign in as <account> to submit": they ask, or offer another
      account, only when something must be sent. One card says "<account> isn't signed in" everywhere, replacing "Your sign-in as <account>
-     ended" and the wait on Sign out while a project reviews; Review Lens signs out only its own sign-in, in every
+     ended"; Review Lens signs out only its own sign-in, in every
      repository. A review going as it with no account remembered remembers it first, so its next pick asks gh or glab for
      that login by name, never whoever they hold: on gh's token the load learns it from its own Viewed read (GitHub's
      `viewer{login}`, asked in the same call) and picks again by name at once, reading Viewed once more on that pick (once
      per review), so no tick or write goes on the nameless token. Not covered yet: a merge request has no Viewed read, so
      one on glab's token with none remembered (its list named nobody, or the file wasn't written) goes on as whoever glab
      holds. Your own Sign out forgets the repository's account, the window you clicked in only and only when no
-     other tool's sign-in of that login works (the list or the load read after it says): at once outside a review (not while one is
-     opening: its next call would go as whoever gh holds, so the card stays), when
-     the review exits in one, picked again then (gh signed in as it since keeps it); until then the card names it. A list that
-     failed, or a CLI that didn't answer, forgets nothing.
-     Other windows keep theirs and show the card. That it was yours is known in memory only: after a restart it reads as
-     signed out elsewhere, and the card stays.
+     other tool's sign-in of that login works (the list read after it says), and never under a review that opened
+     meanwhile: its next call would go as whoever gh holds, so the card stays. A list that failed, or a CLI that didn't
+     answer, forgets nothing. Other windows keep theirs and show the card, as does a review that lost its account, once it exits.
      Signing in again as that account loads every open review going as it again, in any window, and the ticks that
      waited go out; so does a call that finds it working (gh auth login in a terminal): a thread write, Finish's read, or a
      tick that waits, which asks once, one ask at a time. A sign-in the browser

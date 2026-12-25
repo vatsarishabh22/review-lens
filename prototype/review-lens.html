@@ -472,6 +472,8 @@ div.cm-row .jump { text-align: left; }
     <label class="chip-btn" title="Tokens Review Lens can already use">Signed in <select id="opt-signed">
       <option value="cli" selected>gh / glab, both accounts</option><option value="other">gh, example-login only</option><option value="rl">Review Lens, git's account</option><option value="both">Review Lens + gh (gh holds both accounts)</option><option value="none">nothing</option></select></label>
     <button class="chip-btn" id="opt-gone" title="The account this repository is reviewed as is signed out in another window, or its sign-in ended, without a click here">Account signed out elsewhere</button>
+    <label class="chip-btn" title="Sign out covers every window of the IDE, so a review as the account in another one, or one opening there, holds it">Another window <select id="opt-otherwin">
+      <option value="" selected>isn't reviewing</option><option value="review">reviews as this account</option><option value="opening">is opening a review</option></select></label>
     <label class="chip-btn" title="gh waits on a keychain prompt nobody answers, so Review Lens can't ask whose token it holds (stopped after 10 s): nothing is signed out"><input type="checkbox" id="opt-stuck"> gh stuck on a keychain prompt</label>
     <label class="chip-btn" title="Is origin a fork? Its PRs then live on the parent">Fork <select id="opt-fork">
       <option value="no" selected>origin isn't a fork</option><option value="yes">fork, parent public</option><option value="gone">fork, parent can't be read</option><option value="third">fork, gh set-default names its grandparent</option><option value="failed">fork, lookup gets no answer</option></select></label>
@@ -978,13 +980,15 @@ const SOURCE = { "Signed in with Review Lens": "Review Lens", "Token you pasted"
 const sourcesOf = login => S.tokens.filter(t => t.login === login).map(t => SOURCE[t.via] || t.via);
 const ownHeld = login => S.tokens.some(t => t.login === login && ["Signed in with Review Lens", "Token you pasted"].includes(t.via));
 const lost = () => !!S.lostAs && acctLogin() === S.lostAs;
-// the review's account lost its last sign-in: [by] you (Sign out here) or elsewhere (another window, an ended sign-in)
-function loseAccount(login, by) { S.lostAs = login; S.lostBy = by; }
-// leaving the review settles it for the list: a loss you didn't click keeps the account (its card shows), your own Sign out forgets it
+// why Sign out waits: it is for the list only, and covers every window, so a review as the account in another one holds it
+// (one still opening too, as whom it goes as isn't known yet)
+const signOutWaits = () => S.mode === "review" ? "exit this review first" : { review: "exit the review in shop-api first", opening: "a review is opening in shop-api" }[document.getElementById("opt-otherwin").value];
+// asked again at the click, from the menu or the ended card, whose button isn't greyed: whether it was refused, with the way out
+const saidWaits = login => !!signOutWaits() && (say(`Sign out of ${login} waits`, S.mode === "review" ? "Exit this review first." : { review: 'Exit the review in shop-api first, or switch it to another account in "Reviewing as".', opening: "A review is opening in shop-api. Try again in a moment." }[document.getElementById("opt-otherwin").value]), true);
+// leaving a review whose account lost its last sign-in keeps the account for the list: its card shows
 function settleLost() {
   if (!S.lostAs) return;
-  if (S.lostBy === "elsewhere") REMEMBERED[S.origin] = S.lostAs; else if (REMEMBERED[S.origin] === S.lostAs) delete REMEMBERED[S.origin];
-  S.lostAs = null; S.lostBy = null; S.waiting = null;
+  REMEMBERED[S.origin] = S.lostAs; S.lostAs = null; S.waiting = null;
 }
 // one card for "this account has no sign-in", wherever it shows
 function lostCard(login, other, why, extra = "") {
@@ -1074,7 +1078,8 @@ function acctPop() {
   const gone = lost() ? `<button class="item" data-act="signin"><span class="tick">✓</span><span><b>${esc(now)}</b> <span class="who">· not signed in · sign in again</span></span></button>` : "";
   const rows = logins.filter(l => !(lost() && l === now)).map(login => { const blind = !sees(S, login), a = withLook({ login });
     return `<button class="item" data-act="acct-use" data-login="${login}"><span class="tick">${login === now ? "✓" : ""}</span><span><b>${esc(a.login)}</b> <span class="who">· ${stuck && login === now ? "couldn't check" : blind ? `can't see ${repoOf(S)}` : `from ${sourcesOf(login).join(" and ")}`}</span></span></button>`; }).join("");
-  const out = ownHeld(now) ? `<button class="item" data-act="signout"><span class="tick"></span><span>Sign out of Review Lens as ${esc(now)} <span class="who">· in every repository${sourcesOf(now).length > 1 ? `; gh's ${esc(now)} stays` : ""}</span></span></button>`
+  const waits = signOutWaits();
+  const out = ownHeld(now) ? `<button class="item" data-act="signout" ${waits ? "disabled" : ""}><span class="tick"></span><span>Sign out of Review Lens as ${esc(now)} <span class="who">· ${waits || `in every repository${sourcesOf(now).length > 1 ? `; gh's ${esc(now)} stays` : ""}`}</span></span></button>`
     : now && !lost() && !stuck ? (tool => `<div class="why fineprint">${esc(now)} is ${tool}'s sign-in: sign out with ${tool} auth logout.</div>`)(sourcesOf(now)[0]) : "";
   return `<div class="pop acct-pop"><div class="pop-label">${hostKind()} · ${hostName()}</div>${gone}${rows}
     <div class="why fineprint">${inReview ? "Switching keeps this review: files viewed at today's version go with the new account, and drafts post as it" : esc(whyOf(S))}.</div>${out ? `<hr>${out}` : ""}</div>`;
@@ -1640,11 +1645,11 @@ document.getElementById("ide").addEventListener("click", e => {
     case "viewer": S.unified = !S.unified; break;
     case "use-other": S.got = t.dataset.login; // falls through: reviewing as another account on purpose
     case "anyway": if (S.pending?.login === S.got && !S.tokens.some(t => t.login === S.got)) S.tokens.push(S.pending); S.pending = null; S.asked = null; S.goneAs = null; S.ended = null; REMEMBERED[S.origin] = S.got; decide(S);
-      if (S.mode === "review") { const n = viewedCount(); S.revAs = S.got; S.lostAs = null; S.lostBy = null; S.waiting = null; S.auth = "in"; carry(S.got, n); break; } if (S.account !== S.got) break; say(`Reviewing as ${S.got}`, "Remembered for this repository. Change it any time from \"Reviewing as\"."); break;
+      if (S.mode === "review") { const n = viewedCount(); S.revAs = S.got; S.lostAs = null; S.waiting = null; S.auth = "in"; carry(S.got, n); break; } if (S.account !== S.got) break; say(`Reviewing as ${S.got}`, "Remembered for this repository. Change it any time from \"Reviewing as\"."); break;
     case "signin": S.signin = (S.signin || 0) + 1; S.pop = null; S.pending = null; S.authFrom = S.auth === "code" ? S.authFrom : S.auth; S.auth = "code"; S.approving = false; S.codeEnd = document.getElementById("opt-device").value === "nocode" ? "nocode" : null; break;
     case "token": S.pop = null; S.authFrom = S.auth; S.auth = "token"; S.tokenErr = null; break;
     case "token-kind": S.tokenKind = t.dataset.v; break;
-    case "ended-signout": say(`Signed out of ${S.ended}`, "Its token is removed from your IDE's password store."); S.ended = null; decide(S); break;
+    case "ended-signout": if (saidWaits(S.ended)) break; say(`Signed out of ${S.ended}`, "Its token is removed from your IDE's password store."); S.ended = null; decide(S); break;
     case "signin-cancel": S.signin = (S.signin || 0) + 1; S.pending = null; S.codeEnd = null; S.asked = null; S.auth = ["in", "pick", "blind", "gone"].includes(S.authFrom) ? S.authFrom : "out"; S.approving = false; break;
     case "copy-code": say("Code copied", "Paste it on github.com/login/device."); break;
     case "open-browser": S.approving = true; render();
@@ -1670,7 +1675,7 @@ document.getElementById("ide").addEventListener("click", e => {
         if (asked && got !== asked) { S.pending = token; S.auth = "mismatch"; S.got = got; S.asked = asked; render(); return; }
         S.ended = null; S.asked = null;
         if (!S.tokens.some(t => t.login === got)) S.tokens.push(token);
-        if (S.lostAs === got) { const waited = Object.keys(S.waiting || {}).length; S.lostAs = null; S.lostBy = null; S.waiting = null; S.auth = "in"; carry(got, waited); say(...said("again", got, waited)); render(); renderTable(); return; }
+        if (S.lostAs === got) { const waited = Object.keys(S.waiting || {}).length; S.lostAs = null; S.waiting = null; S.auth = "in"; carry(got, waited); say(...said("again", got, waited)); render(); renderTable(); return; }
         if (S.goneAs === got) S.goneAs = null;
         decide(S); if (S.auth === "in" && S.account === got && !S.expect) S.why = "new";
         if (S.auth === "in") say(`Signed in to GitHub as ${got}`, "Kept in your IDE's password store.");
@@ -1696,15 +1701,15 @@ document.getElementById("ide").addEventListener("click", e => {
       // the new account reads the repository first: a 404 leaves you where you were, with the host's words
       setTimeout(() => { S.switching = null;
         if (!sees(S, login)) { say(...said("blind", login)); render(); return; }
-        if (S.mode === "review") { const n = viewedCount(); S.revAs = login; S.waiting = null; S.lostAs = null; S.lostBy = null; if (["code", "mismatch"].includes(S.auth)) S.auth = "in"; REMEMBERED[S.origin] = login; decide(S); carry(login, n); }
+        if (S.mode === "review") { const n = viewedCount(); S.revAs = login; S.waiting = null; S.lostAs = null; if (["code", "mismatch"].includes(S.auth)) S.auth = "in"; REMEMBERED[S.origin] = login; decide(S); carry(login, n); }
         else { REMEMBERED[S.origin] = login; S.goneAs = null; decide(S); S.justAs = Date.now(); setTimeout(render, 3100); }
         render(); renderTable(); }, 800);
       return; }
     // Review Lens signs out only its own sign-in, in every repository; gh's sign-in for the same login takes over
     case "signout": { S.pop = null; const out = acctLogin();
+      if (saidWaits(out)) break;
       S.tokens = S.tokens.filter(t => !(t.login === out && ["Signed in with Review Lens", "Token you pasted"].includes(t.via)));
       if (S.tokens.some(t => t.login === out)) { say(...said("handover", out)); break; }
-      if (S.mode === "review") { loseAccount(out, "you"); say(...said("signout-review", out)); break; }
       if (REMEMBERED[S.origin] === out) delete REMEMBERED[S.origin];
       decide(S); S.panel = "list"; say(...said("signout", out)); break; }
     case "noop": break;
@@ -1857,7 +1862,7 @@ const ACCOUNT_EVENTS = [
   ["…and that account can't see the repository", "Stays as you were, with GitHub's 404", "Stays as you were, with GitHub's 404", "1, nothing changes"],
   ["Review Lens's sign-in ends, gh holds the same account", "Nothing changes; a note says gh's sign-in is used", "Nothing changes; a note says gh's sign-in is used", "0"],
   ["It's signed out elsewhere, and nothing else holds it", "Card: sign in again, or use another account here", "Keeps going: read, tick, draft; ticks wait; the account row and Submit ask", "1, when you send"],
-  ["You sign out of Review Lens here", "gh's same account takes over, else this repository forgets it", "gh's same account takes over, else ticks wait as above", "0 or 1"],
+  ["You sign out of Review Lens here", "gh's same account takes over, else this repository forgets it", "Not offered: exit the review first, in this window or another", "0 or 1"],
   ["gh auth switch, or an IDE restart", "Nothing changes: gh is asked for that account by name (gh 2.40+)", "Nothing changes", "0"],
   ["Back again (A, B, A)", "Lists as A", "A's own GitHub ticks, plus what B carried", "1 each"],
 ];
@@ -1868,7 +1873,6 @@ function said(kind, login, n) {
     // the host's own words, whatever they are (a 404, no token, no answer): nothing moved
     blind: [`Not switched to ${login}`, `GitHub answered 404 for ${login}. Still reviewing as ${acctLogin()}.`],
     again: [`Signed in to GitHub as ${login}`, n ? `The review goes on: ${plural(n, "tick that waited is", "ticks that waited are")} being sent.` : "The review goes on."],
-    "signout-review": [`Signed out of Review Lens as ${login}`, gl() ? "The review keeps going; ticks stay on this laptop." : "The review keeps going: ticks wait until you sign in again or pick another account in the account row."],
     signout: [`Signed out of Review Lens as ${login}`, "In every repository. This one picks its account again."],
     handover: [`Review Lens's sign-in for ${login} is gone`, `gh is signed in as ${login} too, so nothing else changes.`],
     gone: [`${login} isn't signed in any more`, S.mode !== "review" ? "Sign in again, or use another account here." : gl() ? "Keep reading and ticking: ticks stay on this laptop. The account row signs you in again." :
@@ -1908,10 +1912,11 @@ document.getElementById("opt-gone").addEventListener("click", () => {
   const mine = S.tokens.filter(t => t.login === out), drop = mine.find(t => SOURCE[t.via] === "Review Lens") || mine[0];
   S.tokens = S.tokens.filter(t => t !== drop);
   if (S.tokens.some(t => t.login === out)) say(...said("handover", out));
-  else { if (S.mode === "review") loseAccount(out, "elsewhere"); else { REMEMBERED[S.origin] = out; decide(S); } say(...said("gone", out)); }
+  else { if (S.mode === "review") S.lostAs = out; else { REMEMBERED[S.origin] = out; decide(S); } say(...said("gone", out)); }
   render(); renderTable();
 });
 document.getElementById("opt-fork").addEventListener("change", pickOrigin);
+document.getElementById("opt-otherwin").addEventListener("change", () => { S.tool = "review"; render(); });
 document.getElementById("opt-reload").addEventListener("click", () => { if (S.mode === "review") say("Couldn't load the review again", "Your account changed, and reading the review failed: git didn't answer in 30 s. It loads again when your next step ends.", null, "err"); else say("Start the review of #148 first", "This happens when the account changes during one."); render(); });
 document.getElementById("opt-limited").addEventListener("click", () => { glOn(); S.limited = true; if (S.mode !== "review") S.tool = "review"; render(); setTimeout(() => { S.limited = false; render(); }, 3500); });
 const toFinish = () => { if (S.mode === "review") { S.pop = "submit"; S.popAt = S.tabs.length ? "bar" : "panel"; if (S.popAt === "panel") S.tool = "review"; } else say("Start the review of !148 first", "Then open Finish review."); };
