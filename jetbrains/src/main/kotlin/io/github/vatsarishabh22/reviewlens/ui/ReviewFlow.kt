@@ -85,9 +85,14 @@ fun beginReview(
         refreshViews(project)
         ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate(null)
         if (wasActive || !CommentInlays.of(project).openWaiting()) service.nextUnreviewed(null)?.let { openChange(project, it) }
-        if (!wasActive) notify(project, "Reviewing ${review.target.label}",
-            if (review.stashMessage != null) "Your changes on ${review.originalRef} are parked. Exit review brings them back."
-            else "Read-only. Exit review takes you back to ${review.originalRef}.", NotificationType.INFORMATION, ActionManager.getInstance().getAction("ReviewLens.Exit"))
+        if (wasActive) return@background
+        // left signed out and now back on the scope it had: that all of it is back is the news
+        val back = service.leftSignedOut == review.target.key to range
+        service.leftSignedOut = null
+        notify(project, if (back) "Picked up where you left off" else "Reviewing ${review.target.label}",
+            (if (back) "Your viewed files, comments, summary and picked commits are back. " else "") +
+                if (review.stashMessage != null) "Your changes on ${review.originalRef} are parked. Exit review brings them back."
+                else "Read-only. Exit review takes you back to ${review.originalRef}.", NotificationType.INFORMATION, ActionManager.getInstance().getAction(EXIT_REVIEW))
     }
 }
 
@@ -143,13 +148,13 @@ fun switchAccount(project: Project, git: GitClient, login: String, from: String?
             { ReviewTargets(git, { ReviewHosts.pickAs(git, login).also { pick = it } }, remember = { _, _ -> }).list().also { listing = it }.refusal(login)
                 ?: service.meta?.takeIf { reviewing }?.let { meta -> pick?.host?.let { seesReview(git, it, meta.target, listing?.listed, login) } } },
             { service.carry(claim, git, listing!!.heads) },
-            { ReviewHosts.switchTo(git, pick!!, since) },
+            { ReviewHosts.switchTo(git, pick!!, since); if (reviewing) service.switched() },
             // switched once written: a load that fails after it is said on its own, the review going on as the new account
             { if (reviewing) runCatching { service.reload(claim) }.onFailure { reloaded = it } })
         refused to listing
     }, current = { true }, failed = { service.busy.release(claim); done(null) }, inReview = reviewing) { (refused, listing) -> // in a review, said as its refusals are
         service.busy.release(claim)
-        refused?.let { notifyInReview(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
+        refused?.let { notifyInReview(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.takeIf { service.lost == null }?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
         reloaded?.let { notifyInReview(project, "Reviewing as $login", "The review couldn't be loaded again: ${it.message.orEmpty().trimEnd('.')}. Exit and resume it to load it as $login.", NotificationType.WARNING) }
         done(listing.takeIf { refused == null })
     }
@@ -197,6 +202,7 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
     service.busy.hand(claim, ReviewService.Ending.EXITING)
     closeFinishReview(project) // once handed on: while it posts, the popup stays
     val meta = service.meta
+    val out = service.lost
     // ticks on functions this scope no longer changes go now (kept across re-scopes until Exit); unknown until searched.
     // A failed save loses only those ticks, never the exit
     runCatching { project.serviceIfCreated<ImpactService>()?.functions()?.let { keys -> service.update { it.keepChecked(keys) } } }
@@ -207,7 +213,8 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
         service.busy.release(claim)
         refreshViews(project)
         CommentInlays.of(project).letGo() // saves the comment being typed, before what was kept is said
-        val kept = keptText(meta?.drafts.orEmpty(), unfinished = runCatching { meta?.let { ReviewMeta.load(git, it.target.key) }?.typing }.getOrNull().orEmpty().size)
+        if (out != null) service.leftSignedOut = meta?.let { it.target.key to it.range }
+        val drafts = keptText(meta?.drafts.orEmpty(), unfinished = runCatching { meta?.let { ReviewMeta.load(git, it.target.key) }?.typing }.getOrNull().orEmpty().size)
         NotificationsManager.getNotificationsManager().getNotificationsOfType(Notification::class.java, project)
             .filter(::endsWithReview).forEach(Notification::expire)
         val title = finished?.let { "Finished ${it.ref}" } ?: "Back on $branch"
@@ -217,9 +224,11 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
             notify(project, "Changed during the review", "$files changed while you reviewed (the IDE rewrites its settings). Kept in the stash \"$stash\", not applied.", NotificationType.WARNING)
         }
         var told = false
-        fun say(nextPr: ListedTarget?) {
+        // [works]: whether the list knows the account this review was signed out of works again; null when it can't say
+        fun say(nextPr: ListedTarget?, works: Boolean? = null) {
             if (told) return
             told = true
+            val kept = drafts + if (out == null || finished != null) "" else " " + keptReview(meta?.target?.ref ?: "this one", out.login, works)
             val next = listOfNotNull(nextPr?.let { nextAction(project, it) }).toTypedArray()
             when (exited.restored) {
                 Restored.RESTORED -> notify(project, title, "${lead}Your parked changes are restored.$kept", NotificationType.INFORMATION, *next)
@@ -229,22 +238,30 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
             }
         }
         val toolWindow = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)
-        if (finished == null || toolWindow == null || exited.restored == Restored.KEPT_IN_STASH) {
-            if (finished != null) toolWindow?.activate(null) // a finish brings the PR list forward whatever it says
+        val toList = finished != null || out != null // a finish, or a review left to sign in, brings the PR list forward
+        if (!toList || toolWindow == null || exited.restored == Restored.KEPT_IN_STASH) {
+            if (toList) toolWindow?.activate(null) // whatever it says
             return@background say(null)
         }
-        // a finish brings the PR list forward and says it once the list ending the review loads is in (about a second),
-        // so a stacked PR's next one comes from today's list, even after a restart that never showed it; a list that
-        // fails or is slower than NEXT_WAIT_MS gives the balloon without the link, never no balloon
+        // said once the list ending the review loads is in (about a second), so a stacked PR's next one comes from today's
+        // list, even after a restart that never showed it, and it knows whether you are signed in again; a list that
+        // fails or is slower than NEXT_WAIT_MS gives the balloon without them, never no balloon
         Timer(NEXT_WAIT_MS) { say(null) }.apply { isRepeats = false }.start()
         toolWindow.activate {
             val panel = ReviewPanel.of(project) ?: return@activate say(null)
-            panel.whenListed { listed -> say(if (listed) panel.nextInStackAfter(finished.key) else null) }
+            panel.whenListed { listed -> if (listed) say(finished?.let { panel.nextInStackAfter(it.key) }, out?.let { panel.worksAs(it.login) }) else say(null) }
         }
     }
 }
 
-/** How long a Finish balloon waits for the list before it is said without "Review #n next →". */
+/** What Exit says of a review [ref] left signed out of [login]: whether that account [works] again, null when nobody could say. */
+internal fun keptReview(ref: String, login: String, works: Boolean?): String = "Your review of $ref is kept" + when (works) {
+    false -> ": sign in as $login to continue it."
+    true -> ": open it to continue."
+    null -> "."
+}
+
+/** How long that balloon waits for the list before it is said without "Review #n next →". */
 private const val NEXT_WAIT_MS = 5_000
 
 /** "Review #n next →" in a Finish balloon: PR [number]'s detail; a click from the log once another review began does nothing. */

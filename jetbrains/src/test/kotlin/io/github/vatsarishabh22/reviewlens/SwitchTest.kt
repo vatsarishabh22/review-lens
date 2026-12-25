@@ -89,9 +89,16 @@ class SwitchTest {
     }
 
     @Test
-    fun `an account in use not signed in offers signing in again only where the review lost it, with no sign-out line but its own, in every combination`() {
-        // the review lost it: the first line signs in again (the menu's only way to it); anywhere else it is only said
-        assertEquals("✓ x not signed in · sign in again", MenuText.plain(AccountRow.menuItems(InUse("gitlab.com", "x", null, emptyList(), false), lost = true).first().text))
+    fun `an account in use not signed in is signed out only where the review lost it, with the way out, and no sign-out line but its own, in every combination`() {
+        // the review lost it: signing in is for the list, so the menu exits; anywhere else it is only said
+        val z = HeldAccount("z", listOf("gh")); fun own(login: String) = HeldAccount(login, listOf("Review Lens"))
+        fun lost(vararg held: HeldAccount) = InUse("gitlab.com", "x", null, held.toList(), false).let { u -> AccountRow.menuItems(u, lost = true, signOutWaits = "exit this review first").joinToString(" / ") { MenuText.plain(it.text) + (if (it.enabled) "" else " [off]") + if (it.exit) " [exit]" else "" } + " | " + AccountRow.menuNote(u, true, true) }
+        assertEquals(listOf("✓ x · signed out [off] / Exit and sign in as x [exit] | Keep reviewing. Nothing is sent until you sign in.",
+            "✓ x · signed out [off] / z from gh / Exit and sign in as x [exit] | Switching keeps this review: files viewed at today's version go with the new account, and drafts post as it",
+            "✓ x · signed out in this review [off] / Exit and continue as x [exit] / Sign out of Review Lens as x · exit this review first [off] | x is signed in again, but this review started before that. Exit to continue.",
+            "✓ x · signed out [off] / Exit and sign in as x [exit] | Keep reviewing. Nothing is sent until you sign in.").joinToString("\n"),
+            listOf(lost(), lost(z), lost(own("X")), lost(HeldAccount("x", listOf("gh")))).joinToString("\n"))
+        assertEquals("no note outside a review", null, AccountRow.menuNote(InUse("gitlab.com", "x", null, emptyList()), false, false))
         val table = listOf(true, false).flatMap { signedIn -> listOf(true, false).flatMap { holds -> listOf(null, "gh", "glab").map { cli ->
             val held = (if (holds) listOf(HeldAccount("x", listOf("gh"))) else emptyList()) + HeldAccount("z", listOf("glab"))
             "signedIn=$signedIn holds=$holds cli=$cli | " + AccountRow.menuItems(InUse("gitlab.com", "x", cli, held, signedIn)).joinToString(" / ") { MenuText.plain(it.text) + if (it.enabled) "" else " [off]" }

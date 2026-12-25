@@ -54,8 +54,6 @@ class SignInCard(
     private var unit = ReviewUnit.PR
     /** Whether the card shows the offer, not a code or how a sign-in ended: only the offer names the repository. */
     private var atOffer = false
-    /** Opened straight at the code ([signInAs], in a review): Cancel hides it, as there is no offer behind it. */
-    private var direct = false
     /** What the card shows: the ask for a code (its code is dropped when the card moves on), or a [Wait]; null for neither. */
     private val waiting = AtomicReference<Any?>(null)
     /** This card's latest sign-in, shown or not: a new one, or Cancel, ends it. EDT only. */
@@ -82,18 +80,8 @@ class SignInCard(
         }
         waiting.set(null) // stops showing a sign-in, never ends it
         this.server = server; this.account = account; this.unit = unit; this.remembered = remembered; this.repository = repository; this.other = other
-        direct = false
         isVisible = server != null
         if (server != null) showOffer()
-    }
-
-    /** Straight to the code for signing in as [login] on [server]: the review's lost sign-in (prototype: authCard), from the row or Finish. */
-    fun signInAs(server: String, login: String, unit: ReviewUnit, repository: String?) {
-        stop()
-        this.server = server; this.account = null; this.unit = unit; this.remembered = login; this.repository = repository; this.other = null
-        direct = true
-        isVisible = true
-        begin()
     }
 
     private val flow get() = server?.let(signIn)
@@ -103,13 +91,12 @@ class SignInCard(
         atOffer = true
         val below = "Without signing in, the panel lists this repository's branches to review."
         // one card for an account with no sign-in, wherever it shows (prototype: lostCard): Review Lens's own whose pair is
-        // gone says why and offers Sign out, which forgets the token, not the repository's account; the repository's account
+        // gone offers Sign out, which forgets the token, not the repository's account; the repository's account
         // with no sign-in offers another held beside it. A sign-in as another leaves it; only a switch moves on
         val ended = account
         val login = ended ?: remembered
-        if (login != null) return show(card(bold("$login isn't signed in"),
-            fine("You review ${repository ?: "this repository"} as $login. " + if (ended != null) "$hostName no longer takes Review Lens's token for it: revoked on $server, or unused for 6 months."
-                else "It was signed out in another window, or its sign-in ended."),
+        if (login != null) return show(card(bold("$login is signed out"),
+            fine("You review ${repository ?: "this repository"} as $login. Sign in again to see its ${unit.noun}s."),
             vgap(5), buttons(primary("Sign in again as $login") { begin() },
                 if (ended != null) JButton("Sign out of $ended").apply { isOpaque = false; addActionListener { onSignOut(server!!, ended) } }
                 else other?.let { o -> JButton("Use $o here").apply { isOpaque = false; addActionListener { onUse(o) } } })), below)
@@ -206,7 +193,7 @@ class SignInCard(
     /** Ends this card's sign-in, shown or not (Cancel, or a new one); its thread notices within a quarter second. */
     fun stop() { latest?.cancelled = true; latest = null; waiting.set(null) }
 
-    private fun cancelButton() = JButton("Cancel").apply { isOpaque = false; addActionListener { stop(); if (direct) offer(null, null, unit) else showOffer() } }
+    private fun cancelButton() = JButton("Cancel").apply { isOpaque = false; addActionListener { stop(); showOffer() } }
     private fun primary(text: String, act: () -> Unit) = JButton(text).apply { putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true); isOpaque = false; addActionListener { act() } }
     private fun bold(text: String) = wrappingText(text, JBFont.label().asBold())
     private fun fine(text: String) = wrappingText(text, JBFont.small()).apply { foreground = ReviewColors.muted }

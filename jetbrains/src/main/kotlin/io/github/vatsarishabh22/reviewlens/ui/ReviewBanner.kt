@@ -137,6 +137,7 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
      * fetches the PR again, so commits pushed after the review started show up (and move the checkout to the new head).
      */
     private fun scopeMenu(project: Project, meta: ReviewMeta, anchor: JComponent, fetch: Boolean = false) {
+        if (fetch && refusedSignedOut(project, { "Can't check for new commits: $it is signed out" }, "Exit and sign in, then try again.")) return
         val service = ReviewService.of(project)
         val git = service.git ?: return
         val head = service.active?.head ?: return

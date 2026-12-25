@@ -89,7 +89,7 @@ private sealed interface RemarkRow {
  * The review in progress: title, viewed progress, and the changed files grouped by folder (or the whole project
  * with the changed files marked, or every comment on the PR). Clicking a badge marks the file viewed; clicking the row opens it.
  */
-class ChangedFilesView(private val project: Project, parent: Disposable, signIn: SignInCard) : JPanel(BorderLayout()) {
+class ChangedFilesView(private val project: Project, parent: Disposable) : JPanel(BorderLayout()) {
 
     private val service = ReviewService.of(project)
     private val title = wrappingText("", JBFont.label().asBold())
@@ -138,7 +138,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable, signIn:
             }
         }.apply { isOpaque = false; border = JBUI.Borders.empty(6, 12, 0, 12) }
         val counts = JPanel(BorderLayout()).apply { isOpaque = false; add(viewedText, BorderLayout.WEST); add(syncText, BorderLayout.EAST) }
-        val head = stack(title, vgap(8), strip, vgap(6), counts, signIn, vgap(8), ends, vgap(8), toggle).apply {
+        val head = stack(title, vgap(8), strip, vgap(6), counts, vgap(8), ends, vgap(8), toggle).apply {
             border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(ReviewColors.line), JBUI.Borders.empty(6, 12, 6, 12))
         }
         add(head, BorderLayout.NORTH)
@@ -283,7 +283,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable, signIn:
         }
         val pr = service.meta?.target?.reviewable == true
         remarkNote.text = when {
-            pr && HostThreads.of(project).threads == null -> "Couldn't load comments from ${service.hostName} · showing only yours"
+            pr && HostThreads.of(project).threads == null -> service.lost?.let { "${it.login} is signed out · showing only yours" } ?: "Couldn't load comments from ${service.hostName} · showing only yours"
             remarkModel.isEmpty -> "Nothing here."
             else -> ""
         }

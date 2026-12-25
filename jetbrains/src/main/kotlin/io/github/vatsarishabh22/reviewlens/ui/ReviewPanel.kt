@@ -36,14 +36,12 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     private val service = ReviewService.of(project)
     private val cards = JPanel(CardLayout())
-    private val accountRow = AccountRow(::signOut, ::use, ::signInHere, { service.isActive },
+    private val accountRow = AccountRow(::signOut, ::use, { exitReview(project) }, { service.isActive },
         { server, login -> ReviewService.signOutWaits(project, server, login)?.let { waitLine(it.opening, it.elsewhere()) } }) { service.lost != null }
     private val listCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::storedAs, onFailed = { t, w -> signInFailed(project, t, w) })
-    /** The sign-in inside a review whose sign-in is lost (prototype: authCard): the code, never the offer. */
-    private val reviewCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::storedAs, onFailed = { t, w -> signInFailed(project, t, w) })
     private val list = PrListView(::openDetail, ::loadList, ::listFrom, listCard)
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
-    private val files = ChangedFilesView(project, this, reviewCard)
+    private val files = ChangedFilesView(project, this)
     private var git: GitClient? = null
     private var progress: Map<String, ReviewProgress> = emptyMap()
     private var listing: Listing? = null
@@ -74,11 +72,9 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             // a review has no list read: who it goes as, from its pick, read again after every load (a sign-in lost or back, a switch)
             if (wasActive != true || service.loads != loadsSeen) showReviewer()
             loadsSeen = service.loads
-            if (service.lost == null && reviewCard.isVisible) reviewCard.offer(null, null, unit())
             files.refresh()
             show(FILES)
         } else if (wasActive != false) { // first paint, or the review just ended: back to a fresh list
-            reviewCard.offer(null, null, unit()) // hidden with the review; a sign-in under way goes on (spec step 2)
             show(LIST)
             loadList()
         } else detail.busyChanged()
@@ -105,10 +101,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         notify(project, "Review Lens's sign-in for ${u.login} is gone", "${u.cli} is signed in as ${u.login} too, so nothing else changes.")
     }
 
-    /** "Sign in again as <login>" from the row or Finish: inside the review, else the list's card, straight at the code. */
-    fun signInHere(inUse: InUse) {
-        (if (service.isActive) reviewCard else listCard).signInAs(inUse.server, inUse.login, service.meta?.target?.unit ?: unit(), service.meta?.target?.repo ?: listing?.listed)
-    }
+    /** Whether the last listing knows [login] works here ([Listing.worksAs]); null when it can't say. */
+    fun worksAs(login: String): Boolean? = listing?.worksAs(login)
 
     /** How many reads of who reviews were started (EDT only): [showReviewer] keeps the newest's answer. */
     private var reviewerReads = 0
@@ -135,8 +129,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun gitHere(): GitClient? = git ?: service.git
 
     /**
-     * Review Lens signed in as [login] (spec/gitlab.md, Signing in): a review whose sign-in was lost as it loads again and
-     * sends what waited; else listed again as that account. A stand-in for it is said again after its next end ([Handover]).
+     * Review Lens signed in as [login] (spec/gitlab.md, Signing in), from the list, though a review may have begun since: one
+     * going as it loads again; else listed again as that account. A stand-in for it is said again after its next end ([Handover]).
      */
     private fun signedIn(server: String, login: String, title: String) {
         // what the load found, never what the click assumed: a Finish may have ended the review while it waited
@@ -343,7 +337,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             else -> window?.let { "Exit the review in $it first, or switch it to another account in \"Reviewing as\"." } ?: "Exit this review first."
         }
 
-        /** Signing in again's second line, from what the load found: the review going on (and its waited ticks sent), else kept. */
+        /** Signing in's second line, from what the load found: the review going on (and its waited ticks sent), else kept. */
         internal fun signedInLine(reviewing: Boolean, lost: Boolean, waited: Int): String = when {
             !reviewing || lost -> "Kept in your IDE's password store."
             waited == 0 -> "The review goes on."

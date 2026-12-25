@@ -240,6 +240,7 @@ class CommentInlays(private val project: Project) : Disposable {
         val body = open.text.text.trim()
         if (body.isEmpty()) return
         if (gone(open)) return copy(open)
+        if (open.posted != null && notSent()) return // the box stays, its text in it
         box = null
         val comments = ReviewDrafts.of(project)
         if (open.posted != null) {
@@ -461,7 +462,8 @@ class CommentInlays(private val project: Project) : Disposable {
             add(JBLabel(question).apply { foreground = ReviewColors.warn; font = JBFont.small() }, BorderLayout.WEST)
             add(row(ActionLink("Cancel") { confirming = null; editors().forEach(::render) }, ActionLink("Delete") {
                 confirming = null
-                HostThreads.of(project).delete(comment) { refused(it, "Couldn't delete the comment") }
+                if (notSent()) editors().forEach(::render) // no write to redraw it: the question goes
+                else HostThreads.of(project).delete(comment) { refused(it, "Couldn't delete the comment") }
             }, gap = 12).apply { components.filterIsInstance<ActionLink>().forEach { it.font = JBFont.small() } }, BorderLayout.EAST)
         }
     }
@@ -471,9 +473,12 @@ class CommentInlays(private val project: Project) : Disposable {
         HostThreads.of(project).pending[thread.id]?.let { return mutedLabel(it) }
         val resolve = !thread.resolved
         if (if (resolve) !thread.canResolve else !thread.canUnresolve) return null
-        return ActionLink(if (resolve) "Resolve" else "Unresolve") { HostThreads.of(project).resolve(thread, resolve) { refused(it, if (resolve) "Couldn't resolve the thread" else "Couldn't reopen the thread") } }
+        return ActionLink(if (resolve) "Resolve" else "Unresolve") { if (!notSent()) HostThreads.of(project).resolve(thread, resolve) { refused(it, if (resolve) "Couldn't resolve the thread" else "Couldn't reopen the thread") } }
             .apply { toolTipText = if (resolve) "Resolves the conversation on $host now" else "Reopens the conversation on $host now" }
     }
+
+    /** Resolving a thread or changing a posted comment while the review is signed out: said, nothing asked. */
+    private fun notSent() = refusedSignedOut(project, { "Not sent: $it is signed out" }, "Nothing changed on $host. Exit and sign in, then try again.")
 
     private fun refused(error: Throwable, title: String) = notifyInReview(project, title, error.message ?: "$host didn't answer", NotificationType.WARNING)
 

@@ -6,7 +6,6 @@ import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
-import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.DocumentAdapter
@@ -138,18 +137,18 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         val idle = service.ending == null
         val busy = greyedBy(service.ending, "Finish review")
         val posting = service.ending == ReviewService.Ending.POSTING
+        // signed out: a verdict has nobody to go as (prototype: submitPop); Mark as reviewed posts nothing, so goes on
+        val signedOut = service.lost?.takeIf { v != null }
         // a review started on the host's website is adopted, and a held one is said in place of "will be posted"
-        val said = finishWords(v, outbox, slot?.started ?: 0, slot?.held(outbox, scopeEnd), waiting, viewed, service.changes.size, host)
+        val said = finishWords(v, outbox, slot?.started ?: 0, signedOut?.let { "${it.login} is signed out, so this can't be submitted yet. Your comments and summary are kept." } ?: slot?.held(outbox, scopeEnd), waiting, viewed, service.changes.size, host)
         choices.forEach { (c, radio) ->
             radio.toolTipText = choiceLock(c, markLocked, slot) ?: busy // why it is greyed, on hover
             radio.isEnabled = radio.toolTipText == null
         }
-        // the review's sign-in is lost: Submit asks for it (prototype: submitPop); Mark as reviewed posts nothing, so goes on
-        val signIn = service.lost?.takeIf { v != null }
-        val blocker = submitBlocker(v, markLocked, slot, checked, summary.text, outbox, scopeEnd, host).takeIf { signIn == null }
+        val blocker = submitBlocker(v, markLocked, slot, checked, summary.text, outbox, scopeEnd, host).takeIf { signedOut == null }
         submit.isEnabled = blocker == null && idle
         submit.toolTipText = blocker ?: busy // a greyed-out Submit says why on hover
-        submit.text = if (posting) ReviewService.Ending.POSTING.busy else signIn?.let { "Sign in as ${it.login} to submit" } ?: said.submit
+        submit.text = if (posting) ReviewService.Ending.POSTING.busy else if (signedOut != null) "Exit to sign in" else said.submit
         submit.icon = if (posting) AnimatedIcon.Default.INSTANCE else null
         cancel.isEnabled = !posting
         // marked as reviewed posts nothing, so a summary has nowhere to go; a sign-in's load starts by itself, so it never takes the box typed in
@@ -157,7 +156,7 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         keep.text = said.keep.orEmpty()
         keep.isVisible = said.keep != null
         fineprint.text = said.fineprint
-        check.isVisible = checked != true
+        check.isVisible = checked != true && service.lost == null
         if (checked == false) { check.text = "Couldn't check $host for new comments. Your review goes as it is."; check.icon = null; check.foreground = ReviewColors.warn }
         notes.removeAll()
         if (checked != null) replyNotes(service.meta?.drafts.orEmpty(), threads.threads, host).forEach { note ->
@@ -168,11 +167,8 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         popup?.pack(false, true) // the notes and the drafts warning come and go
     }
     submit.addActionListener {
-        // the sign-in card is in the Review panel: brought forward, as the popup closes
-        service.lost?.takeIf { verdict() != null }?.let { lost ->
-            popup?.cancel()
-            return@addActionListener ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate { ReviewPanel.of(project)?.signInHere(lost) } ?: Unit
-        }
+        // signing in is for the list: the review exits, this popup with it, its summary kept
+        if (service.lost != null && verdict() != null) return@addActionListener exitReview(project)
         refused.isVisible = false
         finishReview(project, summary.text.trim(), verdict()) { reason ->
             // the host said no: say why here, where the click was; the comments are still drafts

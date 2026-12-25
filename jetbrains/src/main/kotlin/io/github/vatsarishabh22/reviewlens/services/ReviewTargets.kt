@@ -43,6 +43,9 @@ data class Listing(
     /** Whether the card offers signing in as [login]: the repository's account isn't signed in (after a Sign out, it is forgotten here). */
     fun cardFor(login: String): Boolean = signIn != null && (account ?: remembered).equals(login, ignoreCase = true)
 
+    /** Whether this list knows [login] works here: listed as it (true), or its card shows (false); null when it can't say. */
+    fun worksAs(login: String): Boolean? = if (cardFor(login)) false else true.takeIf { row?.let { it.signedIn && it.login.equals(login, ignoreCase = true) } == true }
+
     /** The tool whose own sign-in of [login] this list was read through, so it goes on after Review Lens's Sign out; null otherwise. */
     fun goesOnAs(login: String): String? = row?.takeIf { it.signedIn && it.cli != null && it.login.equals(login, ignoreCase = true) }?.cli
 

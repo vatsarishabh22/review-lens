@@ -131,6 +131,12 @@ class LostSignInTest {
     }
 
     @Test
+    fun `a list says whether an account works here, or that it can't tell`() {
+        fun l(card: String?, login: String, signedIn: Boolean) = io.github.vatsarishabh22.reviewlens.services.Listing(emptyList(), true, "GitHub", signIn = card, inUse = me.copy(login = login, signedIn = signedIn), host = sameHost, remembered = login)
+        assertEquals(listOf(false, true, null, null), listOf(l("github.com", "me", false), l(null, "ME", true), l(null, "me", false), l(null, "other", true)).map { it.worksAs("me") })
+    }
+
+    @Test
     fun `the list draws the row or the sign-in card, never both`() {
         // and no row with no host: a server Review Lens can't sign in to, a CLI that didn't answer (the list's words say why)
         fun row(card: String?, hosted: Boolean) = io.github.vatsarishabh22.reviewlens.services.Listing(emptyList(), true, "GitHub", signIn = card, inUse = me, host = sameHost.takeIf { hosted }).row?.login
@@ -143,12 +149,12 @@ class LostSignInTest {
     }
 
     @Test
-    fun `the row says the account isn't signed in only when the review lost it, and names it otherwise`() {
+    fun `the row says the account is signed out only when the review lost it, and names it otherwise`() {
         for (reviewing in listOf(true, false)) {
             // lost only in a review whose sign-in is lost; a branch review with nothing signed in is no loss
             val row = AccountRow({ _, _ -> }, {}, {}, { true }, { _, _ -> null }) { reviewing }
             row.show(me)
-            assertEquals(if (reviewing) "me isn't signed in · choose" else "Reviewing as me", row.accessibleContext.accessibleName)
+            assertEquals(if (reviewing) "me is signed out" else "Reviewing as me", row.accessibleContext.accessibleName)
             row.show(me.copy(signedIn = true))
             assertEquals("Reviewing as me", row.accessibleContext.accessibleName)
         }
@@ -180,9 +186,10 @@ class LostSignInTest {
     fun `the notices after a sign-in change say what the load found, a review a Finish ended included`() {
         assertEquals(listOf("gh is signed in as me too, so nothing else changes.", "In every repository. This one picks its account again."),
             listOf("gh", null).map { io.github.vatsarishabh22.reviewlens.ui.ReviewPanel.signedOutLines("me", it).second })
-        // a merge request's ticks never go to GitLab: nothing waits, so nothing says it does
-        assertEquals(listOf("Keep reading and ticking: ticks wait. The account row asks when you want to send.", "Keep reading and ticking: ticks stay on this laptop. The account row signs you in again."),
-            listOf(true, false).map(ReviewService::lostLine))
+        assertEquals(listOf("Keep reviewing: your work is kept on this laptop, but nothing is sent to GitLab. To continue, switch account at the top of the Review panel, or exit and sign in.",
+            "Keep reviewing: your work is kept on this laptop, but nothing is sent to GitLab. Exit and sign in to continue."), listOf(true, false).map { ReviewService.signedOutLine("GitLab", it) })
+        assertEquals(listOf("Your review of !5 is kept: sign in as me to continue it.", "Your review of !5 is kept: open it to continue.", "Your review of !5 is kept."),
+            listOf(false, true, null).map { io.github.vatsarishabh22.reviewlens.ui.keptReview("!5", "me", it) })
         val inLines = listOf(true, false).flatMap { reviewing -> listOf(false, true).flatMap { lost -> listOf(0, 1, 2).map { w ->
             "${if (reviewing) "review" else "no review"}, ${if (lost) "lost" else "going"}, $w -> ${io.github.vatsarishabh22.reviewlens.ui.ReviewPanel.signedInLine(reviewing, lost, w)}" } } }
         assertEquals(listOf("review, going, 0 -> The review goes on.", "review, going, 1 -> The review goes on: 1 tick that waited is being sent.",
@@ -277,12 +284,12 @@ class LostSignInTest {
             rows.map { (k, v) -> "$k -> ${ReviewService.runsLoad(v.first, v.second, v.third)}" })
     }
     @Test
-    fun `a tick that waits for a lost account asks once whether it works again, never while an ask is out`() {
+    fun `a tick that waits asks once whether the account works again, never while an ask is out nor signed out`() {
         val lostMe = InUse("github.com", "me", "gh", emptyList(), signedIn = false)
         val tick = mapOf("a.kt" to true)
         val rows = mapOf("lost, a tick" to Triple(lostMe, tick, false), "lost, an ask out" to Triple(lostMe, tick, true),
             "lost, nothing sendable (a merge request)" to Triple(lostMe, emptyMap(), false), "signed in" to Triple(null, tick, false))
-        assertEquals(listOf("lost, a tick -> true", "lost, an ask out -> false", "lost, nothing sendable (a merge request) -> false", "signed in -> false"),
+        assertEquals(listOf("lost, a tick -> false", "lost, an ask out -> false", "lost, nothing sendable (a merge request) -> false", "signed in -> false"),
             rows.map { (k, v) -> "$k -> ${ReviewService.asksIfBack(v.first, v.second, v.third)}" })
         // a held pick the host refused (a load that ended on a 401) asks the same way, signed in or not
         assertEquals("refused, a tick -> true, refused, an ask out -> false",
