@@ -22,7 +22,8 @@ class ReviewDrafts(private val project: Project) : Disposable {
     @Volatile private var typed: Pair<String, String>? = null
 
     /** The summary of review [key]: what its box held last, else what is saved. */
-    fun summary(key: String): String = typed?.takeIf { it.first == key }?.second ?: review.git?.let { ReviewMeta.load(it, key) }?.summary.orEmpty()
+    fun summary(key: String): String = typed?.takeIf { it.first == key }?.second
+        ?: runCatching { review.git?.let { ReviewMeta.load(it, key) }?.summary }.onFailure { thisLogger().warn("Finish summary not read", it) }.getOrNull().orEmpty()
 
     fun typeSummary(key: String, text: String) { typed = key to text }
 
@@ -73,6 +74,7 @@ class ReviewDrafts(private val project: Project) : Disposable {
         val number = meta.target.prNumber ?: error("Only a ${ReviewHosts.unitOf(review.git).noun} can be reviewed on its host")
         val sending = outbox()
         val host = review.callHost()
+        review.update { it } // a file that can't be saved fails here: once posted, the drafts it still holds would post again
         (host.finish ?: throw CliException("${host.name} takes no review here")).submitReview(number, meta.range.to, summary, verdict, sending.comments, sending.replies)
         val sent = (sending.comments + sending.replies).toSet()
         typed = null // posted: the box closing after this saves nothing back

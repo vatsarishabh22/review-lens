@@ -1938,6 +1938,23 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("the next Start's box", "", inFinish { box, _ -> box.text })
     }
 
+    fun `test a review whose file can't be read or written posts nothing, however often Submit is clicked, and its Finish box still opens`() {
+        loadWorking(); finishTakes = true
+        val file = git.gitDir.resolve("review-lens/${target.key}.json"); val good = Files.readString(file); val dir = file.parent.toFile()
+        fun submitTwice(): String {
+            val refused = java.util.concurrent.atomic.AtomicInteger()
+            repeat(2) { io.github.vatsarishabh22.reviewlens.ui.finishReview(project, "looks good", Verdict.COMMENT) { refused.incrementAndGet() }; assertTrue(waitUntil { service.busy.ending == null }) }
+            return "posted=$posted refused=$refused open=${service.isActive}"
+        }
+        val left = try {
+            Files.writeString(file, "{broken")
+            val unread = inFinish { box, _ -> "'${box.text}' ${submitTwice()}" }
+            Files.writeString(file, good); dir.setWritable(false)
+            listOf(unread, submitTwice())
+        } finally { dir.setWritable(true); Files.writeString(file, good) }
+        assertEquals("unreadable, then unwritable", listOf("'' posted=[] refused=2 open=true", "posted=[] refused=2 open=true"), left)
+    }
+
     /** What stands at the next Start for [typed] in the box [open] made: the box as drawn, or the notices; and what is still saved. */
     private fun backAfterExit(range: ScopeRange? = null, typed: String = "half a tho", meanwhile: () -> Unit = {}, open: (com.intellij.openapi.editor.Editor) -> Unit): String = onFile { e ->
         open(e); boxField()!!.text = typed; said.clear(); notes.clear(); exit()
@@ -1951,7 +1968,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test a comment being typed at Exit is back in its box at the next Start`() {
         val at = threadAt(); threadsNow = listOf(at)
         val comment = backAfterExit { openBox(it) }
-        assertTrue(comment, comment.startsWith("[] 'half a tho'") && comment.endsWith("[Cancel, Add comment, Suggest a change] []") || comment.contains("Add comment"))
+        assertTrue(comment, comment.startsWith("[] 'half a tho'") && comment.endsWith("[Cancel, Add comment, Suggest a change] []"))
         val reply = backAfterExit(meanwhile = { threadsNow = listOf(threadAt(by = "dan")) }) { openBox(it, thread = at) }
         assertTrue("resolved meanwhile, it still posts: $reply", "dan resolved this thread. Your reply still posts" in reply)
         val moved = backAfterExit(meanwhile = { threadsNow = listOf(threadAt(line = null, commit = null)) }) { openBox(it, thread = at) }

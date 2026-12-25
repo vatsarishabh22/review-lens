@@ -1574,7 +1574,7 @@ function finishReview(what) {
   S.tool = "review"; S.panel = "list";
   // a stacked PR offers the next one: its detail, so the park card says what Start review stashes before it does
   const next = nextAfter(148);
-  say("Finished #148", `${what} ${S.dirty ? "Your 3 parked changes are restored." : ""}`.trim(), next && [[`Review #${next.n} next →`, "pick-pr", null, next.n]]);
+  say("Finished #148", `${what} ${S.dirty ? "Your 3 parked changes are restored." : ""}${S.typing ? " Your unfinished comment is kept too." : ""}`.trim(), next && [[`Review #${next.n} next →`, "pick-pr", null, next.n]]);
 }
 function exitReview() {
   const edited = !!S.postedEdit, pend = pendingCount(), typed = (S.draft || S.replyTo || S.kept && edited) && S.draftText.trim();
@@ -1774,7 +1774,7 @@ document.getElementById("ide").addEventListener("click", e => {
       if (S.pop === "submit") {
         // from a balloon there's no anchor: the bar when a file is open, else the Review panel
         S.popAt = t.dataset.at || (S.tabs.length ? "bar" : "panel"); if (S.popAt === "panel") S.tool = "review";
-        S.vPick = 0; S.sumText = "Looks solid. One question on the key layout."; S.checking = true;
+        S.vPick = 0; S.checking = true;
         setTimeout(() => {
           if (S.remote) { const th = S.threads.find(x => x.id === 1); th.state = "resolved"; th.resolvedMeanwhile = true; th.resolvedBy = "bob"; S.remote = false; }
           S.checking = false; render();

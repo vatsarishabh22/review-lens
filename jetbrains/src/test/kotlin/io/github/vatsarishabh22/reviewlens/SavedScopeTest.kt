@@ -88,6 +88,15 @@ class SavedScopeTest : BasePlatformTestCase() {
         view.progress(mapOf(target.key to ReviewProgress(1, 1))); assertEquals("the list again, as old", "S", view.chosen())
     }
 
+    fun `test the host's word on what changed goes with the head the list saw, never with one pushed since`() {
+        saved("${sha("feat~2")}^", sha("feat~1"), "2 of 3 commits")
+        val seen = sha("feat"); commit("c4"); push()
+        fun chosen(listed: String) = PrDetailView(project, {}, {}).also {
+            it.open(git, ListedTarget(target, "t", PullRequest(1, "t", "feat", listed, "main", Person("asha", "asha"), updatedAt = "2026-01-01T00:00:00Z")), ReviewProgress(1, 1, headMoved = true, changedSince = 0), false, null); settle(it)
+        }.chosen()
+        assertEquals("none of your files changed: said of the head before the push, then of this one", listOf("S", "23"), listOf(chosen(seen), chosen(sha("feat"))))
+    }
+
     fun `test a side branch merged since between the last picks selects all commits, never one the range leaves out`() {
         sh("checkout", "-q", "-B", "feat", "main")
         fun on(file: String, day: Int) { Files.writeString(repo.resolve(file), file); sh("add", "."); dated(day, "commit", "-qm", file) }
