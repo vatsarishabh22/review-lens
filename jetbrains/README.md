@@ -119,7 +119,8 @@ the message offers **Review #13 next →**, the next PR you haven't answered.
 ![Finish review](../docs/images/finish.png)
 
 **6. Or exit partway.** **Exit**, in the Review panel, puts you back on your branch with your work restored, without
-finishing. Come back any time: **Resume review** keeps your ticks and drafts.
+finishing. Come back any time: **Resume review** brings back your ticks and drafts, the commits you picked, the summary
+you were writing, and the comment you hadn't added yet, in its box.
 
 ## Troubleshooting
 

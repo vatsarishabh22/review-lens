@@ -41,7 +41,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (the server and repository every call names, the same account on another repository, list, head ref, a stacked review's own file count) and the groups a host has or leaves null: `threads` (`ThreadSync`), `finish` (`FinishSync`: slot, one-call Finish), `checks` (`ChecksSource`), `viewed` (`ViewedSync`); its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
 | | `HostKind`, `TokenSource` | One kind of host (GitHub, later GitLab): which servers it claims and how it connects a checkout (`Pick`); where an account's token comes from and what replaces one the server refused (gh's today, later glab's or the plugin's own sign-in) |
 | | `ReviewLifecycle` | Park → check out `review/<key>` → exit and restore. `active.json` |
-| | `ReviewMeta` | One PR's state, `<key>.json`: range, scope label, viewed blobs, unsent ticks, drafts, impact ticks; the viewed merge |
+| | `ReviewMeta` | One PR's state, `<key>.json`: range, scope label, viewed blobs, unsent ticks, drafts, the comment and summary being typed, impact ticks; the viewed merge |
 | | `ReviewScope` | Commit pick → `ScopeRange(from, to)` and its label; state keys |
 | | `ReviewComments`, `Remarks` | Drafts, the outbox Finish posts, suggestion blocks; the Comments tab's rows and filters |
 | | `GitClient`, `Cli`, `GitParsers`, `GitRemotes` | Thin `git` wrapper and its output parsers; remotes and the repository path in a URL |

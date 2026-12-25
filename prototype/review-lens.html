@@ -775,6 +775,7 @@ function status() {
   if (S.verdict) return { text: `Commented · ${x}`, answered: true };
   if (started()) return { text: `Resume · ${x}` };
   if (pendingCount()) return { text: `Resume · ${plural(pendingCount(), "draft", "drafts")}` };
+  if (S.typing || S.sumText.trim()) return { text: `Resume · ${x}` };
   return S.resume ? { text: "Resume · 4 of 9 viewed" } : null;
 }
 function allComments() {
@@ -1559,7 +1560,9 @@ function startReview() {
         "src/app/core/config.py", "src/app/modules/invoices/observability.py"].forEach(p => S.viewed[p] = true);
       S.since = { "src/app/core/config.py": true, "src/app/modules/invoices/observability.py": true };
     }
-    nextUnviewed();
+    // the comment you were typing at Exit: its file opens with the box and your text back
+    const back = S.typing; S.typing = null;
+    if (back) { openPath(back.path); S.draft = back.draft; S.replyTo = back.replyTo; S.draftText = back.text; } else nextUnviewed();
     say(S.resume ? "Picked up where you left off" : "Reviewing #148 in this window", S.resume ? "config.py and observability.py changed since you viewed them, so they're back in your queue." : S.dirty ? "Your 3 changes on feat/my-work are parked. Exit brings them back." : "Exit review takes you back to feat/my-work.");
     render();
   };
@@ -1574,13 +1577,14 @@ function finishReview(what) {
   say("Finished #148", `${what} ${S.dirty ? "Your 3 parked changes are restored." : ""}`.trim(), next && [[`Review #${next.n} next →`, "pick-pr", null, next.n]]);
 }
 function exitReview() {
-  const edited = !!S.postedEdit, pend = pendingCount(), typed = (S.draft || S.replyTo || S.kept && S.postedEdit) && S.draftText.trim();
+  const edited = !!S.postedEdit, pend = pendingCount(), typed = (S.draft || S.replyTo || S.kept && edited) && S.draftText.trim();
+  // comes back at the next Start; an edit of a posted comment doesn't, so its words go into the notice below
+  if (typed && !edited) S.typing = { path: S.draft?.path ?? S.threads.find(t => t.id === S.replyTo)?.path ?? S.open, draft: S.draft, replyTo: S.replyTo, text: S.draftText };
   S.draft = S.replyTo = S.kept = S.postedEdit = null;
   if (S.lostAs || S.revAs) { settleLost(); S.revAs = null; S.asked = null; if (["code", "mismatch"].includes(S.auth)) S.auth = "in"; decide(S); }
   S.mode = "normal"; S.tool = "project"; S.panel = "list"; S.tabs = [OWN_FILE.path]; S.open = OWN_FILE.path; S.pop = null; S.diff = false; S.caret = null; S.resume = started();
-  say("Back on feat/my-work", (allViewed() ? `All ${scopedFiles().length} files reviewed. ` : "") + (S.dirty ? "Your 3 parked changes are restored." : "Nothing to restore.") + (pend ? ` Your ${drafts()} kept for next time.` : ""));
-  // a box still open with text: its words outlive the review in a notice, as nothing shows the box after it
-  if (typed) say(edited ? "Your edit wasn't saved" : "Your comment wasn't added", "The review ended with this text still in its box. Copy it to keep it.", [["Copy text", "copy-kept"]]);
+  say("Back on feat/my-work", (allViewed() ? `All ${scopedFiles().length} files reviewed. ` : "") + (S.dirty ? "Your 3 parked changes are restored." : "Nothing to restore.") + (pend ? ` Your ${drafts()} kept for next time.` : "") + (S.typing ? " Your unfinished comment is kept too." : ""));
+  if (typed && edited) say("Your edit wasn't saved", "The review ended with this text still in its box. Copy it to keep it.", [["Copy text", "copy-kept"]]);
 }
 
 document.getElementById("ide").addEventListener("click", e => {
@@ -1813,7 +1817,7 @@ function submitReview() {
         Object.values(S.comments).forEach(o => Object.values(o).flat().forEach(c => c.pending = false));
         Object.entries(S.replies).forEach(([id, list]) => S.threads.find(x => x.id === +id).replies.push(...list.map(text => ({ who: "me", text }))));
         S.replies = {};
-        S.verdict = ["commented", "approved", "changes requested"][picked] || "commented"; S.verdictAs = acctLogin(); S.submitted = true;
+        S.verdict = ["commented", "approved", "changes requested"][picked] || "commented"; S.verdictAs = acctLogin(); S.submitted = true; S.sumText = "";
       }
       finishReview(mark ? "Marked as reviewed. Nothing was posted to GitHub."
         : `${S.verdict === "approved" ? "Approved" : S.verdict === "commented" ? "Commented" : "Requested changes"} on GitHub${pend ? ` with ${posting}` : ""}.`);

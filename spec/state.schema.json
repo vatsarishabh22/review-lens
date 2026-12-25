@@ -78,6 +78,50 @@
         }
       }
     },
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "line",
+        "blob",
+        "body"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "startLine": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "A comment on several lines: the first one (line is the last). Absent or null: the comment is on line alone. Every line from startLine to line sits in one block of the PR's diff (a changed line or the 3 around it); a reply never has one."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "blob": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "body": {
+          "type": "string"
+        },
+        "posted": {
+          "type": "boolean"
+        },
+        "replyTo": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A reply: the id of the GitHub review thread it answers. path, line and blob are the thread's, for listing it."
+        }
+      }
+    },
     "pr": {
       "description": "<key>.json: one PR's scope, ticks and drafts",
       "type": "object",
@@ -151,49 +195,38 @@
             "null"
           ],
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "path",
-              "line",
-              "blob",
-              "body"
-            ],
-            "properties": {
-              "path": {
-                "type": "string"
-              },
-              "startLine": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 1,
-                "description": "A comment on several lines: the first one (line is the last). Absent or null: the comment is on line alone. Every line from startLine to line sits in one block of the PR's diff (a changed line or the 3 around it); a reply never has one."
-              },
-              "line": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "blob": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{40}$"
-              },
-              "body": {
-                "type": "string"
-              },
-              "posted": {
-                "type": "boolean"
-              },
-              "replyTo": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "A reply: the id of the GitHub review thread it answers. path, line and blob are the thread's, for listing it."
-              }
+            "$ref": "#/$defs/draft"
+          }
+        },
+        "typing": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "draft"
+          ],
+          "description": "the comment or reply still being typed when the review ended, back in its box at the next Start; never posted from here",
+          "properties": {
+            "draft": {
+              "$ref": "#/$defs/draft"
+            },
+            "was": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "it edits a pending comment: that comment's body, still in drafts"
             }
           }
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the Finish review summary not posted yet; absent when empty"
         },
         "verdict": {
           "type": [
