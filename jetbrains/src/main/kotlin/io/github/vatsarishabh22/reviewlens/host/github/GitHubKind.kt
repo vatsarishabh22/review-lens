@@ -126,7 +126,7 @@ object GitHubKind : HostKind {
     internal fun noTokenWhy(e: Exception): String? = when {
         e.message.orEmpty().startsWith("unknown ") -> "Update gh to 2.17 or later to reach GitHub"
         e.message.orEmpty().startsWith("Cannot run program") -> "Install gh and sign in (gh auth login)"
-        (e as? CliException)?.timedOut == true -> "${e.message}; check for a keychain prompt" // a prompt nobody answers
+        (e as? CliException)?.timedOut == true -> TokenAccount.stuckWhy(e) // a prompt nobody answers
         else -> null
     }
 }
@@ -147,17 +147,25 @@ class GhToken(git: GitClient, private val host: String, private val login: Strin
 
     /**
      * gh's token now: a new sign-in meanwhile replaces the refused one. With none, GitHub is asked once whose the refused
-     * one is, in the time left: only one it refuses there too is dead, never taken by a pick made again (spec step 7).
+     * one is, in the time left: only one it refuses there too is dead, never taken by a pick made again (spec step 7). A gh
+     * that didn't answer is said ([TokenAccount.stuck]), unless the token still works: the host's own refusal then stands.
      */
     override fun renewed(refused: String, timeoutMs: Int): String? {
-        val until = now() + minOf(timeoutMs, 10_000)
-        return read(timeoutMs, refused) ?: null.also { runCatching { account.of(refused, (until - now()).toInt(), fresh = true) } }
+        val until = now() + timeoutMs
+        fun works() = account.works(refused, minOf(until - now(), 10_000).toInt())
+        var given = 0 // the time the last read got: a first one, slow, may leave the next too little
+        val token = try { read(timeoutMs, refused) { given = it } } catch (e: CliException) {
+            if (!e.timedOut) throw e
+            return if (works()) refused else throw account.stuck(e, given)
+        }
+        return token ?: null.also { works() }
     }
 
-    private fun read(timeoutMs: Int, refused: String?): String? {
+    private fun read(timeoutMs: Int, refused: String?, asked: (Int) -> Unit = {}): String? {
         val ms = minOf(timeoutMs, 10_000)
         val until = now() + ms
         fun ask(vararg by: String, limit: Int = (until - now()).toInt()): String? {
+            asked(limit)
             if (limit <= 0) throw CliException("gh didn't answer in ${waited(ms)}", timedOut = true)
             return run(listOf("auth", "token", "--hostname", host) + by, limit).ifEmpty { null }
         }

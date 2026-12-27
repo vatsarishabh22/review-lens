@@ -73,7 +73,7 @@ object GitLabKind : HostKind {
     /** Why glab gave no token: not installed, or stuck on a prompt; else its own words. */
     internal fun noTokenWhy(e: Exception): String = when {
         e.message.orEmpty().contains("Cannot run program") -> "Install glab and sign in (glab auth login)"
-        (e as? CliException)?.timedOut == true -> "${e.message}; check for a keychain prompt"
+        (e as? CliException)?.timedOut == true -> TokenAccount.stuckWhy(e)
         else -> "glab gave no token: ${e.message}"
     }
 }
@@ -105,8 +105,8 @@ class GlabToken(
         val until = System.nanoTime() / 1_000_000 + ms
         val token = read(ms).ifEmpty { null } ?: return null
         // a dead token is renewed again, never dropped: one renewal that failed (glab stuck up to its 10 s) isn't the last
-        if (login == null || !checkFirst) return if (account.dead(token)) renewed(token, left(until)) else token
-        val holds = account.of(token, left(until)) ?: return renewed(token, left(until))
+        if (login == null || !checkFirst) return if (account.dead(token)) renewOnce(token, left(until)) else token
+        val holds = account.of(token, left(until)) ?: return renewOnce(token, left(until))
         // glab holds one account: its token is used only once GitLab says it is [login]'s, never another's in silence
         if (!holds.equals(login, ignoreCase = true)) throw OtherAccount("glab", holds, login)
         return token
@@ -127,17 +127,23 @@ class GlabToken(
 
     /**
      * After a 401: one glab call, which renews an expired OAuth token (measured: its expiry moved to the call plus 2 h),
-     * then the token again; the transport drops it when it's the refused one.
+     * then the token again; the transport drops it when it's the refused one. A glab that didn't answer is said ([TokenAccount.stuck]).
      */
-    override fun renewed(refused: String, timeoutMs: Int): String? {
-        val start = System.nanoTime()
-        runCatching { renew(minOf(timeoutMs, 10_000)) }
-        val left = timeoutMs - ((System.nanoTime() - start) / 1_000_000).toInt()
-        if (left <= 0) return null
-        val until = System.nanoTime() / 1_000_000 + minOf(left, 10_000)
+    override fun renewed(refused: String, timeoutMs: Int): String? =
+        try { renewOnce(refused, timeoutMs) } catch (e: CliException) { throw if (e.timedOut) account.stuck(e, timeoutMs) else e }
+
+    /** [renewed], a glab that didn't answer thrown as it is: a pick says so and names nobody signed out (chooseAccount). */
+    private fun renewOnce(refused: String, timeoutMs: Int): String? {
+        val until = System.nanoTime() / 1_000_000 + timeoutMs
+        fun left() = minOf(left(until), 10_000)
+        var stuck: RuntimeException? = null
+        // a call cut short (under [TokenAccount.ANSWERS_MS]) blames no prompt, whoever asked
+        fun <T> asked(ms: Int, call: (Int) -> T): T? = try { call(ms) } catch (e: CliException) { if (!e.timedOut) throw e; stuck = if (ms < TokenAccount.ANSWERS_MS) account.stuck(e, ms) else e; null }
+        runCatching { asked(left(), renew) } // any other failure leaves the token as it is
+        val now = if (left() > 0) asked(left(), ::checkedToken) else null // glab may hold another account by now
+        if (now != null && now != refused) return now
         // a 401 may refuse the call, not the token (a second approve): GitLab's `user` read says which, so a dead one isn't picked again
-        val now = checkedToken(minOf(left, 10_000)) // glab may hold another account by now
-        if (now == refused) runCatching { account.of(refused, left(until), fresh = true) }
-        return now
+        val works = (now != null || stuck != null) && account.works(refused, left())
+        return if (works) refused else stuck?.let { throw it } ?: now
     }
 }

@@ -79,6 +79,8 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
     private var starting = false
     /** The fetch failed (offline, no access): say so and offer a retry instead of "Fetching…" forever. */
     private var fetchFailed = false
+    /** Why this review's own file stopped the fetch, when it did: fetching again won't help. */
+    @Volatile private var unread: String? = null
 
     init {
         add(JBScrollPane(content).apply { border = null; horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER })
@@ -89,14 +91,14 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
      * [listFiles] are the list's: whether it counts the PR's own files, and its count.
      */
     fun open(git: GitClient, target: ListedTarget, progress: ReviewProgress?, stacked: Boolean, listFiles: Int?) {
-        listed = target; this.progress = progress; this.stacked = stacked; this.listFiles = listFiles; loaded = null; own = null; picked = emptySet(); saved = emptySet(); since = null; sinceChosen = false; scopePicked = false; fetchFailed = false
+        listed = target; this.progress = progress; this.stacked = stacked; this.listFiles = listFiles; loaded = null; own = null; picked = emptySet(); saved = emptySet(); since = null; sinceChosen = false; scopePicked = false; fetchFailed = false; unread = null
         session = ReviewSession(git)
         val opening = ++opened
         build()
         val session = session!!
         background(project, "Fetching ${target.target.label}", {
             val loaded = session.load(target.target, target.parent)
-            val meta = ReviewMeta.load(git, target.target.key)
+            val meta = try { ReviewMeta.load(git, target.target.key) } catch (e: CliException) { if (opened == opening) unread = e.message; throw e }
             // a side branch merged since can sit between the last picks: all commits then, never a tick the saved range leaves out
             val again = meta?.let { savedPicks(it.range, it.scopeLabel, loaded.commits) }.orEmpty().takeIf { it.isEmpty() || git.commitShas(meta!!.range).containsAll(it.map { i -> loaded.commits[i].sha }) }
             Triple(loaded, meta to again.orEmpty(), loaded.parent?.let { git.changes(ScopeRange(loaded.start, loaded.head)) })
@@ -213,7 +215,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         // while greyed out, the button says why: on hover, and beside it while the fetch runs
         val (status, hint) = when {
             busy != null -> null to "${busy.busy} Start review is back once that's done."
-            fetchFailed -> null to "Couldn't fetch the $called from ${ReviewHosts.nameOf(session?.git)}."
+            fetchFailed -> null to (unread?.let { "$it." } ?: "Couldn't fetch the $called from ${ReviewHosts.nameOf(session?.git)}.")
             loaded == null -> JBLabel("Fetching the $called from ${ReviewHosts.nameOf(session?.git)}…", AnimatedIcon.Default.INSTANCE, SwingConstants.LEFT)
                 .apply { foreground = ReviewColors.muted; font = JBFont.small() } to null
             loaded!!.commits.isEmpty() -> null to "Nothing to review: no commits beyond ${listed!!.target.baseBranch}."

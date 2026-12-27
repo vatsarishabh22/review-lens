@@ -210,7 +210,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable) : JPane
         var popup: JBPopup? = null
         fun save() {
             val body = field.text.trim().takeIf { it.isNotEmpty() } ?: return
-            // refused (Finish posting, or posted since), the box stays open with what is typed: only Cancel throws it away
+            // refused (Finish posting, posted since, or a file that can't be saved), the box stays open with what is typed: only Cancel throws it away
             if (ReviewDrafts.of(project).edit(draft, body)) popup?.cancel()
         }
         DumbAwareAction.create { save() }.registerCustomShortcutSet(CommonShortcuts.getCtrlEnter(), field)
@@ -224,7 +224,9 @@ class ChangedFilesView(private val project: Project, parent: Disposable) : JPane
         val framed = JPanel(BorderLayout()).apply { border = RoundedLineBorder(ReviewColors.accent, JBUI.scale(6)); add(field) } // the editor box's outline
         val content = JPanel(BorderLayout(0, JBUI.scale(8))).apply { border = JBUI.Borders.empty(10); add(framed); add(actions, BorderLayout.SOUTH) }
         popup = JBPopupFactory.getInstance().createComponentPopupBuilder(content, field)
-            .setRequestFocus(true).setFocusable(true).setCancelKeyEnabled(true).setCancelOnClickOutside(false).createPopup()
+            .setRequestFocus(true).setFocusable(true).setCancelKeyEnabled(true).setCancelOnClickOutside(false)
+            .setCancelOnWindowDeactivation(false).createPopup() // another app and back keeps what is typed
+        CommentInlays.of(project).keepAtEnd(popup, draft, { field.text }) { popup.cancel() }
         popup.show(RelativePoint(remarkList, Point(cell.x + JBUI.scale(12), cell.y + cell.height)))
     }
 
@@ -271,7 +273,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable) : JPane
     }
 
     /** Everyone's threads and your drafts, by file in path order; within a file open before resolved, then by line. */
-    private fun remarks(): List<Remark> = remarks(HostThreads.of(project).threads, service.meta?.drafts.orEmpty(), service.changes, service.meta?.range?.to, service.hostName)
+    private fun remarks(): List<Remark> = remarks(HostThreads.of(project).threads, service.meta?.drafts.orEmpty(), service.changes, service.scopeEnd, service.hostName)
 
     private fun remarkCount() = remarks().size
 
@@ -339,7 +341,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable) : JPane
                         name.foreground = ReviewColors.muted
                         name.font = name.font.deriveFont(mapOf(TextAttribute.STRIKETHROUGH to TextAttribute.STRIKETHROUGH_ON))
                     }
-                    val comments = ReviewDrafts.of(project).on(change).size + HostThreads.of(project).threadsOn(change, service.meta?.range?.to).size
+                    val comments = ReviewDrafts.of(project).on(change).size + HostThreads.of(project).threadsOn(change, service.scopeEnd).size
                     val counts = if (change.added == null) mutedLabel("binary") else row(
                         *listOfNotNull(JBLabel("$comments", AllIcons.General.Balloon, JBLabel.LEFT).apply { foreground = ReviewColors.muted; iconTextGap = JBUI.scale(3) }
                             .takeIf { comments > 0 }).toTypedArray(),

@@ -72,16 +72,27 @@ data class ReviewMeta(
 
         private fun fileFor(git: GitClient, key: String): Path = git.gitDir.resolve("review-lens/$key.json")
 
-        fun load(git: GitClient, key: String): ReviewMeta? =
-            fileFor(git, key).takeIf(Files::exists)?.let { gson.fromJson(Files.readString(it), ReviewMeta::class.java) }
+        /** What review [key]'s file holds, with what it still [owe]s; null when there is none. One that can't be read throws, saying so. */
+        fun load(git: GitClient, key: String): ReviewMeta? = fileFor(git, key).let { file ->
+            readSaved(file, ReviewMeta::class.java)?.let { owed[file]?.invoke(it) ?: it }
+        }
+
+        /** Changes that happened (a Finish posted, the host's Viewed heard) while the file couldn't be saved: every read counts them, and the next save writes them. This session only. */
+        private val owed = java.util.concurrent.ConcurrentHashMap<Path, (ReviewMeta) -> ReviewMeta>()
+
+        /** Keeps [change] for review [key], whose file couldn't take it, after what it owes already. */
+        fun owe(git: GitClient, key: String, change: (ReviewMeta) -> ReviewMeta) {
+            synchronized(LOCK) { owed.merge(fileFor(git, key), change) { before, new -> { new(before(it)) } } } // never between a change's read and its write
+        }
 
         /**
          * The only way the review [key]'s file is written: [change] gets what it holds now (null: none yet) and returns
          * what it becomes, one change at a time, so a tick, a draft, a re-scope and a load each build on the others and
-         * none writes over one made while it worked.
+         * none writes over one made while it worked. A file that can't be read (nothing is then written over it) or written
+         * throws, saying which.
          */
         fun change(git: GitClient, key: String, change: (ReviewMeta?) -> ReviewMeta): ReviewMeta = synchronized(LOCK) {
-            change(load(git, key)).also { meta -> writeWhole(fileFor(git, key), gson.toJson(meta)) }
+            change(load(git, key)).also { meta -> orSay("write") { writeWhole(fileFor(git, key), gson.toJson(meta)) }; owed.remove(fileFor(git, key)) }
         }
 
         /**
@@ -149,6 +160,19 @@ fun readIfThere(file: Path, what: () -> String): String? = try { Files.readStrin
     catch (_: java.nio.file.NoSuchFileException) { null }
     catch (_: java.nio.charset.CharacterCodingException) { "" }
     catch (e: java.io.IOException) { com.intellij.openapi.diagnostic.logger<ReviewMeta>().info("${file.fileName} not read", e); throw CliException(what()) }
+
+/** What a review's own file couldn't be: [did] is "read" or "write". */
+internal fun couldNot(did: String) = "Review Lens couldn't $did this review's file"
+
+/** [work] on a review's own files, a failure said by [couldNot]; the log has why. */
+internal fun <T> orSay(did: String, work: () -> T): T = try { work() } catch (e: Exception) {
+    com.intellij.openapi.diagnostic.logger<ReviewMeta>().warn("Couldn't $did a review's file", e)
+    throw CliException(couldNot(did))
+}
+
+/** What a review's own [file] holds, null when there is none or it is empty; one that can't be read throws ([couldNot]). */
+internal fun <T : Any> readSaved(file: Path, type: Class<T>): T? =
+    readIfThere(file) { couldNot("read") }?.let { orSay("read") { com.google.gson.Gson().fromJson(it, type) } }
 
 /** Replaces [file] whole (written beside it, then moved over it), so a reader never sees it half written. */
 fun writeWhole(file: Path, text: String) {

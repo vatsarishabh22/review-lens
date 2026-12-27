@@ -7,6 +7,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.*
 import java.util.concurrent.ConcurrentHashMap
@@ -123,7 +124,7 @@ class HostThreads internal constructor(
 
     /** The review's threads, null inside when the host keeps none (so they stay "not read" and your posted drafts keep showing); a failure when the read failed. */
     private fun fetch(number: Int, on: () -> ReviewHost = host): Result<List<ReviewThread>?> =
-        runCatching { on().threads?.reviewThreads(number) }.onFailure { thisLogger().info("Host review threads not loaded", it) }
+        runCatching { on().threads?.reviewThreads(number)?.map(::withOurLineEnds) }.onFailure { thisLogger().info("Host review threads not loaded", it) }
 
     /** One write per thread or comment at a time: a second, while the first is on its way, is refused with why. */
     private fun write(id: String, saying: String, failed: (Throwable) -> Unit, done: () -> Unit = {}, call: (ThreadSync) -> Unit) {
@@ -151,3 +152,6 @@ class HostThreads internal constructor(
         fun of(project: Project): HostThreads = project.service()
     }
 }
+
+/** [thread] with \n in every comment, whatever host it came from: one typed on Windows holds \r\n, which no editor document takes, so its Edit would open no box. */
+private fun withOurLineEnds(thread: ReviewThread) = thread.copy(comments = thread.comments.map { it.copy(body = StringUtil.convertLineSeparators(it.body)) })

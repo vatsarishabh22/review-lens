@@ -301,7 +301,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         // the load never holds a pick it didn't read; past them, a pick says whether the account is lost, else the refused
         // pick stays held and a call or a waiting tick picks again (askIfBack). Every answer goes through it
         fun checked() {
-            while (key != null && refused(heard?.second?.second)) {
+            // or its tool stuck after a 401: another sign-in of the account may work
+            while (key != null && (refused(heard?.second?.second) || pick?.host?.refused == true)) {
                 val next = again()
                 if (next?.host == null || reads >= 3) { if (next?.host == null) pick = next; return }
                 pick = next; heard = answer()
@@ -340,7 +341,11 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
             HostViewed.of(project).adopt(heard?.second?.second?.takeIf { !waits }?.let { heard(it, lostNow) } ?: HostViewed.View(null, null, HostViewed.Status.LOCAL),
                 fresh = review?.target?.key != active?.target?.key)
             active = review
-            meta = heard?.let { (read, answer) -> ReviewMeta.foldIn(git, read, answer.first) }
+            // a file that can't take it keeps nothing back: the review shows, Exit works, and the next save has it
+            meta = heard?.let { (read, answer) -> try { ReviewMeta.foldIn(git, read, answer.first) } catch (e: CliException) {
+                ReviewMeta.owe(git, read.target.key) { if (it == read) answer.first else it }
+                runCatching { ReviewMeta.load(git, read.target.key) }.getOrNull() ?: answer.first // a draft saved meanwhile is newer, and stays
+            } }
             // another failure (offline) keeps what was known
             val (kept, said) = lostAfterLoad(lost, read?.target?.reviewable, lostNow, pick?.host != null)
             lost = kept
@@ -390,10 +395,11 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         val current = meta ?: return
         // A PR tick is queued even when the host is unreachable now, so the next load sends it instead of erasing it.
         val sent = files.filter { HostViewed.of(project).sends(current, it) }.associate { it.path to viewed }
-        update { m ->
+        val saved = updateOrSay("Viewed isn't saved") { m ->
             m.copy(reviewed = if (viewed) m.reviewed + files.associate { it.path to it.newBlob } else m.reviewed - files.map { it.path }.toSet(),
                 unsent = if (sent.isEmpty()) m.unsent else m.unsent.orEmpty() + sent)
         }
+        if (!saved) return
         // the last tick is the moment to finish: say so once, with the way to do it
         if (viewed && current.target.reviewable && reviewedCount() == changes.size) notify(project, "All ${changes.size} files viewed",
             "Finish the review to post a verdict, or mark it reviewed without posting.", NotificationType.INFORMATION,
@@ -454,7 +460,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     /** The host took [sent], ticks of review [key] ([confirmedIn]). */
     @Synchronized
     private fun confirmSent(key: String, sent: Map<String, Boolean>) {
-        update { confirmedIn(it, key, sent) }
+        runCatching { updateHappened { confirmedIn(it, key, sent) } }.onFailure { thisLogger().warn("A sent tick's answer not saved", it) }
     }
 
     /** Every change to the saved review: written at once (it survives exit and a crash), then the editor and panel redraw; false when no review is loaded. */
@@ -466,6 +472,25 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         meta = ReviewMeta.change(git!!, current.target.key) { change(it ?: current) }
         fireChanged()
         return true
+    }
+
+    /** The commit this window shows, checked out at its last load: what its comments are placed on, whatever another IDE on this folder picked since. */
+    val scopeEnd: String? get() = active?.head ?: meta?.range?.to
+
+    /** [update] for what happened already (a Finish posted): a file that can't be saved throws, the change kept all the same ([ReviewMeta.owe]). */
+    @Synchronized
+    fun updateHappened(change: (ReviewMeta) -> ReviewMeta) {
+        try { update(change) } catch (e: CliException) {
+            meta = meta?.let(change)?.also { ReviewMeta.owe(git!!, it.target.key, change) }
+            fireChanged()
+            throw e
+        }
+    }
+
+    /** [update] from a click: a file that can't be saved changes nothing and is said, titled [unsaved] and ended by [more]. */
+    fun updateOrSay(unsaved: String, more: String = "", change: (ReviewMeta) -> ReviewMeta): Boolean = try { update(change) } catch (e: CliException) {
+        notifyInReview(project, unsaved, "${e.message}.$more", NotificationType.WARNING)
+        false
     }
 
     /** The file before [before] in path order, wrapping around. */

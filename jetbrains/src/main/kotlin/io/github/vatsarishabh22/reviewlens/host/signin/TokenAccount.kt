@@ -27,12 +27,28 @@ class TokenAccount(private val tool: String, private val hostName: String, priva
         return (its ?: throw unchecked("$hostName's answer named no account")).also { checked[key] = kept to it }
     }
 
+    /**
+     * What a tool that timed out ([e]) tells a refused call: it couldn't be asked, never that the account is signed out. [given]
+     * under [ANSWERS_MS] milliseconds it may only have been cut short: no time left, and no word of a prompt.
+     */
+    fun stuck(e: CliException, given: Int) =
+        if (given < ANSWERS_MS) unchecked(e.message.orEmpty(), timedOut = true) else UncheckedAccount(stuckWhy(e), askAgain = true)
+
+    /** Whether the host still says whose the [refused] token is: it then refused the call, not the token. Asked fresh. */
+    fun works(refused: String, left: Int) = runCatching { of(refused, left, fresh = true) }.getOrNull() != null
+
     private fun unchecked(why: String, timedOut: Boolean = false) = UncheckedAccount("Couldn't tell which account $tool's token is: $why", timedOut)
 
     /** Whether the host answered [token] 401 when asked whose it is: a pick made again never takes it (spec step 7). */
     fun dead(token: String) = "$tool $host ${keyOf(token)}" in dead
 
     companion object {
+        /** What to do about a tool that timed out, whoever asked it. */
+        fun stuckWhy(e: Exception) = "${e.message}; check for a keychain prompt"
+
+        /** A tool given this long that didn't answer is stuck: glab answers in 0.58 to 1.7 s, gh sooner (measured). */
+        const val ANSWERS_MS = 2_000
+
         /** Each tool and host's last token checked (by [keyOf], never the token) and its account: one pair, kept until another is checked. */
         private val checked = ConcurrentHashMap<String, Pair<String, String>>()
         /** Each tool and host's tokens the host answered 401 when asked whose they are (by [keyOf]): a few a session at most. */

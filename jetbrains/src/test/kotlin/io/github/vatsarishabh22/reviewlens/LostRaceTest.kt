@@ -43,6 +43,8 @@ class LostRaceTest : BasePlatformTestCase() {
     private val refused = java.util.concurrent.CopyOnWriteArraySet<Int>()
     /** The picks whose Viewed read the host refuses (401), and whether a write marks its host refused and fails. */
     private val refusing = java.util.concurrent.CopyOnWriteArraySet<Int>()
+    /** The picks whose tool gets stuck after a 401: the call says so, unsent, and only the host is marked refused. */
+    private val sticking = java.util.concurrent.CopyOnWriteArraySet<Int>()
     @Volatile private var writeRefusedThenFails = false
     /** A write the host refuses (401): its token is done, and gh holds no other sign-in of it. */
     @Volatile private var writeRefused = false
@@ -63,6 +65,12 @@ class LostRaceTest : BasePlatformTestCase() {
     /** Finish is taken: what it posted. */
     @Volatile private var finishTakes = false
     private val posted = java.util.concurrent.CopyOnWriteArrayList<String>()
+    /** What happens on this laptop right after a taken Finish posted. */
+    @Volatile private var afterPost: () -> Unit = {}
+    /** The words of every comment and reply a taken Finish posted. */
+    private val postedComments = java.util.concurrent.CopyOnWriteArrayList<String>()
+    /** The commit each taken Finish posted on. */
+    private val postedOn = java.util.concurrent.CopyOnWriteArrayList<String>()
     /** Review Lens is signed in as another account ("other"): a pick with nothing remembered goes as it. */
     @Volatile private var asOther = false
     /** Review Lens holds the remembered login's own pair (until [gone]), as a real review loaded on it does; gh holds it too while [ghHolds]. */
@@ -128,7 +136,7 @@ class LostRaceTest : BasePlatformTestCase() {
         override val finish: FinishSync? get() = if (!finishRefusedMidway && !finishTakes) null else object : FinishSync {
             override fun reviewSlot(number: Int): ReviewSlot = throw UnsupportedOperationException()
             override fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>) {
-                if (finishTakes) { posted += summary; return }
+                if (finishTakes) { posted += summary; postedOn += commit; postedComments += (comments + replies).map { it.body }; afterPost(); return }
                 this@LostRaceTest.refused += n; working = false
                 throw CliException("Review Lens can't tell what reached GitHub")
             }
@@ -139,6 +147,7 @@ class LostRaceTest : BasePlatformTestCase() {
                 reads.incrementAndGet()
                 readGate?.let { readEntered.countDown(); it.waited() }
                 if (readTimesOut) throw CliException("timed out", timedOut = true)
+                if (n in sticking) { this@LostRaceTest.refused += n; throw CliException("gh didn't answer in 10 s; check for a keychain prompt", unsent = true) }
                 if (n in refusing) { this@LostRaceTest.refused += n; throw CliException("Bad credentials", refused = true) }
                 return ViewedStates("PR_1", if (unlisted) emptyMap() else mapOf("a.kt" to if (n in viewedBy) ViewedState.VIEWED else ViewedState.UNVIEWED), viewerName)
             }
@@ -2114,6 +2123,49 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("null [a.kt isn't in the commits you picked. Copy it to keep it.]", left)
     }
 
+    fun `test a new comment's box gives its text back when another version of its file is picked, any other box stays`() {
+        val at = threadAt(); threadsNow = listOf(at); val base = git.revParse("main")
+        sh("checkout", "-q", "pr"); Files.writeString(repo.resolve("a.kt"), "v3\n"); sh("commit", "-qam", "push"); val pushed = git.revParse("HEAD")
+        sh("checkout", "-q", "-B", "review/${target.key}", head)
+        fun range(to: String) { ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(base, to)) }; load(); pump(200) }
+        fun seen() = "${boxField()?.text} ${notes.map { "${it.title}: ${it.content}" }}"
+        val left = onFile { e ->
+            val boxes = linkedMapOf<String, () -> Unit>("new" to { openBox(e) }, "reply" to { openBox(e, thread = at) }, "posted edit" to { openBox(e, thread = at, posted = at.comments[0]) },
+                "pending edit" to { openBox(e); boxField()!!.text = "old"; call("save"); pump(100); call("open", e, 1, service.meta!!.drafts.orEmpty().single(), null, null, null, null, false) })
+            boxes.map { (what, open) ->
+                open(); boxField()!!.text = "mine"; notes.clear(); load(); pump(200); val same = seen()
+                range(pushed); val other = seen(); range(head)
+                "$what: $same | $other | ${boxField()?.text}".also { call("close"); service.update { m -> m.copy(drafts = null, typing = null) } }
+            }
+        }
+        assertEquals(listOf("new: mine [] | null [Your comment wasn't added: The commits you picked show another version of a.kt. Copy it to keep it.] | null",
+            "reply: mine [] | mine [] | mine", "posted edit: mine [] | mine [] | mine", "pending edit: mine [] | mine [] | mine"), left)
+    }
+
+    fun `test the Comments tab's edit left open when its review ends is kept, counted by Exit, and back at the next Start`() {
+        fun edited(words: String, end: () -> Unit) = onFile { e ->
+            openBox(e); boxField()!!.text = "old"; call("save"); pump(100)
+            val popup = com.intellij.openapi.util.Disposer.newDisposable(testRootDisposable, "popup"); var closed = 0
+            inlays.keepAtEnd(popup, service.meta!!.drafts!!.single(), { words }) { closed++; com.intellij.openapi.util.Disposer.dispose(popup) }
+            load(); pump(200); val during = closed
+            notes.clear(); end(); pump(200)
+            val said = notes.filter { "Back on" in it.title }.map { it.content.substringAfter("restore.") }
+            val kept = typed(); if (service.isActive) exit(); startAgain()
+            "$during $closed $said $kept | ${boxField()?.text} ${service.meta!!.drafts!!.map { it.body }}".also { call("close"); service.update { m -> m.copy(drafts = null, typing = null) }; load(); pump(100) }
+        }
+        assertEquals("0 1 [ 1 comment kept as drafts for next time. Your unfinished comment is kept too.] new | new [old]", edited("new") { exit() })
+        assertEquals("left as it was", "0 1 [ 1 comment kept as drafts for next time.] null | null [old]", edited("old") { exit() })
+        // the project closes with it open: saved before the popup goes, the review still on
+        assertEquals("0 1 [] new | new [old]", edited("new") { com.intellij.openapi.application.ApplicationManager.getApplication().messageBus.syncPublisher(com.intellij.openapi.project.ProjectCloseListener.TOPIC).projectClosing(project) })
+    }
+
+    fun `test the Edit of a comment written with Windows line ends opens its box`() {
+        threadsNow = listOf(threadAt().let { it.copy(comments = listOf(it.comments[0].copy(body = "first\r\nsecond\rthird"))) })
+        assertEquals("first\nsecond\nthird", onFile { e ->
+            val at = io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).threads!!.single()
+            openBox(e, thread = at, posted = at.comments[0]); boxField()?.text })
+    }
+
     fun `test an edit left open when its file leaves the scope says so only when it changed, never that the comment wasn't added`() {
         val at = threadAt(); threadsNow = listOf(at); val base = git.revParse("main")
         fun range(r: ScopeRange) { ReviewMeta.change(git, target.key) { it!!.copy(range = r) }; load(); pump(200) }
@@ -2333,6 +2385,241 @@ class LostRaceTest : BasePlatformTestCase() {
             listOf(unread, submitTwice())
         } finally { dir.setWritable(true); Files.writeString(file, good) }
         assertEquals("unreadable, then unwritable", listOf("'' posted=[] refused=2 open=true", "posted=[] refused=2 open=true"), left)
+    }
+
+    fun `test a comment another IDE on this folder posted meanwhile is never posted again`() {
+        loadWorking(); finishTakes = true
+        val change = service.changes.single { it.path == "a.kt" }
+        listOf("theirs", "mine").forEach { ReviewDrafts.of(project).add(change, 1, it) }
+        ReviewMeta.change(git, target.key) { m -> m!!.copy(drafts = m.drafts!!.map { if (it.body == "theirs") it.copy(posted = true) else it }) } // the other IDE's Finish
+        val text = ReviewDrafts.of(project).submit("", Verdict.COMMENT)
+        assertEquals("[mine] 1 comment", "$postedComments $text")
+    }
+
+    private val reviewFile get() = git.gitDir.resolve("review-lens/${target.key}.json")
+    /** [body] while the review's own file can't be written, as on a full disk. */
+    private fun <T> unwritable(body: () -> T): T = reviewFile.parent.toFile().let { dir -> dir.setWritable(false); try { body() } finally { dir.setWritable(true) } }
+    private fun drafts() = service.meta!!.drafts.orEmpty().map { it.body + if (it.posted) " posted" else "" }
+    private fun saidNow() = notes.map { "${it.title}: ${it.content}${it.actions.map { a -> a.templateText }}" }.also { notes.clear() }
+
+    fun `test a comment that can't be saved keeps its box and says so, and saves as what it was once it can`() {
+        val seen = onFile { e ->
+            fun tried(what: String): String { notes.clear(); boxField()!!.text = what; unwritable { call("save"); pump(200) }; val now = "${boxField()?.text} ${saidNow()} ${drafts()}"; call("save"); pump(200); return "$now -> ${boxField()} ${drafts()}" }
+            openBox(e); val new = tried("old")
+            call("open", e, 1, service.meta!!.drafts!!.single(), null, null, null, null, false); val edit = tried("new")
+            unwritable { ReviewDrafts.of(project).delete(service.meta!!.drafts!!.single()); pump(200) }
+            listOf(new, edit, "${saidNow()} ${drafts()}")
+        }
+        val why = "Review Lens couldn't write this review's file."; val said = "[Your comment isn't saved yet: $why Your text is still in the box.[]]"
+        assertEquals(listOf("old $said [] -> null [old]", "new $said [old] -> null [new]", "[Your comment wasn't deleted: $why[]] [new]"), seen)
+    }
+
+    fun `test saving on a deleted thread while the file can't be written copies the text and keeps the box`() {
+        val at = threadAt(); threadsNow = listOf(at)
+        val seen = onFile { e ->
+            openBox(e, thread = at); boxField()!!.text = "old"; call("save"); pump(100)
+            call("open", e, 1, service.meta!!.drafts!!.single(), at, null, null, null, false); boxField()!!.text = "new"; threadsBecome(emptyList())
+            unwritable { call("save"); pump(200) }
+            "${com.intellij.openapi.ide.CopyPasteManager.getInstance().getContents<String>(java.awt.datatransfer.DataFlavor.stringFlavor)} ${boxField()?.text} ${drafts()}"
+        }
+        assertEquals("new new [old]", seen)
+    }
+
+    fun `test a Finish summary that can't be saved is given back, never one left empty`() {
+        loadWorking(); notes.clear()
+        unwritable { inFinish { box, _ -> box.text = "looks good" } }
+        val first = saidNow()
+        assertEquals("the box still has it", "looks good", inFinish { box, _ -> box.text })
+        assertEquals("and saves it once it can", "looks good []", "${savedReview().summary} ${saidNow()}")
+        unwritable { inFinish { box, _ -> box.text = "" } }
+        assertEquals(listOf("[Your summary wasn't saved: Review Lens couldn't write this review's file. Copy it to keep it.[Copy text]]", "[]"), listOf("$first", "${saidNow()}"))
+    }
+
+    fun `test a summary whose review file is gone is given back with a reason`() {
+        loadWorking(); notes.clear(); val good = Files.readString(reviewFile)
+        try { inFinish { box, _ -> box.text = "looks good"; Files.delete(reviewFile) } } finally { Files.writeString(reviewFile, good) }
+        assertEquals("[Your summary wasn't saved: Review Lens couldn't read this review's file. Copy it to keep it.[Copy text]]", "${saidNow()}")
+        ReviewDrafts.of(project).typeSummary(target.key, "")
+    }
+
+    fun `test a saved summary that can't be read is said in the box, and never replaced by what is typed there`() {
+        loadWorking(); inFinish { box, _ -> box.text = "saved" }; val good = Files.readString(reviewFile); notes.clear()
+        fun words(popup: com.intellij.openapi.ui.popup.JBPopup) = com.intellij.util.ui.UIUtil.uiTraverser(popup.content).mapNotNull { (it as? javax.swing.text.JTextComponent)?.takeIf { t -> t.isVisible }?.text }.filter { "saved summary" in it }
+        fun unread(typed: String): String { Files.writeString(reviewFile, "{broken")
+            return inFinish { box, popup -> "'${box.text}' ${words(popup)}".also { box.text = typed; Files.writeString(reviewFile, good) } } + " ${saidNow()} ${savedReview().summary}" }
+        val note = "[Couldn't read your saved summary, so this box is empty. The saved one won't be changed.]"
+        assertEquals("'' $note [Your summary wasn't saved: Review Lens couldn't read this review's file. Copy it to keep it.[Copy text]] saved", unread("new"))
+        assertEquals("nothing typed, nothing said", "'' $note [] saved", unread(""))
+        assertEquals("read again: no note", "saved []", inFinish { box, popup -> "${box.text} ${words(popup)}" })
+    }
+
+    fun `test a Finish that posted but couldn't be saved ends the review, says so, and never posts twice`() {
+        loadWorking(); finishTakes = true
+        val change = service.changes.single { it.path == "a.kt" }
+        fun finish(): String { notes.clear(); io.github.vatsarishabh22.reviewlens.ui.finishReview(project, "", Verdict.COMMENT) { posted += "refused: $it" }
+            assertTrue(waitUntil { service.busy.ending == null }); pump(300); return "open=${service.isActive} ${saidNow().filter { "Back" in it || "Posted" in it || "Finished" in it }}" }
+        fun start(body: String) { ReviewDrafts.of(project).add(change, 1, body) }
+        start("one"); val good = Files.readString(reviewFile)
+        afterPost = { Files.writeString(reviewFile, "{broken") }
+        val first = finish(); Files.writeString(reviewFile, good); afterPost = {}
+        startAgain(); start("two"); val second = finish()
+        assertEquals("nothing posted twice", "[one, two]", "$postedComments"); assertEquals("[, ]", "$posted")
+        assertTrue(first, first.startsWith("open=false") && "Posted on GitHub, but not saved here: Review Lens couldn't read this review's file. If these comments still show as pending later, delete them, or Finish will post them again." in first && "kept as drafts" !in first)
+        assertFalse(second, "Posted on GitHub" in second)
+        assertEquals("[one posted, two posted]", savedReview().drafts!!.map { it.body + if (it.posted) " posted" else "" }.toString())
+        // the folder can't be written: Exit can't end the review either, which stays open knowing what went
+        startAgain(); start("three"); val dir = reviewFile.parent.toFile(); afterPost = { dir.setWritable(false) }
+        val stuck = try { finish() } finally { dir.setWritable(true); afterPost = {} }
+        assertEquals("still on the review's branch", "review/${target.key}", runCli(git.root, "git", "branch", "--show-current"))
+        assertTrue(stuck, stuck.startsWith("open=true") && "couldn't write this review's file. If these" in stuck)
+        assertEquals("[one posted, two posted, three posted]", "${drafts()}")
+        finish(); assertEquals("[one, two, three]", "$postedComments")
+        // an approval with nothing under it has no comments to warn about
+        startAgain(); afterPost = { Files.writeString(reviewFile, "{broken") }
+        assertTrue(finish().let { "Posted on GitHub, but not saved here: Review Lens couldn't read this review's file.[]" in it })
+    }
+
+    fun `test what posted but couldn't be saved is known everywhere in this session, whatever saves the file next`() {
+        loadWorking(); finishTakes = true
+        inFinish { box, _ -> box.text = "looks good" }
+        val change = service.changes.single { it.path == "a.kt" }
+        fun finish(verdict: Verdict) { io.github.vatsarishabh22.reviewlens.ui.finishReview(project, "looks good", verdict) { posted += "refused: $it" }; assertTrue(waitUntil { service.busy.ending == null }); pump(300) }
+        fun unsavedFinish(verdict: Verdict) { val good = Files.readString(reviewFile); val file = reviewFile; afterPost = { Files.writeString(file, "{broken") }; finish(verdict); afterPost = {}; Files.writeString(file, good) }
+        ReviewDrafts.of(project).add(change, 1, "one"); unsavedFinish(Verdict.APPROVE)
+        // another review finishes unsaved too, nothing under it: the first one's still owed
+        val other = ReviewTarget.forPr(next.incrementAndGet(), "t2", "pr", "main", unit = ReviewUnit.PR); startAgain(other)
+        val theirs = git.gitDir.resolve("review-lens/${other.key}.json"); val good = Files.readString(theirs)
+        afterPost = { Files.writeString(theirs, "{broken") }; finish(Verdict.APPROVE); afterPost = {}; Files.writeString(theirs, good)
+        startAgain()
+        assertEquals("the next Start knows, and its load saved it", "[one posted] null APPROVE | [one posted] null APPROVE", "${drafts()} ${service.meta!!.summary} ${service.meta!!.verdict} | " +
+            com.google.gson.Gson().fromJson(Files.readString(reviewFile), ReviewMeta::class.java).let { "${it.drafts!!.map { d -> d.body + if (d.posted) " posted" else "" }} ${it.summary} ${it.verdict}" })
+        assertEquals("nothing filled in again", "", inFinish { box, _ -> box.text })
+        finish(Verdict.COMMENT); assertEquals("[one]", "$postedComments")
+    }
+
+    fun `test an edit or delete of a comment posted meanwhile by another IDE is said, its text kept`() {
+        val seen = onFile { e ->
+            openBox(e); boxField()!!.text = "old"; call("save"); pump(100)
+            fun theirsPosts() = ReviewMeta.change(git, target.key) { m -> m!!.copy(drafts = m.drafts!!.map { it.copy(posted = true) }) }
+            call("open", e, 1, service.meta!!.drafts!!.single(), null, null, null, null, false); boxField()!!.text = "new"; notes.clear(); theirsPosts(); call("save"); pump(200)
+            val edit = "${boxField()?.text} ${notes.map { it.title }} ${drafts()}"
+            call("save"); pump(200); val again = "${drafts()}"
+            theirsPosts(); val mine = service.meta!!.drafts!!.last(); notes.clear(); val deleted = ReviewDrafts.of(project).delete(mine)
+            "$edit | $again | $deleted ${notes.map { it.title }}"
+        }
+        assertEquals("new [That comment is no longer pending] [old posted] | [old posted, new] | false [That comment is no longer pending]", seen)
+    }
+
+    fun `test an edit whose comment is gone never comes back as a new comment on another version of its file`() {
+        val base = git.revParse("main"); sh("checkout", "-q", "pr"); Files.writeString(repo.resolve("a.kt"), "v3\n"); sh("commit", "-qam", "push"); val pushed = git.revParse("HEAD"); sh("checkout", "-q", "-B", "review/${target.key}", head)
+        val seen = onFile { e ->
+            openBox(e); boxField()!!.text = "old"; call("save"); pump(100); val draft = service.meta!!.drafts!!.single()
+            call("open", e, 1, draft, null, null, null, null, false); boxField()!!.text = "new"
+            ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(base, pushed)) }; load(); pump(200)
+            ReviewDrafts.of(project).delete(draft); notes.clear(); call("save"); pump(200)
+            "${boxField()?.text} ${drafts()} ${notes.last().content}"
+        }
+        assertEquals("null [] The commits you picked show another version of a.kt. Copy it to keep it.", seen)
+    }
+
+    fun `test of two comments with the same words, an edit or a delete changes one`() {
+        loadWorking(); val change = service.changes.single { it.path == "a.kt" }; val all = ReviewDrafts.of(project)
+        repeat(2) { all.add(change, 1, "nit") }
+        all.edit(service.meta!!.drafts!!.first(), "longer"); val edited = "${drafts()}"
+        all.add(change, 1, "nit"); all.delete(service.meta!!.drafts!!.last())
+        assertEquals("[longer, nit] [longer, nit]", "$edited ${drafts()}")
+    }
+
+    fun `test a re-scope or Start whose review file can't be read moves nothing`() {
+        loadWorking(); val good = Files.readString(reviewFile); val base = git.revParse("main")
+        val loaded = LoadedTarget(target, head, base, listOf(Commit(head, "pr")))
+        fun moved() = runCatching { ReviewSession(git).begin(loaded, ScopeRange(base, base), "none") }.exceptionOrNull()?.message + " " + git.revParse("HEAD").equals(head)
+        Files.writeString(reviewFile, "{broken"); val unread = moved()
+        Files.writeString(reviewFile, good); val unwritten = unwritable { moved() }
+        exit(); Files.writeString(reviewFile, "{broken"); val start = runCatching { ReviewSession(git).begin(loaded, ScopeRange(base, head), "All") }.exceptionOrNull()?.message + " " + runCli(git.root, "git", "branch", "--show-current") + " ${ReviewLifecycle(git).active()}"
+        Files.writeString(reviewFile, good)
+        assertEquals(listOf("Review Lens couldn't read this review's file true", "Review Lens couldn't write this review's file true", "Review Lens couldn't read this review's file main null"), listOf(unread, unwritten, start))
+    }
+
+    fun `test a thread and its box stay in place though another IDE re-scoped the review`() {
+        val at = threadAt(); threadsNow = listOf(at); val base = git.revParse("main")
+        val seen = onFile { e ->
+            ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(base, base)) }; service.update { it }; threadsBecome(listOf(at))
+            openBox(e, thread = at); boxField()!!.text = "x"; pump(200); boxSeen(e)
+        }
+        assertFalse(seen, "isn't on the version you're reading" in seen); assertTrue(seen, seen.startsWith("'x'"))
+    }
+
+    fun `test Finish posts nothing once another IDE on this folder re-scoped or ended the review`() {
+        loadWorking(); finishTakes = true; val base = git.revParse("main")
+        ReviewDrafts.of(project).add(service.changes.single { it.path == "a.kt" }, 1, "mine")
+        fun submit() = runCatching { ReviewDrafts.of(project).submit("", Verdict.COMMENT) }.exceptionOrNull()?.message
+        ReviewSession(git).begin(LoadedTarget(target, head, base, listOf(Commit(head, "pr"))), ScopeRange(base, base), "none"); val moved = submit()
+        ReviewLifecycle(git).exit(); val ended = submit()
+        ReviewLifecycle(git).start(target, head); ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(base, head)) }
+        val why = "This review was changed in another IDE. Exit and start it again here"
+        assertEquals("$why | $why | []", "$moved | $ended | $postedComments")
+        load(); assertNull("loaded again, it posts", submit()); assertEquals("[mine]", "$postedComments")
+    }
+
+    fun `test a review opens though its file can't be written, and Exit still works`() {
+        ReviewMeta.change(git, target.key) { it!!.copy(drafts = listOf(Draft("a.kt", 1, "b", "one"))) }; service.git = git
+        ReviewMeta.owe(git, target.key) { m -> m.copy(drafts = m.drafts!!.map { it.copy(posted = true) }) }; viewedBy += (1..50)
+        unwritable { loadWorking() }
+        fun seen() = "${service.isActive} ${service.changes.map { it.path }} ${service.meta!!.reviewed.keys} ${drafts()}"
+        val shown = seen(); service.update { it.copy(verdict = Verdict.COMMENT) }
+        assertEquals("shown, and still there once a change saves", List(2) { "true [a.kt] [a.kt] [one posted]" }, listOf(shown, seen()))
+        exit()
+    }
+
+    fun `test an unreadable record of the review is said, never taken as no review`() {
+        loadWorking(); val file = git.gitDir.resolve("review-lens/active.json"); val good = Files.readString(file)
+        val said = listOf("", "{broken").map { Files.writeString(file, it); notes.clear(); exitReview(project); assertTrue(waitUntil { service.busy.ending == null }); pump(200); saidNow().toString() }
+        Files.writeString(file, good)
+        assertEquals(List(2) { "[Exiting review failed: Review Lens couldn't read this review's file[]]" }, said)
+    }
+
+    fun `test an Exit that can't save its own file moves nothing`() {
+        loadWorking()
+        val branch = { runCli(git.root, "git", "branch", "--show-current") }; val on = branch(); notes.clear()
+        unwritable { exitReview(project); assertTrue(waitUntil { service.busy.ending == null }); pump(200) }
+        assertEquals("true $on [Exiting review failed: Review Lens couldn't write this review's file]", "${service.isActive} ${branch()} ${notes.map { "${it.title}: ${it.content}" }}")
+        exit(); assertEquals("main", branch())
+    }
+
+    fun `test an untick from the file's own tab that can't be saved moves nowhere`() {
+        val moved = onFile { e ->
+            tick(); pump(200); val file = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getFile(e.document)!!
+            val tabs = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project); tabs.openFile(file, true); val change = service.changes.single { it.path == "a.kt" }
+            unwritable { io.github.vatsarishabh22.reviewlens.ui.viewedFromFile(project, change, file); pump(200) }
+            "${service.badge(change)} ${tabs.isFileOpen(file)}".also { tabs.closeFile(file); tick(); pump(200) }
+        }
+        assertEquals("REVIEWED true", moved)
+    }
+
+    fun `test a load whose tool got stuck after a 401 goes on with the account's other sign-in, asked once`() {
+        working = true; sticking += picks.get() + 1; val before = picks.get(); viewedBy += before + 2
+        load()
+        assertEquals("a second pick, its answer shown, nothing said", "2 [a.kt] []", "${picks.get() - before} ${service.meta!!.reviewed.keys} ${said.filter { "Can't reach" in it || "didn't take" in it }}")
+    }
+
+    fun `test a Start or an Exit into a folder that can't be written says so and moves nothing`() {
+        loadWorking(); exit(); val base = git.revParse("main"); Files.writeString(repo.resolve("mine.txt"), "work")
+        val why = unwritable { runCatching { ReviewSession(git).begin(LoadedTarget(target, head, base, listOf(Commit(head, "pr"))), ScopeRange(base, head), "x") }.exceptionOrNull()?.message }
+        assertEquals("Review Lens couldn't write this review's file main null true", "$why ${runCli(git.root, "git", "branch", "--show-current")} ${ReviewLifecycle(git).active()} ${Files.exists(repo.resolve("mine.txt"))}")
+        Files.delete(repo.resolve("mine.txt"))
+    }
+
+    fun `test a tick that can't be saved is said, never an IDE error`() {
+        loadWorking(); notes.clear()
+        unwritable { tick(); pump(300) } // time for a send that should never start
+        assertEquals("[Viewed isn't saved: Review Lens couldn't write this review's file.] {} []", "${notes.map { "${it.title}: ${it.content}" }} ${service.meta!!.reviewed} $sent")
+    }
+
+    fun `test one review whose file can't be read leaves the list, and only its own progress unknown`() {
+        val listed = io.github.vatsarishabh22.reviewlens.services.ListedTarget(target, "t", null); val targets = io.github.vatsarishabh22.reviewlens.services.ReviewTargets(git)
+        Files.writeString(reviewFile, "{broken")
+        assertEquals(null, targets.progress(listed))
     }
 
     /** What stands at the next Start for [typed] in the box [open] made: the box as drawn, or the notices; and what is still saved. */

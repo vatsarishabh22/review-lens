@@ -103,7 +103,8 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
     val drafts = ReviewDrafts.of(project)
     // the review it opened on: its summary is that one's, whatever is under way when the popup closes
     val key = service.meta?.target?.key ?: return
-    val summary = JBTextArea(drafts.summary(key), 4, 0).apply {
+    val saved = drafts.summary(key)
+    val summary = JBTextArea(saved.orEmpty(), 4, 0).apply {
         lineWrap = true; wrapStyleWord = true; font = JBFont.label(); emptyText.text = "Leave a summary (optional)"
     }
     // the threads read again, for what changed since the review loaded: null while reading, false when it failed
@@ -125,7 +126,7 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
     // every redraw reads the review as it is now: the threads read again, a tick or a draft since the popup opened
     val update = {
         val outbox = drafts.outbox()
-        val scopeEnd = service.meta?.range?.to.orEmpty()
+        val scopeEnd = service.scopeEnd.orEmpty()
         val viewed = service.reviewedCount()
         // Mark as reviewed records the files viewed, so before every one is it would record nothing
         val markLocked = if (allViewed(viewed, service.changes.size)) null else "View every file first: $viewed of ${service.changes.size} viewed"
@@ -188,6 +189,8 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         JBLabel("Finish your review").apply { font = JBFont.label().asBold() }, vgap(4),
         fineprint, vgap(6),
         check, notes, vgap(4),
+        *(if (saved != null) emptyArray() else arrayOf(wrappingText("Couldn't read your saved summary, so this box is empty. The saved one won't be changed.", JBFont.small())
+            .apply { foreground = ReviewColors.warn; setSize(JBUI.scale(356), Short.MAX_VALUE.toInt()) }, vgap(6))),
         JBScrollPane(summary), vgap(8),
         *choices.filterKeys { it != null }.flatMap { (v, radio) -> option(v, radio) }.toTypedArray(),
         JSeparator(), vgap(6),

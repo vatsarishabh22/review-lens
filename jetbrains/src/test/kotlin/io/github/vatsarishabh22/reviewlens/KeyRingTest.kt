@@ -172,6 +172,18 @@ class KeyRingTest {
     }
 
     @Test
+    fun `a list whose tool got stuck after a 401 goes on through Review Lens when it holds the account, else says why`() {
+        fun host(answer: () -> OpenReviews, dead: Boolean) = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ReviewHost::class.java)) { _, m, _ -> when (m.name) { "openPullRequests" -> answer(); "getServer" -> "gitlab.com"; "getRepository" -> "me/shop"; "getName" -> "GitLab"; "getRefused" -> dead; else -> null } } as ReviewHost
+        val rows = listOf("Review Lens" to true, "glab" to true, "Review Lens" to false).map { (from, dead) ->
+            var picks = 0
+            val l = ReviewTargets(repo(), { if (picks++ == 0) Pick(host({ throw CliException("glab didn't answer in 10 s; check for a keychain prompt") }, dead), cli = "glab", remembered = "octo", signIn = "gitlab.com") else Pick(host({ OpenReviews(emptyList(), "octo") }, false), account = "octo", remembered = "octo") },
+                { _, _, _ -> }, { _, _, _ -> listOf(HeldAccount("Octo", listOf(from))) }).list()
+            "$from picks=$picks branches=${l.branchesOnly} ${l.why}"
+        }
+        assertEquals(listOf("Review Lens picks=2 branches=false null", "glab picks=1 branches=true glab didn't answer in 10 s; check for a keychain prompt", "Review Lens picks=1 branches=true glab didn't answer in 10 s; check for a keychain prompt"), rows)
+    }
+
+    @Test
     fun `a list of accounts that can't be read or written loses nobody, keeps no token, and still gives the card`() {
         val file = Files.createTempDirectory("rl-ring").resolve("accounts.json"); val vault = MapVault(); val a = Accounts(vault, AccountRowsFile { file })
         fun said(act: () -> Any?) = runCatching(act).fold({ "$it" }, { "${it.javaClass.simpleName}: ${it.message}" })

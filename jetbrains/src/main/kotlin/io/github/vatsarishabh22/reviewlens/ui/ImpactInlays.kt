@@ -219,7 +219,7 @@ class ImpactInlays(private val project: Project) : Disposable {
     private fun place(editor: Editor, fn: Impact, place: Place, ticked: Boolean): JComponent {
         val box = JBCheckBox(null, ticked).apply {
             isOpaque = false; toolTipText = "Checked"
-            addActionListener { ReviewService.of(project).update { it.tick(fn.key, fn.change.declaration.hash, place.key, isSelected) } }
+            addActionListener { if (!ReviewService.of(project).updateOrSay("Your check isn't saved") { it.tick(fn.key, fn.change.declaration.hash, place.key, isSelected) }) isSelected = ticked }
         }
         val where = row(JBLabel("${place.path}:${place.line}").apply { font = codeFont(editor) },
             ActionLink("↗") { openPath(project, place.path, line = place.line, columns = place.columns) }.apply { toolTipText = "Open, read-only" }, gap = 6)

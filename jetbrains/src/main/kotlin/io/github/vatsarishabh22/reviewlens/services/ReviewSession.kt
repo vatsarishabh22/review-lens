@@ -89,6 +89,7 @@ class ReviewSession(val git: GitClient, private val host: (ReviewTarget) -> Revi
      * scope's end ([ScopeRange.to]), so the files on disk are exactly what the scope delivers: one-commit scope = that commit.
      */
     fun begin(loaded: LoadedTarget, range: ScopeRange, scopeLabel: String, progress: (StartStep) -> Unit = {}): ActiveReview {
+        ReviewMeta.load(git, loaded.target.key) // one that can't be read stops here, before anything is parked or checked out
         val active = lifecycle.active()
         val review = when {
             active == null -> lifecycle.start(loaded.target, range.to, progress)

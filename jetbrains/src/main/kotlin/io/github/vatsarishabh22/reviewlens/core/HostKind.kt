@@ -100,9 +100,10 @@ data class InUse(val server: String, val login: String, val cli: String?, val he
 /**
  * A token was found but whose it is couldn't be told (the host didn't answer), or the keychain holding it couldn't be
  * read: said, never read as signed out. [timedOut] when no time was left to ask: after a 401 that is no replacement, so
- * the call stays a refusal (HostHttp's renewal).
+ * the call stays a refusal (HostHttp's renewal). [askAgain] for a tool stuck on a prompt: the next call picks again, as it may
+ * be answered by then; never for Review Lens's own keychain, where a pick could raise another password window.
  */
-class UncheckedAccount(message: String, val timedOut: Boolean = false) : RuntimeException(message)
+class UncheckedAccount(message: String, val timedOut: Boolean = false, val askAgain: Boolean = false) : RuntimeException(message)
 
 /**
  * A tool's token the host says is another account's, not the one asked for: no token for it (spec/gitlab.md, step 7), so
@@ -125,7 +126,7 @@ interface TokenSource {
     /**
      * Another token than [refused], which the server just answered 401 to (revoked, expired, a new sign-in meanwhile);
      * null when there is none. The transport treats a throw, or the refused token handed back, as no replacement, except
-     * [UncheckedAccount] with time left to ask: the call then fails with its words, not marked refused. An [OtherAccount]
+     * [UncheckedAccount] with time left to ask: the call then fails with its words, not marked refused (a stuck tool's pick is made again). An [OtherAccount]
      * leaves the call refused, in its words. A source whose renewal spends something single-use (a refresh token) renews
      * once for however many calls were refused with the same token.
      */

@@ -118,8 +118,9 @@ fun finishReview(project: Project, summary: String, verdict: Verdict?, failed: (
 /** A tick from the file's own tab (⌥R, its Viewed button) moves on and closes the tab, unless it was yours or holds a comment. */
 fun viewedFromFile(project: Project, change: FileChange, file: VirtualFile?) {
     val service = ReviewService.of(project)
+    val ticking = service.badge(change) != Badge.REVIEWED
     service.toggleReviewed(change)
-    if (service.badge(change) != Badge.REVIEWED) return
+    if (!ticking || service.badge(change) != Badge.REVIEWED) return // an untick, saved or not, or a tick that couldn't be
     service.nextUnreviewed(change.path)?.let { openChange(project, it) }
     if (file != null && file.url !in service.openBefore && !CommentInlays.of(project).holdsText(change.path)) FileEditorManager.getInstance(project).closeFile(file)
 }

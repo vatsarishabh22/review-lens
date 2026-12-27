@@ -80,7 +80,7 @@ class ReviewTargets(
 
     /**
      * Lists from one pick, so the host, fork and reason shown are one load's. A list refused on Review Lens's own account, or
-     * on a tool's sign-in of one Review Lens holds too, is loaded once more from a new pick, which knows whether the pair is gone (the card names the account), was renewed
+     * on a tool's sign-in of one Review Lens holds too (or that tool stuck after a 401), is loaded once more from a new pick, which knows whether the pair is gone (the card names the account), was renewed
      * meanwhile (it lists), or is kept and still refused (the reason, no card); the listing is the second load's whole.
      */
     fun list(): Listing {
@@ -110,7 +110,9 @@ class ReviewTargets(
                 repository = host?.repository ?: git.originUrl()?.let(::remotePath), held = all,
                 // a refused token (401) is signed out, as the card says; no answer says nothing of the account
                 inUse = picked.inUse(all, signedIn = failure?.refused != true), signedOut = picked.signedOut),
-                again = failure?.refused == true && (picked.account != null || all.any { it.login.equals(picked.remembered, ignoreCase = true) && HeldAccount.OWN in it.from }))
+                // a tool stuck after a 401 says so, not refused; Review Lens's own sign-in of the account still lists
+                again = all.any { it.login.equals(picked.remembered, ignoreCase = true) && HeldAccount.OWN in it.from }.let { ours ->
+                    failure?.refused == true && (picked.account != null || ours) || picked.cli != null && ours && host?.refused == true })
         }
         // a list read as another account than the remembered one (glab holds one) lists nothing as it; one naming nobody is said
         val remembered = picked.remembered
@@ -154,7 +156,8 @@ class ReviewTargets(
      * typed), counted in its own saved scope and against the PR's head now; null when it was only opened.
      */
     fun progress(listed: ListedTarget): ReviewProgress? {
-        val meta = ReviewMeta.load(git, listed.target.key) ?: return null
+        // one that can't be read (logged) leaves its own row without progress, never the list without rows
+        val meta = runCatching { ReviewMeta.load(git, listed.target.key) }.getOrNull() ?: return null
         val drafts = meta.drafts.orEmpty().count { !it.posted }
         if (meta.reviewed.isEmpty() && meta.verdict == null && drafts == 0 && meta.summary == null && meta.typing == null) return null
         val changes = runCatching { git.changes(meta.range) }.getOrNull() ?: return null

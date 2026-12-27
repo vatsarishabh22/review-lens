@@ -175,8 +175,30 @@ class ReviewHostTest {
             who = { t, _ -> if (t == "glpat-expired") throw CliException("401 Unauthorized", refused = true) else "alice" }, read = { held },
             renew = { if (++renews == 1) throw CliException("glab timed out", timedOut = true) else held = "glpat-renewed" })
         // the list's 401 renews: glab fails once and GitLab refuses the token whose it is, so it's dead; the next pick renews again
-        val renewedOnce = glab().renewed(glab().token(5_000)!!, 5_000)
-        assertEquals(listOf("glpat-expired", "glpat-renewed", 2), listOf(renewedOnce, glab().token(5_000), renews))
+        val renewedOnce = runCatching { glab().renewed(glab().token(5_000)!!, 5_000) }.exceptionOrNull()?.message
+        assertEquals(listOf("glab timed out; check for a keychain prompt", "glpat-renewed", 2), listOf(renewedOnce, glab().token(5_000), renews))
+    }
+
+    /** One rule for both tools (spec/gitlab.md step 7): a tool that couldn't be asked loses nothing, whether a call was refused or a pick is made. */
+    @Test
+    fun `gh or glab stuck after a 401 is said, never read as signed out, unless it had no time or the token still works`() {
+        val git = GitClient(Files.createTempDirectory("review-lens-stuck"))
+        fun stuck(tool: String): Nothing = throw CliException("$tool didn't answer in 10 s", timedOut = true)
+        val revoked = { throw CliException("401", refused = true) }
+        fun said(ask: () -> String?) = runCatching(ask).fold({ "$it" }, { e -> "${e.message}" + if ((e as? UncheckedAccount)?.timedOut == true) " (no time)" else if (e is UncheckedAccount) (if (e.askAgain) "" else " (never asked again)") else " (${e.javaClass.simpleName})" })
+        fun gh(whose: () -> String?) = GhToken(git, "github${System.nanoTime()}.example.com", "Vats", { _, _ -> stuck("gh") }, { _, _ -> whose() })
+        fun glab(whose: () -> String?) = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken("gitlab${System.nanoTime()}.example.com", "Vats", who = { _, _ -> whose() }, read = { "tok" }, renew = { stuck("glab") })
+        for ((tool, source) in listOf<Pair<String, (() -> String?) -> TokenSource>>("gh" to ::gh, "glab" to ::glab))
+            assertEquals(tool, listOf("$tool didn't answer in 10 s; check for a keychain prompt", "tok", "Couldn't tell which account $tool's token is: $tool didn't answer in 10 s (no time)"),
+                listOf(said { source(revoked).renewed("tok", 20_000) }, said { source { "Vats" }.renewed("tok", 20_000) }, said { source(revoked).renewed("tok", 500) }))
+        // gh's second read cut short by a slow first one: judged by the time it got itself
+        val slow = GhToken(git, "github${System.nanoTime()}.example.com", "Vats", { args, _ -> if ("--user" in args) { Thread.sleep(400); throw CliException("unknown flag: --user") } else stuck("gh") }, { _, _ -> revoked() })
+        assertEquals("Couldn't tell which account gh's token is: gh didn't answer in 10 s (no time)", said { slow.renewed("tok", 2_300) })
+        // a review's pick: glab's dead token, its renewal stuck. The pick's own words and no card (a timed-out tool)
+        assertEquals("glab didn't answer in 10 s (CliException)", said { glab(revoked).token(10_000) })
+        assertEquals("cut short, no prompt is blamed", "Couldn't tell which account glab's token is: glab didn't answer in 10 s (no time)", said { glab(revoked).token(1_500) })
+        val pick = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.com", "Vats", { null }, { glab(revoked) })
+        assertEquals("true glab didn't answer in 10 s; check for a keychain prompt", "${pick.unanswered} ${pick.why}")
     }
 
     @Test

@@ -5,7 +5,10 @@ import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import java.awt.datatransfer.StringSelection
 
 const val TITLE = "Review Lens"
 
@@ -51,6 +54,14 @@ class ReviewNotice(title: String, content: String, type: NotificationType) : Not
 /** Says a [ReviewNotice]: one about the review under way, which Exit expires. */
 fun notifyInReview(project: Project, title: String, content: String, type: NotificationType = NotificationType.INFORMATION): Notification =
     ReviewNotice(title, content, type).also { it.notify(project) }
+
+/** "Copy text" in a notice that gives [text] back. */
+fun copyText(project: Project, text: String): AnAction = DumbAwareAction.create("Copy text") { toClipboard(project, text) }
+
+fun toClipboard(project: Project, text: String) {
+    CopyPasteManager.getInstance().setContents(StringSelection(text))
+    notify(project, "Copied", "Your text is on the clipboard.")
+}
 
 fun notify(project: Project, title: String, content: String, type: NotificationType = NotificationType.INFORMATION, vararg actions: AnAction): Notification =
     NotificationGroupManager.getInstance().getNotificationGroup(TITLE).createNotification(title, content, type)
