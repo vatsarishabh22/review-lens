@@ -19,6 +19,12 @@ interface SignIn {
     /** The host's name in the card's words ("GitHub"). */
     val hostName: String
 
+    /** What the approval asks for, in the host's own words, a space between two ("repo read:org"). */
+    val scope: String
+
+    /** Whether the host's page lets you choose the account; else it connects the one the browser is signed in to. */
+    val picksAccount: Boolean
+
     /** A new code; throws with the reason when the host gives none. */
     fun code(): DeviceCode
 

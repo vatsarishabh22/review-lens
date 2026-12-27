@@ -4,8 +4,6 @@ import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.JBColor
 import com.intellij.ui.RoundedLineBorder
@@ -18,6 +16,10 @@ import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.WrapLayout
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
+import io.github.vatsarishabh22.reviewlens.ui.SignInRun.Companion.asks
+import io.github.vatsarishabh22.reviewlens.ui.SignInRun.Companion.copyButton
+import io.github.vatsarishabh22.reviewlens.ui.SignInRun.Companion.minutes
+import io.github.vatsarishabh22.reviewlens.ui.SignInRun.Companion.toClipboard
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -31,14 +33,12 @@ import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.Insets
 import java.awt.RenderingHints
-import java.awt.datatransfer.StringSelection
 import javax.swing.Icon
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JTextPane
 import javax.swing.SwingConstants
-import javax.swing.Timer
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 
@@ -70,10 +70,8 @@ class ConnectScreen(
         fun close()
     }
 
-    /** One sign-in, from its code to its end: [cancelled] by Back or a newer one, [shown] until the screen is taken away. EDT, but [cancelled] read by its thread. */
-    private class Run(val server: String, val flow: SignIn, val unit: ReviewUnit) { @Volatile var cancelled = false; var shown = true }
-
-    private var run: Run? = null
+    /** The latest sign-in, shown or not. EDT only. */
+    private var run: SignInRun? = null
     private val page = Page()
 
     init {
@@ -82,103 +80,77 @@ class ConnectScreen(
 
     /** Asks [server] for a code and shows it; an earlier one still waiting ends. */
     fun open(server: String, unit: ReviewUnit) {
-        val mine = Run(server, signIn(server) ?: return on.close(), unit)
-        stop(); run = mine
-        val host = mine.flow.hostName
+        val flow = signIn(server) ?: return on.close()
+        stop()
+        val host = flow.hostName
         draw(FaceIcon(), "New $host account", "Approve it once in your browser", note("Asking $host for a code…").apply { icon = AnimatedIcon.Default(); horizontalAlignment = SwingConstants.CENTER })
-        pooled {
-            val held = runCatching { own(server) }.getOrDefault(emptyList())
-            val code = runCatching { mine.flow.code() }
-            later {
-                if (mine.cancelled) return@later
-                code.fold({ if (mine.shown) showCode(mine, it, sent = false); wait(mine, it, held) }, { failed(mine, it.message ?: "$host gave no sign-in code") })
-            }
-        }
+        val steps = Steps(server, flow, unit)
+        val mine = SignInRun(flow, gone, steps).also { run = it }
+        // before the code: once approved, the new account is in the list too
+        ApplicationManager.getApplication().executeOnPooledThread { steps.held = runCatching { own(server) }.getOrDefault(emptyList()); mine.begin() }
     }
 
     /** A review takes the panel: the sign-in goes on, no longer shown. */
-    fun leave() { run?.shown = false }
+    fun leave() { run?.hide() }
 
-    /** Ends the sign-in that waits; its thread notices within a quarter second. */
-    fun stop() { run?.cancelled = true; run = null }
+    fun stop() { run?.cancel(); run = null }
 
-    private fun wait(mine: Run, code: DeviceCode, held: List<String>) = pooled {
-        val app = ApplicationManager.getApplication()
-        val end = runCatching { mine.flow.await(code) { mine.cancelled || SignInCard.closing || app.isDisposed } }
-        // never dropped: an account stored is heard even with its window closed
-        app.invokeLater({ land(mine, end, code, held) }, ModalityState.any())
-    }
+    /** What one sign-in shows, from its code to its end. */
+    private inner class Steps(val server: String, val flow: SignIn, val unit: ReviewUnit) : SignInRun.Screen {
+        /** The accounts held before it. */
+        @Volatile var held = emptyList<String>()
+        private val host = flow.hostName
 
-    private fun land(mine: Run, end: Result<SignInEnd>, code: DeviceCode, held: List<String>) {
-        val host = mine.flow.hostName
-        val got = (end.getOrNull() as? SignInEnd.SignedIn)?.login
-        if (gone()) { if (got != null) pooled { on.heard(mine.server, got) }; return }
-        // approved as Back was clicked: stored all the same, so it is said
-        val shown = mine.shown && !mine.cancelled
-        if (got != null) {
+        override fun code(code: DeviceCode) = showCode(code, sent = false)
+
+        override fun signedIn(login: String, shown: Boolean) {
             // Review Lens's own when it reviews here, though its list couldn't be read
             val here = now()?.takeIf { it.cli == null }?.login
-            if (shown) if ((held + listOfNotNull(here)).any { it.equals(got, ignoreCase = true) }) alreadyHeld(mine, got) else connected(mine, got)
-            return on.stored(mine.server, got, "Signed in to $host as $got", shown)
+            if (shown) if ((held + listOfNotNull(here)).any { it.equals(login, ignoreCase = true) }) alreadyHeld(login) else connected(login)
+            on.stored(server, login, "Signed in to $host as $login", shown)
         }
-        if (mine.cancelled) return
-        end.onFailure { return failed(mine, it.message ?: "$host refused the sign-in") }
-        if (!shown) return
-        val site = code.verificationUri.removePrefix("https://").substringBefore('/')
-        when (end.getOrNull()) {
-            SignInEnd.Expired -> ended(mine, "The code ran out", "Nobody approved it on $site in ${minutes(code)} minutes. A new code starts the sign-in again.", "Get a new code")
-            SignInEnd.Denied -> ended(mine, "Sign-in was cancelled on $host", "Cancel was pressed on $site, so Review Lens got no token.", "Sign in again")
-            else -> Unit
+
+        override fun ended(title: String, why: String, again: String) = again(FaceIcon(bad = true), title, why, again)
+        override fun failed(title: String, text: String) = on.failed(title, text)
+        override fun heard(login: String) = on.heard(server, login)
+
+        private fun showCode(code: DeviceCode, sent: Boolean) {
+            val site = code.verificationUri.removePrefix("https://")
+            if (!sent) code.toClipboard()
+            val open = JButton(if (sent) "Open ${site.substringBefore('/')} again" else "Open $site").apply { addActionListener { browse(code.verificationUri); if (!sent) showCode(code, sent = true) } }
+            if (!sent) open.putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)
+            val hint = if (flow.picksAccount) styled("If ${site.substringBefore('/')} shows an account you already use, choose " to false, "Use a different account" to true, " there." to false)
+                else styled("${site.substringBefore('/')} connects the account you're signed in to there, so switch to the new one first." to false)
+            draw(FaceIcon(), "New $host account", "Approve it once in your browser",
+                Step(StepMark.DONE, "Your code is copied", codeBox(code), note("It works for ${code.minutes} minutes.")),
+                Step(if (sent) StepMark.DONE else StepMark.of(2, now = true), "Enter it on $host as the new account", hint, wide(open)),
+                if (sent) Step(AnimatedIcon.Default(), "Waiting for your approval…", last = true) else Step(StepMark.of(3, now = false), "Your new account appears here", last = true, later = true),
+                vgap(16), foot(asks(flow, unit)))
         }
-    }
 
-    private fun showCode(mine: Run, code: DeviceCode, sent: Boolean) {
-        val host = mine.flow.hostName
-        val site = code.verificationUri.removePrefix("https://")
-        if (!sent) copy(code)
-        val open = JButton(if (sent) "Open ${site.substringBefore('/')} again" else "Open $site").apply { addActionListener { browse(code.verificationUri); if (!sent) showCode(mine, code, sent = true) } }
-        if (!sent) open.putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)
-        // GitHub's page lets you choose the account; GitLab's takes the one the browser is signed in to (both seen)
-        val hint = if (mine.unit.viewedOnHost) styled("If ${site.substringBefore('/')} shows an account you already use, choose " to false, "Use a different account" to true, " there." to false)
-            else styled("${site.substringBefore('/')} connects the account you're signed in to there, so switch to the new one first." to false)
-        val scope = if (mine.unit.viewedOnHost) "repo" else "api"
-        draw(FaceIcon(), "New $host account", "Approve it once in your browser",
-            Step(StepMark.DONE, "Your code is copied", codeBox(code), note("It works for ${minutes(code)} minutes.")),
-            Step(if (sent) StepMark.DONE else StepMark.of(2, now = true), "Enter it on $host as the new account", hint, wide(open)),
-            if (sent) Step(AnimatedIcon.Default(), "Waiting for your approval…", last = true) else Step(StepMark.of(3, now = false), "Your new account appears here", last = true, later = true),
-            vgap(16), foot("Review Lens asks for the $scope scope: to list ${mine.unit.short}s and post your review${if (mine.unit.viewedOnHost) " and sync Viewed" else ""}. The token is kept in your IDE's password store."))
-    }
-
-    /** [got] is new to Review Lens: who reviews here is unchanged until you say so. */
-    private fun connected(mine: Run, got: String) {
-        val at = now()
-        val same = at?.login.equals(got, ignoreCase = true)
-        // gh or glab only stood in for the sign-in that ended: the repository is back on Review Lens's by itself
-        if (same && at?.handover == true) return draw(FaceIcon(got), "$got is connected", "This repository uses Review Lens's sign-in again.", wide(primary("Done") { on.close() }), back = false)
-        val who = at?.let {
-            if (same) card(JBLabel(AvatarIcon(it.login, it.login, 22)), styled("This repository still uses ${it.cli}'s sign-in of it" to false))
-            else card(JBLabel(AvatarIcon(it.login, it.login, 22)), stack(styled("This repository is still reviewed as" to false), wrappingText(it.login, JBFont.label().asBold())))
+        /** [got] is new to Review Lens: who reviews here is unchanged until you say so. */
+        private fun connected(got: String) {
+            val at = now()
+            val same = at?.login.equals(got, ignoreCase = true)
+            // gh or glab only stood in for the sign-in that ended: the repository is back on Review Lens's by itself
+            if (same && at?.handover == true) return draw(FaceIcon(got), "$got is connected", "This repository uses Review Lens's sign-in again.", wide(primary("Done") { on.close() }), back = false)
+            val who = at?.let {
+                if (same) card(JBLabel(AvatarIcon(it.login, it.login, 22)), styled("This repository still uses ${it.cli}'s sign-in of it" to false))
+                else card(JBLabel(AvatarIcon(it.login, it.login, 22)), stack(styled("This repository is still reviewed as" to false), wrappingText(it.login, JBFont.label().asBold())))
+            }
+            val parts = listOfNotNull(who, who?.let { vgap(14) },
+                wide(primary(if (same) "Use the new sign-in here" else "Review as $got here") { on.use(got) }), vgap(6),
+                wide(JButton("Done").apply { addActionListener { on.close() } }), vgap(12),
+                Wrapped().apply { add(note("Not the account you meant?")); add(ActionLink("Remove it") { on.remove(server, got) }.apply { font = JBFont.small() }) })
+            draw(FaceIcon(got), "$got is connected", if (at == null) "You can now choose it for this repository." else null, *parts.toTypedArray(), back = false)
         }
-        val parts = listOfNotNull(who, who?.let { vgap(14) },
-            wide(primary(if (same) "Use the new sign-in here" else "Review as $got here") { on.use(got) }), vgap(6),
-            wide(JButton("Done").apply { addActionListener { on.close() } }), vgap(12),
-            Wrapped().apply { add(note("Not the account you meant?")); add(ActionLink("Remove it") { on.remove(mine.server, got) }.apply { font = JBFont.small() }) })
-        draw(FaceIcon(got), "$got is connected", if (at == null) "You can now choose it for this repository." else null, *parts.toTypedArray(), back = false)
+
+        private fun alreadyHeld(got: String) = again(FaceIcon(got), "$got was already connected",
+            "Nothing changed. " + if (flow.picksAccount) "For a different one, choose Use a different account on $server." else "For a different one, sign in to $server as it first.", "Get a new code")
+
+        private fun again(face: Icon, title: String, why: String, again: String) =
+            draw(face, title, why, wide(primary(again) { open(server, unit) }))
     }
-
-    private fun alreadyHeld(mine: Run, got: String) = again(mine, FaceIcon(got), "$got was already connected",
-        "Nothing changed. " + if (mine.unit.viewedOnHost) "For a different one, choose Use a different account on ${mine.server}." else "For a different one, sign in to ${mine.server} as it first.", "Get a new code")
-
-    private fun failed(mine: Run, reason: String) {
-        val title = "Couldn't sign in to ${mine.flow.hostName}"
-        if (mine.shown) ended(mine, title, "$reason, so nothing was kept. Approving again takes a new code.", "Try again")
-        else on.failed(title, "$reason, so nothing was kept.")
-    }
-
-    private fun ended(mine: Run, title: String, why: String, again: String) = again(mine, FaceIcon(bad = true), title, why, again)
-
-    private fun again(mine: Run, face: Icon, title: String, why: String, again: String) =
-        draw(face, title, why, wide(primary(again) { open(mine.server, mine.unit) }))
 
     private fun draw(face: Icon, title: String, sub: String?, vararg body: JComponent, back: Boolean = true) {
         page.removeAll()
@@ -191,17 +163,8 @@ class ConnectScreen(
 
     private fun codeBox(code: DeviceCode): JComponent {
         val text = JBLabel(code.userCode).apply { font = JBFont.create(Font(Font.MONOSPACED, Font.BOLD, 19)) }
-        // as wide as its longest word, so the row never jumps
-        val copy = JButton("Copy again").apply { isOpaque = false; preferredSize = preferredSize; this.text = "Copy" }
-        val again = Timer(SignInCard.COPIED_MS) { copy.text = "Copy again" }.apply { isRepeats = false }
-        copy.addActionListener { copy(code); copy.text = "Copied"; again.restart() }
-        return CodeBox(text, copy)
+        return CodeBox(text, copyButton(code))
     }
-
-    private fun copy(code: DeviceCode) = CopyPasteManager.getInstance().setContents(StringSelection(code.userCode))
-    private fun minutes(code: DeviceCode) = (code.expiresInS + 59) / 60
-    private fun pooled(work: () -> Unit) { ApplicationManager.getApplication().executeOnPooledThread(work) }
-    private fun later(work: () -> Unit) = ApplicationManager.getApplication().invokeLater(work, ModalityState.any()) { gone() }
 
     private fun note(text: String) = mutedLabel(text)
     private fun primary(text: String, act: () -> Unit) = JButton(text).apply { putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true); addActionListener { act() } }

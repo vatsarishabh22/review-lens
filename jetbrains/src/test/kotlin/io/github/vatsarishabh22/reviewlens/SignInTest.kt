@@ -854,4 +854,9 @@ class SignInTest {
             "refused, a repository of another account: nobody | $said", "signed out here: nobody",
             "its renewal refused by the host: octo without its pair", "renewed: octo", "another signed in after: work | octo").joinToString("\n"), rows.joinToString("\n"))
     }
+
+    /** What the screens say of each host is what its own sign-in asks for and its own page does (both pages seen). */
+    @Test
+    fun `each host's sign-in says the scopes it asks for and whether its page picks the account`() =
+        assertEquals(listOf("GitHub [repo read:org] true", "GitLab [api] false"), SignInApp.entries.map { DeviceFlow(it, Accounts(MapVault())) }.map { "${it.hostName} [${it.scope}] ${it.picksAccount}" })
 }

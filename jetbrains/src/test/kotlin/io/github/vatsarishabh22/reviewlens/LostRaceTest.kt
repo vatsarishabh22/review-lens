@@ -343,7 +343,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val heard = java.util.concurrent.CopyOnWriteArrayList<String>()
         // never Review Lens's real store: the sign-in is a fake that ends signed in once released
         val fake = object : SignIn {
-            override val hostName = "GitHub"
+            override val hostName = "GitHub"; override val scope = "repo read:org"; override val picksAccount = true
             override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
             override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd { release.await(); return SignInEnd.SignedIn("other") }
         }
@@ -359,7 +359,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test Copy says it copied, then offers to copy again, never moving the row`() {
         val end = java.util.concurrent.CountDownLatch(1)
         val fake = object : SignIn {
-            override val hostName = "GitHub"
+            override val hostName = "GitHub"; override val scope = "repo read:org"; override val picksAccount = true
             override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
             override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd { end.await(); return SignInEnd.Stopped }
         }
@@ -400,7 +400,7 @@ class LostRaceTest : BasePlatformTestCase() {
             Row("a review starts, approved as another", asked = "alice") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
             Row("a review starts, fails after approval", ends = "fails") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
             Row("a review starts, the code runs out", ends = "runs out") { c, _ -> c.offer(null, null, ReviewUnit.PR) },
-            Row("the IDE closes") { _, _ -> io.github.vatsarishabh22.reviewlens.ui.SignInCard.closing = true },
+            Row("the IDE closes") { _, _ -> io.github.vatsarishabh22.reviewlens.ui.SignInRun.closing = true },
             // the same card on gitlab.com: its words name the host its own sign-in reports
             Row("GitLab: a review starts", host = "GitLab") { c, _ -> c.offer(null, null, ReviewUnit.MR) },
             Row("GitLab: a review starts, fails after approval", ends = "fails", host = "GitLab") { c, _ -> c.offer(null, null, ReviewUnit.MR) },
@@ -413,7 +413,7 @@ class LostRaceTest : BasePlatformTestCase() {
             val returned = java.util.concurrent.atomic.AtomicInteger()
             // never Review Lens's real store: a fake that ends as the real flow does once the host answers
             val fake = object : SignIn {
-                override val hostName = row.host
+                override val hostName = row.host; override val scope = if (row.host == "GitLab") "api" else "repo read:org"; override val picksAccount = row.host != "GitLab"
                 override fun code(): DeviceCode {
                     val code = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
                     if (row.ends != "no code" && row.ends != "late code") return code
@@ -443,7 +443,7 @@ class LostRaceTest : BasePlatformTestCase() {
                 assertTrue("${row.event}: every wait ended", waitUntil { returned.get() == waits })
                 pump(300)
                 assertEquals("${row.event}: a wait began for a code nobody saw", waits, calls.get())
-            } finally { io.github.vatsarishabh22.reviewlens.ui.SignInCard.closing = false }
+            } finally { io.github.vatsarishabh22.reviewlens.ui.SignInRun.closing = false }
             "${row.event}: ${heard.ifEmpty { listOf("nothing said") }.joinToString()}"
         }
         assertEquals(listOf(
@@ -476,7 +476,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val release = java.util.concurrent.CountDownLatch(1)
         val gone = java.util.concurrent.atomic.AtomicBoolean()
         val fake = object : SignIn {
-            override val hostName = "GitHub"
+            override val hostName = "GitHub"; override val scope = "repo read:org"; override val picksAccount = true
             override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
             override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd { release.await(); return SignInEnd.SignedIn("other") }
         }
@@ -492,8 +492,8 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test the IDE closing past its last can-exit check stops every sign-in`() {
         // the listener alone, never the platform's TOPIC: that would run the IDE's own shutdown listeners
-        try { io.github.vatsarishabh22.reviewlens.ui.SignInCard.Closing().appWillBeClosed(false); assertTrue(io.github.vatsarishabh22.reviewlens.ui.SignInCard.closing) }
-        finally { io.github.vatsarishabh22.reviewlens.ui.SignInCard.closing = false }
+        try { io.github.vatsarishabh22.reviewlens.ui.SignInRun.Closing().appWillBeClosed(false); assertTrue(io.github.vatsarishabh22.reviewlens.ui.SignInRun.closing) }
+        finally { io.github.vatsarishabh22.reviewlens.ui.SignInRun.closing = false }
     }
 
     fun `test a sign-in no card shows that failed is said as a warning`() {
@@ -1118,7 +1118,7 @@ class LostRaceTest : BasePlatformTestCase() {
     private inner class Connects(val login: String) {
         val approve = java.util.concurrent.CountDownLatch(1)
         val panel = panel { object : SignIn {
-            override val hostName = "GitHub"
+            override val hostName = "GitHub"; override val scope = "repo read:org"; override val picksAccount = true
             override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
             override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd {
                 while (!approve.await(20, java.util.concurrent.TimeUnit.MILLISECONDS)) if (stopped()) return SignInEnd.Stopped
@@ -2761,7 +2761,7 @@ class LostRaceTest : BasePlatformTestCase() {
     }
 
     fun `test a refusal that lands while a sign-in's code shows leaves the code, its reason said once back`() {
-        val fake = object : SignIn { override val hostName = "GitHub"; override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
+        val fake = object : SignIn { override val hostName = "GitHub"; override val scope = "repo read:org"; override val picksAccount = true; override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
             override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd { while (!stopped()) Thread.sleep(20); return SignInEnd.Stopped } }
         val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, {}, { _, _ -> }, signIn = { fake }, onFailed = { _, _ -> })
         fun texts() = com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JComponent::class.java).mapNotNull { (it as? javax.swing.text.JTextComponent)?.text ?: (it as? javax.swing.JLabel)?.text ?: (it as? javax.swing.JButton)?.text }
@@ -2773,7 +2773,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test the account selected and a refusal stay when the question comes again with git's account known, and a refusal shows on any card but a code`() {
         val ends = java.util.concurrent.LinkedBlockingQueue<SignInEnd>()
-        val fake = object : SignIn { override val hostName = "GitHub"; override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
+        val fake = object : SignIn { override val hostName = "GitHub"; override val scope = "repo read:org"; override val picksAccount = true; override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
             override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd { while (!stopped()) ends.poll(20, java.util.concurrent.TimeUnit.MILLISECONDS)?.let { return it }; return SignInEnd.Stopped } }
         val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, {}, { _, _ -> }, signIn = { fake }, onFailed = { _, _ -> })
         fun <T : javax.swing.JComponent> of(type: Class<T>) = com.intellij.util.ui.UIUtil.findComponentsOfType(card, type)

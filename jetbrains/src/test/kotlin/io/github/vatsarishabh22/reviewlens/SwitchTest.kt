@@ -131,8 +131,7 @@ class SwitchTest {
         val heard = mutableListOf<String>()
         val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, l, _ -> heard += "signed in $l" }, {}, { s, l -> heard += "stored $s $l" }, onFailed = { _, _ -> })
         card.offer("github.com", "alice", ReviewUnit.PR, repository = "you/shop")
-        val end = SignInEnd.SignedIn("bob")
-        card.javaClass.getDeclaredMethod("signedIn", end.javaClass).apply { isAccessible = true }.invoke(card, end)
+        card.javaClass.getDeclaredMethod("signedIn", String::class.java).apply { isAccessible = true }.invoke(card, "bob")
         // bob's pair was stored: the other windows' reviews going as bob hear it; this card stays on "You signed in as bob, not alice"
         assertEquals(listOf("stored github.com bob"), heard)
     }

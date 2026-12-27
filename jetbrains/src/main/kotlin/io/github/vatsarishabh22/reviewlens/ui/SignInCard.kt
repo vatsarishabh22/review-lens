@@ -1,10 +1,6 @@
 package io.github.vatsarishabh22.reviewlens.ui
 
-import com.intellij.ide.AppLifecycleListener
 import com.intellij.ide.BrowserUtil
-import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.RoundedLineBorder
@@ -14,20 +10,21 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.WrapLayout
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
+import io.github.vatsarishabh22.reviewlens.ui.SignInRun.Companion.asks
+import io.github.vatsarishabh22.reviewlens.ui.SignInRun.Companion.copyButton
+import io.github.vatsarishabh22.reviewlens.ui.SignInRun.Companion.minutes
+import io.github.vatsarishabh22.reviewlens.ui.SignInRun.Companion.toClipboard
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.Font
-import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import java.util.concurrent.atomic.AtomicReference
 import javax.swing.ButtonGroup
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JRadioButton
 import javax.swing.SwingConstants
-import javax.swing.Timer
 
 /**
  * The card a list shows when Review Lens can sign in to origin's server itself (spec/gitlab.md, Signing in; the prototype's
@@ -68,16 +65,10 @@ class SignInCard(
     private var unit = ReviewUnit.PR
     /** Whether the card shows the offer, not a code or how a sign-in ended: only the offer names the repository. */
     private var atOffer = false
-    /** What the card shows: the ask for a code (its code is dropped when the card moves on), or a [Wait]; null for neither. */
-    private val waiting = AtomicReference<Any?>(null)
     /** This card's latest sign-in, shown or not: a new one, or Cancel, ends it. EDT only. */
-    private var latest: Ask? = null
-
-    /** A sign-in under way, shown or not, until Cancel or a new one on this card ends it. */
-    private open class Ask { @Volatile var cancelled = false }
-
-    /** One sign-in from its code to its end, apart from what the card shows: where, how and as whom it was asked. */
-    private class Wait(val server: String, val flow: SignIn, val asked: String?) : Ask()
+    private var run: SignInRun? = null
+    /** Whether the card shows a sign-in: its ask for a code, or the code. */
+    private val signingIn get() = run?.shown == true
 
     init { isOpaque = false; border = JBUI.Borders.empty(8, 10, 4, 10); isVisible = false }
 
@@ -93,7 +84,7 @@ class SignInCard(
             return
         }
         question = null
-        waiting.set(null) // stops showing a sign-in, never ends it
+        run?.hide() // never ends it
         this.server = server; this.account = account; this.unit = unit; this.repository = repository; this.others = others; this.signedOut = signedOut
         isVisible = server != null
         if (server != null) showOffer()
@@ -117,7 +108,7 @@ class SignInCard(
     }
 
     /** Selects [login] in the question, as a click on it would. */
-    fun choose(login: String) { chosen = login; refused = null; if (question != null && waiting.get() == null) showOffer() }
+    fun choose(login: String) { chosen = login; refused = null; if (question != null && !signingIn) showOffer() }
 
     /** Whether an account picked couldn't be used: from then on, what can go on without one shows too. */
     var refusing = false; private set
@@ -128,7 +119,7 @@ class SignInCard(
         val unseen = listOf("Could not resolve to a Repository", "did not return this project").any { it in reason }
         refused = if (unseen && question?.beforeList == true) "$login can't see ${repository ?: "this repository"}: $reason. Pick another account." else "$reason."
         refusing = true
-        if (waiting.get() == null) showOffer() // a code asked for meanwhile stays; its Cancel shows this
+        if (!signingIn) showOffer() // a code asked for meanwhile stays; its Cancel shows this
     }
 
     private fun showQuestion(q: FirstQuestion, below: String?) {
@@ -174,77 +165,40 @@ class SignInCard(
     }
 
     private fun begin() {
+        val at = server ?: return
         val flow = flow ?: return
         atOffer = false
-        val mine = Ask().also { stop(); latest = it; waiting.set(it) }
-        val noCode = "${flow.hostName} gave no sign-in code"
+        stop()
+        val asked = asked
         show(card(line("Asking $hostName for a code…").apply { icon = AnimatedIcon.Default() }))
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val code = runCatching { flow.code() }
-            later {
-                if (waiting.get() === mine) code.fold({ showCode(flow, it, mine) }, { failed(it.message ?: noCode) })
-                else if (!mine.cancelled) code.onFailure { onFailed("Couldn't sign in to ${flow.hostName}", "${it.message ?: noCode}, so nothing was kept.") }
-            }
-        }
+        run = SignInRun(flow, gone, object : SignInRun.Screen {
+            override fun code(code: DeviceCode) = showCode(flow, code)
+            override fun signedIn(login: String, shown: Boolean) = if (shown) signedIn(login) else onSignedIn(at, login, title(flow.hostName, login, asked)) // never a card over the newer one on screen
+            override fun ended(title: String, why: String, again: String) = show(card(bold(title), fine(why), vgap(8), row(primary(again) { begin() }, cancelButton())))
+            override fun failed(title: String, text: String) = onFailed(title, text)
+            override fun heard(login: String) = heard(at, login)
+        }).also { it.begin() }
     }
 
-    private fun showCode(flow: SignIn, code: DeviceCode, asking: Any) {
-        val at = server ?: return
-        val mine = Wait(at, flow, asked).also { latest = it }
-        waiting.compareAndSet(asking, mine)
-        CopyPasteManager.getInstance().setContents(StringSelection(code.userCode))
-        val wait = line("The code is copied. It works for ${minutes(code)} minutes.")
+    private fun showCode(flow: SignIn, code: DeviceCode) {
+        code.toClipboard()
+        val wait = line("The code is copied. It works for ${code.minutes} minutes.")
         val open = primary("Open ${code.verificationUri.removePrefix("https://")}") {
             BrowserUtil.browse(code.verificationUri)
             wait.icon = AnimatedIcon.Default(); wait.text = "Waiting for you to approve in the browser…"
         }
         val codeLine = JBLabel(code.userCode).apply { font = JBFont.create(Font(Font.MONOSPACED, Font.BOLD, 20)) }
-        // as wide as its longest word, so the row never jumps
-        val copy = JButton("Copy again").apply { isOpaque = false; preferredSize = preferredSize; text = "Copy" }
-        val again = Timer(COPIED_MS) { copy.text = "Copy again" }.apply { isRepeats = false }
-        copy.addActionListener { CopyPasteManager.getInstance().setContents(StringSelection(code.userCode)); copy.text = "Copied"; again.restart() }
-        val cancel = cancelButton()
-        show(card(bold("Enter this code on $hostName"), vgap(6), row(codeLine, copy), vgap(8), row(open, cancel), vgap(6), wait),
-            below = "Review Lens asks for the ${if (flow.hostName == "GitLab") "api" else "repo"} scope: to list ${unit.short}s and post your review${if (unit.viewedOnHost) " and sync Viewed" else ""}. The token is kept in your IDE's password store.")
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val app = ApplicationManager.getApplication()
-            // ponytail: a closed window's card and project stay held until this ends (a code lives 15 min at most); a weak
-            // reference if that ever matters
-            val end = runCatching { flow.await(code) { mine.cancelled || closing || app.isDisposed } }
-            landed { land(mine, end, code) }
-        }
+        show(card(bold("Enter this code on $hostName"), vgap(6), row(codeLine, copyButton(code)), vgap(8), row(open, cancelButton()), vgap(6), wait),
+            below = asks(flow, unit))
     }
 
-    /**
-     * [wait]'s end, whatever the card shows now: the card's own when it still shows it; else a balloon (signed in, or its
-     * ask for the token failed; a code that ran out or was cancelled says nothing); with the window closed, the other windows hear it.
-     */
-    private fun land(wait: Wait, end: Result<SignInEnd>, code: DeviceCode) {
-        val got = end.getOrNull() as? SignInEnd.SignedIn
-        // no card or balloon, but the other windows' reviews hear the change, off EDT
-        if (gone()) { got?.let { ApplicationManager.getApplication().executeOnPooledThread { heard(wait.server, it.login) } }; return }
-        if (waiting.get() === wait) { waiting.set(null); return end.fold({ ended(it, code) }, { failed(it.message ?: "$hostName refused the sign-in") }) }
-        // never a card over the newer one on screen
-        if (got != null) onSignedIn(wait.server, got.login, title(wait.flow.hostName, got.login, wait.asked))
-        else end.exceptionOrNull()?.let { onFailed("Couldn't sign in to ${wait.flow.hostName}", "${it.message ?: "${wait.flow.hostName} refused the sign-in"}, so nothing was kept.") }
-    }
-
-    private fun ended(end: SignInEnd, code: DeviceCode) = when (end) {
-        is SignInEnd.SignedIn -> signedIn(end)
-        SignInEnd.Expired -> show(card(bold("The code ran out"), fine("Nobody approved it on ${code.verificationUri.removePrefix("https://").substringBefore('/')} in ${minutes(code)} minutes. A new code starts the sign-in again."),
-            vgap(8), row(primary("Get a new code") { begin() }, cancelButton())))
-        SignInEnd.Denied -> show(card(bold("Sign-in was cancelled on $hostName"), fine("Cancel was pressed on ${server}, so Review Lens got no token."),
-            vgap(8), row(primary("Sign in again") { begin() }, cancelButton())))
-        SignInEnd.Stopped -> Unit
-    }
-
-    private fun signedIn(end: SignInEnd.SignedIn) {
+    private fun signedIn(got: String) {
         val at = server ?: return
         // the browser approved as another account: kept, but the card asks (prototype: the mismatch card), nothing moves
-        mismatched(asked, end.login)?.let { onStoredAs(at, end.login); return mismatch(it, end.login) }
-        val title = title(hostName, end.login, null) // before the card forgets its server, which names the host
+        mismatched(asked, got)?.let { onStoredAs(at, got); return mismatch(it, got) }
+        val title = title(hostName, got, null) // before the card forgets its server, which names the host
         offer(null, null, unit)
-        onSignedIn(at, end.login, title)
+        onSignedIn(at, got, title)
     }
 
     private fun title(host: String, login: String, asked: String?) = "Signed in to $host as $login" + (mismatched(asked, login)?.let { ", not $it" }.orEmpty())
@@ -254,16 +208,8 @@ class SignInCard(
         fine("The browser was signed in to $got. ${if (question != null) "git uses $wanted for this repository" else "You review ${repository ?: "this repository"} as $wanted"}. Sign in again as $wanted, or use $got on purpose."),
         vgap(5), buttons(primary("Sign in again as $wanted") { begin() }, JButton("Use $got here").apply { isOpaque = false; addActionListener { onUse(got) } })))
 
-    private fun failed(reason: String) {
-        waiting.set(null)
-        show(card(bold("Couldn't sign in to $hostName"), fine("$reason, so nothing was kept. Approving again takes a new code."), vgap(8), row(primary("Try again") { begin() }, cancelButton())))
-    }
-
-    /** A code's life in whole minutes, rounded up: GitHub's 899 s is "15 minutes". */
-    private fun minutes(code: DeviceCode) = (code.expiresInS + 59) / 60
-
-    /** Ends this card's sign-in, shown or not (Cancel, or a new one); its thread notices within a quarter second. */
-    fun stop() { latest?.cancelled = true; latest = null; waiting.set(null) }
+    /** Ends this card's sign-in, shown or not (Cancel, or a new one). */
+    fun stop() { run?.cancel(); run = null }
 
     private fun cancelButton() = JButton("Cancel").apply { isOpaque = false; addActionListener { stop(); showOffer() } }
     private fun primary(text: String, act: () -> Unit) = JButton(text).apply { putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true); isOpaque = false; addActionListener { act() } }
@@ -281,15 +227,7 @@ class SignInCard(
         revalidate(); repaint()
     }
 
-    /** The IDE is closing, its last "can exit?" passed (an exit cancelled at its confirmation is not): every sign-in stops. */
-    class Closing : AppLifecycleListener { override fun appWillBeClosed(isRestart: Boolean) { closing = true } }
-
     companion object {
-        @Volatile internal var closing = false
-
-        /** How long Copy says "Copied". */
-        internal const val COPIED_MS = 2_000
-
         /** Buttons side by side, the next line taking what the panel is too narrow for (prototype: .btns): two naming accounts often don't fit. */
         internal fun buttons(vararg all: JButton) = JPanel(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
             isOpaque = false
@@ -300,9 +238,4 @@ class SignInCard(
         /** The account the card asked for when the browser approved [got] instead (case aside); null when it asked for none or got it. */
         internal fun mismatched(wanted: String?, got: String): String? = wanted?.takeUnless { it.equals(got, ignoreCase = true) }
     }
-
-    private fun later(run: () -> Unit) = ApplicationManager.getApplication().invokeLater(run, ModalityState.any()) { gone() }
-
-    /** Like [later], never dropped: a stored sign-in is heard even when the project closed meanwhile (spec step 3). */
-    private fun landed(run: () -> Unit) = ApplicationManager.getApplication().invokeLater(run, ModalityState.any())
 }

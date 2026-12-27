@@ -34,6 +34,8 @@ class ConnectScreenTest : BasePlatformTestCase() {
 
     /** A host that ends with [end] once [release]d; Back is seen only when [polite], as an approval may land at that moment. */
     private inner class Fake(val end: () -> SignInEnd, override val hostName: String = "GitHub", val polite: Boolean = true, val code: () -> DeviceCode = { DeviceCode("AB12-CD34", "https://github.com/login/device", "dev", 5, 899) }) : SignIn {
+        override val scope = if (hostName == "GitLab") "api" else "repo read:org"
+        override val picksAccount = hostName != "GitLab"
         override fun code() = code.invoke()
         override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd {
             while (!release.await(20, java.util.concurrent.TimeUnit.MILLISECONDS)) if (polite && stopped()) return SignInEnd.Stopped
@@ -61,6 +63,7 @@ class ConnectScreenTest : BasePlatformTestCase() {
         val before = s.words(); s.click("Open github.com/login/device"); val after = s.words()
         assertFalse("$before", (before + after).any { "me" == it || "alex" in it })
         assertEquals("AB12-CD34", com.intellij.openapi.ide.CopyPasteManager.getInstance().getContents<String>(java.awt.datatransfer.DataFlavor.stringFlavor))
+        assertTrue("$before", "Review Lens asks for the repo and read:org scopes: to list PRs and post your review and sync Viewed. The token is kept in your IDE's password store." in before)
         assertTrue("$before", "Your new account appears here" in before && "Your code is copied" in before)
         assertTrue("$after", "Waiting for your approval…" in after && "[Open github.com again]" in after)
         assertEquals(listOf("browse https://github.com/login/device"), heard.toList()); s.stop()

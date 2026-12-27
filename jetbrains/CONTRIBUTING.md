@@ -65,7 +65,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | **Impact map** `impact/` ([spec/impact.md](../spec/impact.md)) | `ImpactLanguage`, `PythonImpact`, `JavaImpact`, `KotlinImpact` | One extension per language: what a function is, its header, its name |
 | | `FunctionScanner`, `ChangedFunctions`, `ImpactSearch`, `CodeFiles` | Changed functions in the scope, the places that use them, which files are code |
 | **UI** `ui/` | `ReviewFlow` | Glue: background tasks, begin and exit, open file, diff (balloons are `Balloons`, in Services) |
-| | `ReviewPanel`, `AccountRow`, `ConnectScreen`, `PrListView`, `PrDetailView`, `ChangedFilesView` | The Review tool window |
+| | `ReviewPanel`, `AccountRow`, `ConnectScreen`, `SignInRun` (one sign-in, for either screen), `PrListView`, `PrDetailView`, `ChangedFilesView` | The Review tool window |
 | | `ReviewBanner`, `FinishReviewPopup`, `CommentInlays`, `ImpactChip`, `ImpactInlays`, `ReviewGutter`, `PrDescription`, `StackCard`, `ReviewDiffEditor` | The review bar, Finish popup, inline comments, impact chips and peeks, gutter marks, PR description |
 | | `TreeBadges`, `InlineBlame`, `ReviewStatusWidget`, `ReadOnlyGuard`, `ReviewActions`, `ReviewPrAction`, `ReviewStartup`, `UnopenedReview` | Other platform surfaces |
 | | `ReviewUi` | `ReviewColors`, the **single colour source** (lazy `JBColor`s, so theme switches need no code), and shared widgets |
@@ -75,7 +75,7 @@ Principles the code follows:
 - **One way to ask the operating system.** IntelliJ's `OS`, only as a parameter's default (`os: OS = OS.CURRENT`), so a
   test on any system can ask for another's answer. What the platform already does per system stays its own: running a
   command (`runCli`), the login shell's environment (`EnvironmentUtil`), passwords (`PasswordSafe`), key names
-  (`keyHint`). A path of the IDE's meets git's in `GitClient.within` alone. `LayersTest` checks it; CI runs the tests on
+  (`keyHint`). A path of the IDE's meets git's in `GitClient.within` alone. `LayersTest` and `WindowsPathTest` check it; CI runs the tests on
   Linux and Windows.
 - **An interface only where a second implementation is planned:** `ReviewHost`, `HostKind`, `HostDialect` (GitLab,
   0.2.0), `TokenSource` (gh's, glab's, Review Lens's own) and `ImpactLanguage` (one per language). Each layer
