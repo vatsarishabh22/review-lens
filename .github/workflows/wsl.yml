@@ -1,0 +1,61 @@
+name: JetBrains in WSL
+
+# A real Linux inside GitHub's Windows machine, with a repository in it, looked at from an IDE on Windows (WslTest).
+# Only on the branch `wsl`, while the design is being measured.
+on:
+  push:
+    branches: [wsl]
+
+defaults:
+  run:
+    working-directory: jetbrains
+    shell: pwsh
+
+jobs:
+  wsl:
+    name: JetBrains · a project inside WSL
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false # the Linux half's script must keep its line ends
+        working-directory: /
+      - uses: actions/checkout@v4
+      - name: Ubuntu in WSL 2, its user, gh, ssh and repository
+        env:
+          IMAGE: https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz
+          SHA: 8251e27ffff381a4af5f41dcb94d867de3e0d9774a9241908ab34555d99315ea
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tar = "$env:RUNNER_TEMP\ubuntu.tar.gz"
+          curl.exe -fsSL --retry 3 -o $tar $env:IMAGE
+          if ((Get-FileHash $tar -Algorithm SHA256).Hash -ne $env:SHA) { throw "not the image this was written for" }
+          wsl --import rl "$env:RUNNER_TEMP\rl" $tar --version 2
+          wsl -d rl -u root --cd "$PWD\src\test\wsl" -- bash setup.sh
+          wsl --terminate rl
+          wsl -d rl -- bash -lc 'id -un; ls ~; echo $RL_FROM'
+          wsl -l -v
+      - name: Windows' own gh and ssh settings, so it shows whose are read
+        run: |
+          New-Item -ItemType Directory -Force "$env:AppData\GitHub CLI", "$HOME\.ssh" | Out-Null
+          "github.com:`n    users:`n        windows-user:`n    user: windows-user`n" | Set-Content "$env:AppData\GitHub CLI\hosts.yml"
+          'version: "1"' | Set-Content "$env:AppData\GitHub CLI\config.yml"
+          "Host work`n    HostName windows.example`n" | Set-Content "$HOME\.ssh\config"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew test --tests '*WslTest'
+        env:
+          REVIEW_LENS_WSL: \\wsl.localhost\rl\home\dev
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+      - if: always()
+        run: Get-Content build/wsl.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wsl
+          path: |
+            jetbrains/build/wsl.txt
+            jetbrains/build/test-results/test/*.xml
