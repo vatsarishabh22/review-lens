@@ -39,7 +39,8 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | Layer (package) | Files | Owns |
 |---|---|---|
 | **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (the server and repository every call names, the same account on another repository, list, head ref, a stacked review's own file count) and the groups a host has or leaves null: `threads` (`ThreadSync`), `finish` (`FinishSync`: slot, one-call Finish), `checks` (`ChecksSource`), `viewed` (`ViewedSync`); its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
-| | `HostKind`, `TokenSource` | One kind of host (GitHub, later GitLab): which servers it claims and how it connects a checkout (`Pick`); where an account's token comes from and what replaces one the server refused (gh's today, later glab's or the plugin's own sign-in) |
+| | `HostKind`, `TokenSource` | One kind of host (GitHub, GitLab): which servers it claims and how it connects a checkout (`Pick`); where an account's token comes from and what replaces one the server refused (gh's, glab's or Review Lens's own sign-in) |
+| | `AccountFile` | The account this checkout uses, through which sign-in, or that you signed out here. `account.json` |
 | | `ReviewLifecycle` | Park → check out `review/<key>` → exit and restore. `active.json` |
 | | `ReviewMeta` | One PR's state, `<key>.json`: range, scope label, viewed blobs, unsent ticks, drafts, the comment and summary being typed, impact ticks; the viewed merge |
 | | `ReviewScope` | Commit pick → `ScopeRange(from, to)` and its label; state keys |
@@ -49,6 +50,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | **Host** `host/` | `ReviewHosts` | Picks `origin`'s host ([spec/gitlab.md](../spec/gitlab.md)) from the registered `HostKind`s: the only file that imports a host's package |
 | | `http/HostHttp` | The HTTPS transport every host shares: one bounded `send` (the JDK client, which never re-sends a write), every failure never sent, refused or may have landed, one re-send on a 401 with the `TokenSource`'s replacement, the IDE's proxy (else the shell's) and certificates. A host's own headers and refusal words are its `HostDialect` |
 | | `github/GitHubKind`, `github/GitHubClient`, `github/GitHubApi`, `github/GitHubWire` | GitHub's host: how it connects (gh's token, gh's repository, a fork's switch), its calls, its GraphQL rules on `HostHttp`, its Finish rules (`GitHubSlot`), and its GraphQL and parsers |
+| | `signin/DeviceFlow`, `signin/Accounts`, `signin/SignedInToken`, `signin/AccountChoice` | Review Lens's own sign-in ([spec/gitlab.md](../spec/gitlab.md), Signing in): the device code flow; this IDE's accounts, several per server, their list in a file and each token pair in the password store; one renewal at a time; the one choice of account for every kind of host |
 | **Services** `services/` | `ReviewSession` | Fetch a target (a PR via the host's head ref, or a branch), start or re-scope a review |
 | | `ReviewService` | Project service: the review in progress, its changed files, ticks and badges |
 | | `HostViewed` | The host's Viewed checkboxes: folded in at load, each tick sent, failures queued |
@@ -69,7 +71,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 Principles the code follows:
 - **One owner per concern.** A rule lives in one place, and everything else asks that owner.
 - **An interface only where a second implementation is planned:** `ReviewHost`, `HostKind`, `HostDialect` (GitLab,
-  0.2.0), `TokenSource` (glab's token, then the plugin's own sign-in) and `ImpactLanguage` (one per language). Each layer
+  0.2.0), `TokenSource` (gh's, glab's, Review Lens's own) and `ImpactLanguage` (one per language). Each layer
   imports only the layers below it, and only `ReviewHosts` imports a host's package; `LayersTest` fails otherwise.
 - **A host does all it promises.** A group it doesn't have (`threads`, `finish`, `checks`, `viewed`) is null, never a
   method that throws "not built yet": the services read it as not read (so your posted drafts keep showing), never as a failed read. Leaving

@@ -339,7 +339,7 @@
         "server",
         "login"
       ],
-      "description": "account.json: the account this repository is listed and reviewed as, kept with no click (spec/gitlab.md, Signing in, step 7)",
+      "description": "account.json: the account this repository is listed and reviewed as, or was signed out of (spec/gitlab.md, Signing in, step 7)",
       "properties": {
         "server": {
           "type": "string",
@@ -350,6 +350,15 @@
           "type": "string",
           "minLength": 1,
           "description": "The login as the host's own read spells it; compared ignoring case, passed as is to gh auth token --user"
+        },
+        "via": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Which sign-in of that account this repository uses: Review Lens, gh or glab, the tool's name as plain text; absent until its first list read"
+        },
+        "out": {
+          "type": "boolean",
+          "description": "True once you signed out of this repository: no account is used here, login (and via) being the ones to come back as; absent otherwise"
         }
       }
     },
