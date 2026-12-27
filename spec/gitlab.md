@@ -221,7 +221,8 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
      says it is that account's (one `user` read per token); another account's, or one GitHub answers 401, is no token,
      and a check that gets no answer (or one naming no account) is said, with no card, never read as signed out. A gh
      or glab stuck on a keychain prompt couldn't be asked: said the same way, and with an account remembered, or standing in
-     for Review Lens's ended sign-in of it, never the card naming it signed out. One not installed or too old has no token, like one signed out: the card where Review
+     for Review Lens's ended sign-in of it, never the card naming it signed out. A renewal after a 401 takes the same rule, unless the host still
+     says whose the refused token is (it refused the call: its own words stand) or under 2 s was left to ask (no keychain is blamed). One not installed or too old has no token, like one signed out: the card where Review
      Lens can sign in itself, else what to do ("Install gh and sign in (gh auth login)"); both kinds take this one rule.
      With no token for it, the card says "<account> is signed out" (prototype: lostCard), offering a sign-in only where
      Review Lens can sign in itself, else the note names the tool's own sign-in; a sign-in as another account leaves it

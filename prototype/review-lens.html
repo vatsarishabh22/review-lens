@@ -456,7 +456,7 @@ div.cm-row .jump { text-align: left; }
     <button class="chip-btn" id="opt-race" title="On GitHub, Bob resolves his botocore thread while you review">Bob resolves a thread meanwhile</button>
     <button class="chip-btn" id="opt-moved" title="You replied to Bob's thread; then a push moved it off its line">My reply's thread moved</button>
     <label class="chip-btn" title="You're typing in Dan's thread on invoice_line_repo.py and haven't added it yet">While I type a reply <select id="opt-typing">
-      <option value="" selected>nothing happens</option><option value="moved">a push moves the thread</option><option value="scope">I pick a scope without it</option><option value="resolved">Dan resolves it</option><option value="deleted">Dan deletes it</option><option value="edit">my edit is refused, the thread moved</option><option value="editmoved">I edit my comment, a push moves its thread</option><option value="editgone">I edit my comment, it is deleted</option><option value="own">I reply in my own thread, a push moves it</option><option value="filegone">I pick commits without the file</option><option value="filedeleted">I pick commits that delete the file</option><option value="exit">I exit the review</option><option value="editexit">I edit my comment, then exit</option></select></label>
+      <option value="" selected>nothing happens</option><option value="moved">a push moves the thread</option><option value="scope">I pick a scope without it</option><option value="resolved">Dan resolves it</option><option value="deleted">Dan deletes it</option><option value="edit">my edit is refused, the thread moved</option><option value="editmoved">I edit my comment, a push moves its thread</option><option value="editgone">I edit my comment, it is deleted</option><option value="own">I reply in my own thread, a push moves it</option><option value="filegone">I pick commits without the file</option><option value="fileother">a new comment, and I pick another version of its file</option><option value="filedeleted">I pick commits that delete the file</option><option value="exit">I exit the review</option><option value="editexit">I edit my comment, then exit</option></select></label>
     <button class="chip-btn" id="opt-wide" title="The changed function is used in 8 tests">Impact: widely used</button>
     <button class="chip-btn" id="opt-slow" title="The search for record_parse passes 3 s and stops">Impact: too many places</button>
     <button class="chip-btn" id="opt-noimpact" title="The same review in an IDE that can't read Python, such as WebStorm">Impact: IDE without Python</button>
@@ -484,6 +484,8 @@ div.cm-row .jump { text-align: left; }
     <label class="chip-btn" title="With 'Review Lens, git's account': its token was revoked on the host, or unused for 6 months, so renewing it was refused"><input type="checkbox" id="opt-ended"> Review Lens sign-in ended</label>
     <label class="chip-btn" title="With 'Review Lens, git's account', which gh doesn't hold. Refuses a read: on a Mac, Deny on the keychain's prompt, or a locked keychain; nothing is signed out. Didn't save: locked when you signed in, said once at the next refresh. The list: Sign out of the last repository leaves the sign-in in the IDE, and says so; one that can't be read removes nothing, whichever sign-in is used">Keychain <select id="opt-refused">
       <option value="" selected>answers</option><option value="read">refuses a read</option><option value="slow">waits for a password</option><option value="save">didn't save the last sign-in</option><option value="list">list of accounts can't be saved</option><option value="unread">list of accounts can't be read</option></select></label>
+    <label class="chip-btn" title="The review's own file on this laptop. Can't be written: a full disk. Posted, then can't be saved: that file alone broke while Finish posted (on a full disk Exit is refused too, and the review stays open)">Review's file <select id="opt-file">
+      <option value="" selected>works</option><option value="write">can't be written</option><option value="read">can't be read</option><option value="after">Finish posts, then it can't be saved</option></select></label>
     <button class="chip-btn" id="opt-reload" title="The account changed during the review, and loading the review again failed">Review doesn't load again</button>
     <button class="chip-btn" id="opt-limited" title="GitLab answers 429: about 30 calls at once hit its per-minute limit">GitLab busy</button>
     <button class="chip-btn" id="opt-webdrafts" title="You wrote 2 comments on GitLab's own page and never submitted them">Drafts from GitLab's page</button>
@@ -967,7 +969,7 @@ function prDetail() {
       <span class="fineprint">Review Lens parks them in a stash named after this review and puts them back when you exit. Nothing is committed.</span>
       <div class="btns"><button class="primary" data-act="start-go">Park and start review</button><button class="secondary" data-act="start-cancel">Cancel</button></div></div>`;
   } else {
-    action = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${S.busy === "tree" ? '<button class="primary busy" disabled><span class="spin"></span> Checking your work…</button>' : ""}<button class="primary" data-act="start" ${S.busy === "tree" ? "hidden" : ""}>${(st => st?.again ? "Review new commits" : st?.done ? "Review again" : st ? "Resume review" : "Start review")(status())}</button>
+    action = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${S.busy === "tree" ? '<button class="primary busy" disabled><span class="spin"></span> Checking your work…</button>' : ""}<button class="primary" data-act="start" ${S.busy === "tree" ? "hidden" : ""} ${fileOpt() === "read" ? `disabled title="${fileWhy()}"` : ""}>${(st => st?.again ? "Review new commits" : st?.done ? "Review again" : st ? "Resume review" : "Start review")(status())}</button>${fileOpt() === "read" ? `<span class="fineprint">${fileWhy()}</span>` : ""}
       <span class="fineprint">Opens the PR in this window, read-only.</span></div>`;
   }
   return `<div class="detail"><button class="secondary" data-act="back" style="justify-self:start">${I.back} All pull requests</button>
@@ -1245,6 +1247,19 @@ function heldPop(where) {
     <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="secondary" data-act="held-open">Open !148 on GitLab</button>
     ${drafts ? '<button class="primary" disabled title="Waiting for your drafts on GitLab">Submit to GitLab</button>' : '<button class="primary" data-act="held-resend">Not posted, send again</button>'}</div></div>`;
 }
+// the review's own file can't be read or written: said where it was needed, the text never lost, nothing written over it
+const fileOpt = () => document.getElementById("opt-file").value;
+const fileWhy = () => fileOpt() === "read" ? "Review Lens couldn't read this review's file." : fileOpt() === "write" ? "Review Lens couldn't write this review's file." : "";
+const refusedSave = (title, more = "", why = fileWhy()) => why && (say(title, why + more, null, "err"), true);
+const notKept = () => refusedSave("Your comment isn't saved yet", " Your text is still in the box.");
+const notDeleted = () => refusedSave("Your comment wasn't deleted");
+function summaryClosed() {
+  const typed = S.sumText; S.sumOpen = false; S.submitErr = "";
+  const why = S.sumSaved != null ? "Review Lens couldn't read this review's file." : fileWhy();
+  if (S.sumSaved != null) { S.sumText = S.sumSaved; S.sumSaved = null; }
+  if (S.sumNew && why && typed.trim()) { S.sumCopy = typed; say("Your summary wasn't saved", `${why} Copy it to keep it.`, [["Copy text", "copy-sum"]], "err"); }
+  S.sumNew = false;
+}
 function submitPop(where) {
   if (S.held) return heldPop(where);
   const pend = pendingCount(), v = S.vPick, mark = v === 3, keepText = pend ? `Your ${drafts()} won't be posted; ${pend > 1 ? "they're" : "it's"} kept for next time.` : "";
@@ -1260,6 +1275,7 @@ function submitPop(where) {
     ${S.webDrafts ? '<span class="fineprint race">You have 2 unpublished comments from GitLab. They\'ll be posted too.</span>' : ""}
     ${olderScope() && pendingComments() ? `<span class="fineprint race">Your ${plural(pendingComments(), "comment", "comments")} ${pendingComments() > 1 ? "wait" : "waits"} for its commits: GitLab places new comments only on the latest push. Replies still post.</span>` : ""}
     ${racedThreads().map(t => `<span class="fineprint race">${person(t.resolvedBy).name} resolved a thread you replied to since the review loaded. Your reply still posts; the thread stays resolved.</span>`).join("")}
+    ${S.sumSaved != null ? '<span class="fineprint race">Couldn\'t read your saved summary, so this box is empty. The saved one won\'t be changed.</span>' : ""}
     <textarea id="summary" placeholder="Leave a summary (optional)" ${mark ? "disabled" : ""}>${esc(S.sumText)}</textarea>
     <div class="verdicts" onchange="verdictChanged()">
       ${radio(0, "Comment", "Feedback without a verdict")}
@@ -1268,6 +1284,7 @@ function submitPop(where) {
       <div class="sep"></div>
       ${(left => `<label ${left ? 'class="off" title="Mark as reviewed records the files you viewed; there are none left to record yet"' : ""}><input type="radio" name="v" ${left ? "disabled" : ""} ${mark ? "checked" : ""}> <span>Mark as reviewed<small>${left ? `View every file first: ${viewedCount()} of ${scopedFiles().length} viewed` : "Nothing is posted to GitHub"}</small></span></label>`)(viewedCount() < scopedFiles().length)}</div>
     ${mark && keepText ? `<span class="keep">${keepText}</span>` : ""}
+    ${S.submitErr ? `<span class="fineprint race">${S.submitErr}</span>` : ""}
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="secondary" data-act="pop" data-pop="" ${S.busy === "posting" ? "disabled" : ""}>Cancel</button>${go}</div></div>`;
 }
 function editor() {
@@ -1419,10 +1436,10 @@ function renderBody(text, path, start, line) {
   }).join("");
 }
 function commentBlock(path, line, list) {
-  const items = list.map((c, i) => c.pending ? `<div class="c"><div class="who">${ME.name} <span class="pill">Pending</span>${c.start ? `<span class="fineprint">${span(c.start, line)}</span>` : ""}</div>${renderBody(c.text, path, c.start, line)}</div>`
+  const items = list.map((c, i) => S.draft?.edits && S.draft.path === path && S.draft.line === line && S.draft.edits.i === i ? "" : c.pending ? `<div class="c"><div class="who">${ME.name} <span class="pill">Pending</span>${c.start ? `<span class="fineprint">${span(c.start, line)}</span>` : ""}</div>${renderBody(c.text, path, c.start, line)}</div>`
     : postedComment(`c:${path}:${line}:${i}`, ME.name, c.text, "Delete this comment on GitHub?", path, c.start, line)).join("");
   const draft = S.draft && S.draft.path === path && S.draft.line === line ? `<textarea id="draft" placeholder="Comment on ${span(S.draft.start, line)}…" aria-label="Comment">${esc(S.draftText)}</textarea>
-    <div class="actions"><button class="secondary" data-act="suggest" title="Puts the ${S.draft.start ? "lines" : "line"} into a suggestion block to edit: the author commits it from GitHub">Suggest a change</button><span class="fineprint">Posted when you finish the review · <kbd>⌘↩</kbd> add · <kbd>Esc</kbd> cancel</span><button class="secondary" data-act="draft-cancel">Cancel</button><button class="primary" data-act="draft-save">Add comment</button></div>` : "";
+    <div class="actions"><button class="secondary" data-act="suggest" title="Puts the ${S.draft.start ? "lines" : "line"} into a suggestion block to edit: the author commits it from GitHub">Suggest a change</button><span class="fineprint">Posted when you finish the review · <kbd>⌘↩</kbd> add · <kbd>Esc</kbd> cancel</span><button class="secondary" data-act="draft-cancel">Cancel</button><button class="primary" data-act="draft-save">${S.draft.edits ? "Save" : "Add comment"}</button></div>` : "";
   return `<div class="comment-row">${items}${draft}</div>`;
 }
 // IntelliJ's own diff viewer: its toolbar switches Side-by-side / Unified and remembers the choice (no code of ours)
@@ -1469,6 +1486,7 @@ function verdictChanged() {
   render();
 }
 function render() {
+  if (S.sumOpen && S.pop !== "submit") summaryClosed();
   const ed = document.getElementById("ed"), scroll = ed ? ed.scrollTop : 0;
   const rows = document.querySelector(".stack-rows"), rowsAt = rows && !stackFresh ? rows.scrollTop : null;
   stackFresh = false;
@@ -1554,6 +1572,7 @@ function syncLine() {
 // [fromFile]: ticked in the file itself (⌥R or its Viewed button), so its tab closes, unless a comment box in it holds
 // unsent text; ticks from the list, and unticks, leave tabs alone
 function toggleViewed(p, fromFile) {
+  if (refusedSave("Viewed isn't saved")) return;
   const was = S.viewed[p] && !S.since[p];
   if (was) delete S.viewed[p]; else { S.viewed[p] = true; delete S.since[p]; }
   // a merge request's ticks never go to GitLab, so none waits for a sign-in either
@@ -1566,6 +1585,8 @@ function toggleViewed(p, fromFile) {
   if (!was && (p === S.open || fromFile)) nextUnviewed();
 }
 function startReview() {
+  S.confirm = false;
+  if (refusedSave("Starting review of #148 failed")) { render(); return; }
   S.confirm = false; S.step = 1; S.pushed = false; render();
   const total = S.dirty ? 4 : 3;
   const tick = () => {
@@ -1580,7 +1601,7 @@ function startReview() {
     }
     // the comment you were typing at Exit: its file opens with the box and your text back
     const back = S.typing; S.typing = null;
-    if (back) { openPath(back.path); S.draft = back.draft; S.replyTo = back.replyTo; S.kept = back.kept; S.postedEdit = back.postedEdit; S.draftText = back.text; } else nextUnviewed();
+    if (back) { openPath(back.path); S.draft = back.draft; S.replyTo = back.replyTo; S.replyEdits = back.edits ?? null; S.kept = back.kept; S.postedEdit = back.postedEdit; S.draftText = back.text; } else nextUnviewed();
     const away = S.away; S.away = false;
     if (away) say("Picked up where you left off", "Your viewed files, comments, summary and picked commits are back." + (S.dirty ? " Your 3 changes on feat/my-work are parked. Exit brings them back." : ""));
     else say(S.resume ? "Picked up where you left off" : "Reviewing #148 in this window", S.resume ? "config.py and observability.py changed since you viewed them, so they're back in your queue." : S.dirty ? "Your 3 changes on feat/my-work are parked. Exit brings them back." : "Exit review takes you back to feat/my-work.");
@@ -1596,10 +1617,14 @@ function finishReview(what) {
   const next = nextAfter(148);
   say("Finished #148", `${what} ${S.dirty ? "Your 3 parked changes are restored." : ""}${S.typing ? " Your unfinished comment is kept too." : ""}`.trim(), next && [[`Review #${next.n} next →`, "pick-pr", null, next.n]]);
 }
+const cmWas = at => at.kind === "reply" ? S.replies[at.id][at.i] : S.comments[at.path][at.line][at.i].text;
 function exitReview() {
   const edited = !!S.postedEdit, pend = pendingCount(), typed = (S.draft || S.replyTo || S.kept && edited) && S.draftText.trim();
   // comes back at the next Start, an edit of a posted comment too, in its thread
   if (typed) S.typing = { path: S.draft?.path ?? S.kept?.path ?? S.threads.find(t => t.id === S.replyTo)?.path ?? S.open, draft: S.draft, replyTo: S.replyTo, kept: edited ? S.kept : null, postedEdit: S.postedEdit, text: S.draftText };
+  // so does an edit open in the Comments tab, as the edit of that comment
+  else if (S.cmEdit && (S.cmText = document.getElementById("cm-draft")?.value ?? S.cmText).trim() !== cmWas(S.cmEdit)) S.typing = S.cmEdit.kind === "reply" ? { path: S.threads.find(x => x.id === S.cmEdit.id).path, draft: null, replyTo: S.cmEdit.id, edits: S.cmEdit, text: S.cmText } : { path: S.cmEdit.path, draft: { path: S.cmEdit.path, line: +S.cmEdit.line, edits: S.cmEdit }, text: S.cmText };
+  S.cmEdit = null;
   S.draft = S.replyTo = S.kept = S.postedEdit = null;
   // left signed out: the balloon says how to go on, and the list's card signs in
   const away = lost() ? S.lostAs : null; if (away) S.away = true;
@@ -1634,6 +1659,7 @@ document.getElementById("ide").addEventListener("click", e => {
     case "toggle-folder": {
       e.stopPropagation();
       const paths = scopedFiles().filter(f => f.path.slice(0, f.path.lastIndexOf("/")) === p).map(f => f.path);
+      if (refusedSave("Viewed isn't saved")) break;
       const all = paths.every(x => badge(x) === "check");
       if (!gl()) sendTicks(all ? paths : paths.filter(x => badge(x) !== "check"));
       paths.forEach(x => { if (all) delete S.viewed[x]; else { S.viewed[x] = true; delete S.since[x]; } });
@@ -1648,15 +1674,16 @@ document.getElementById("ide").addEventListener("click", e => {
     case "cm-save": {
       const text = (document.getElementById("cm-draft")?.value || "").trim(), at = S.cmEdit; keepScroll = true;
       if (!text) break;
+      if (notKept()) { S.cmText = text; break; }
       if (at.kind === "reply") S.replies[at.id][at.i] = text; else S.comments[at.path][at.line][at.i].text = text;
       S.cmEdit = null; break;
     }
-    case "cm-del": { const at = JSON.parse(t.dataset.at); keepScroll = true; S.cmEdit = null;
+    case "cm-del": { const at = JSON.parse(t.dataset.at); keepScroll = true; if (notDeleted()) break; S.cmEdit = null;
       const list = at.kind === "reply" ? S.replies[at.id] : S.comments[at.path][at.line]; list.splice(at.i, 1);
       if (!list.length) { if (at.kind === "reply") delete S.replies[at.id]; else delete S.comments[at.path][at.line]; }
       break; }
     case "impact-toggle": { e.stopPropagation(); const k = t.dataset.key; S.peek[k] = !S.peek[k]; if (S.peek[k] && S.dynNote == null) S.dynNote = k; S.placeFocus = null; keepScroll = true; break; }
-    case "impact-tick": { e.stopPropagation(); const k = t.dataset.key, list = (S.impactTicks[k] ||= []), i = list.indexOf(t.dataset.id); i < 0 ? list.push(t.dataset.id) : list.splice(i, 1); keepScroll = true; break; }
+    case "impact-tick": { e.stopPropagation(); keepScroll = true; if (refusedSave("Your check isn't saved")) break; const k = t.dataset.key, list = (S.impactTicks[k] ||= []), i = list.indexOf(t.dataset.id); i < 0 ? list.push(t.dataset.id) : list.splice(i, 1); break; }
     case "impact-open": e.stopPropagation(); openPath(p); S.caret = +t.dataset.line; break;
     case "cm-show-outdated": S.filesView = "comments"; S.cmFilter = "all"; break;
     case "resolve": case "unresolve": {
@@ -1790,6 +1817,8 @@ document.getElementById("ide").addEventListener("click", e => {
     case "draft-save": {
       const text = (document.getElementById("draft")?.value || "").trim(); keepScroll = true;
       if (!text) break;
+      if (notKept()) { S.draftText = text; break; }
+      if (S.draft.edits) { const at = S.draft.edits; S.comments[at.path][at.line][at.i].text = text; S.draft = null; break; }
       const m = (S.comments[S.draft.path] ||= {}); (m[S.draft.line] ||= []).push({ text, pending: true, start: S.draft.start }); S.draft = null; break;
     }
     case "next": nextUnviewed(1); break;
@@ -1801,23 +1830,27 @@ document.getElementById("ide").addEventListener("click", e => {
       if (S.pop === "submit") {
         // from a balloon there's no anchor: the bar when a file is open, else the Review panel
         S.popAt = t.dataset.at || (S.tabs.length ? "bar" : "panel"); if (S.popAt === "panel") S.tool = "review";
-        S.vPick = 0; S.checking = true;
+        S.vPick = 0; S.checking = true; S.sumOpen = true; S.sumNew = false; S.submitErr = "";
+        if (fileOpt() === "read") { S.sumSaved = S.sumText; S.sumText = ""; }
         setTimeout(() => {
           if (S.remote) { const th = S.threads.find(x => x.id === 1); th.state = "resolved"; th.resolvedMeanwhile = true; th.resolvedBy = "bob"; S.remote = false; }
           S.checking = false; render();
         }, 1200);
       }
       break;
-    case "reply": e.stopPropagation(); S.replyTo = +t.dataset.id; S.draft = null; S.draftText = ""; keepScroll = true; break;
-    case "reply-cancel": S.replyTo = S.kept = null; keepScroll = true; break;
+    case "reply": e.stopPropagation(); S.replyEdits = null; S.replyTo = +t.dataset.id; S.draft = null; S.draftText = ""; keepScroll = true; break;
+    case "reply-cancel": S.replyEdits = null; S.replyTo = S.kept = null; keepScroll = true; break;
+    case "copy-sum": navigator.clipboard?.writeText(S.sumCopy).catch(() => {}); say("Copied", "Your text is on the clipboard."); break;
     case "copy-kept": navigator.clipboard?.writeText(S.draftText).catch(() => {}); if (S.mode === "review") S.replyTo = S.kept = S.postedEdit = null; say("Copied", "Your text is on the clipboard."); keepScroll = true; break;
     case "reply-save": {
       const text = (document.getElementById("draft")?.value || "").trim(); keepScroll = true;
       if (!text) break;
-      (S.replies[S.replyTo] ||= []).push(text); S.replyTo = S.kept = null; break;
+      if (notKept()) { S.draftText = text; break; }
+      if (S.replyEdits?.id === S.replyTo) S.replies[S.replyEdits.id][S.replyEdits.i] = text; else (S.replies[S.replyTo] ||= []).push(text);
+      S.replyEdits = null; S.replyTo = S.kept = null; break;
     }
     case "reply-edit": { const id = +t.dataset.id, list = S.replies[id]; S.draftText = list.splice(+t.dataset.i, 1)[0]; if (!list.length) delete S.replies[id]; S.replyTo = id; S.draft = null; keepScroll = true; break; }
-    case "reply-del": { const id = +t.dataset.id, list = S.replies[id]; list.splice(+t.dataset.i, 1); if (!list.length) delete S.replies[id]; keepScroll = true; break; }
+    case "reply-del": { keepScroll = true; if (notDeleted()) break; const id = +t.dataset.id, list = S.replies[id]; list.splice(+t.dataset.i, 1); if (!list.length) delete S.replies[id]; break; }
     case "set-scope": { const i = t.dataset.i; if (i === "all") { S.scope = "all"; S.picked = new Set(); } else if (i === "since") { S.scope = "since"; S.picked = new Set([3, 4]); } else { S.scope = "pick"; S.picked = new Set([+i]); } S.pop = null; if (!scopedFiles().some(f => f.path === S.open)) nextUnviewed(); break; }
     case "submit": {
       if (S.busy) break;
@@ -1825,7 +1858,7 @@ document.getElementById("ide").addEventListener("click", e => {
       setTimeout(() => { S.busy = null; submitReview(); render(); }, 1300);
       return;
     }
-    case "exit": if (S.busy) break; S.busy = "exiting"; render(); setTimeout(() => { S.busy = null; exitReview(); render(); }, 900); return;
+    case "exit": if (S.busy || fileOpt() === "write" && refusedSave("Exiting review failed")) break; S.busy = "exiting"; render(); setTimeout(() => { S.busy = null; exitReview(); render(); }, 900); return;
     case "branch-info": say("This window shows PR #148", "Read-only. Use Exit in the review bar to go back to feat/my-work."); break;
   }
   render();
@@ -1840,17 +1873,21 @@ function submitReview() {
       const pend = pendingCount(), posting = drafts();
       const picked = S.vPick;
       const mark = picked === 3;
+      // a file that can't be saved stops Finish before anything posts
+      if (!mark && fileWhy()) { S.submitErr = `${fileWhy()} Your comments are kept as drafts.`; return; }
       if (!mark) {
+        S.sumOpen = false; // posted: nothing of it to save
         Object.values(S.comments).forEach(o => Object.values(o).flat().forEach(c => c.pending = false));
         Object.entries(S.replies).forEach(([id, list]) => S.threads.find(x => x.id === +id).replies.push(...list.map(text => ({ who: "me", text }))));
         S.replies = {};
-        S.verdict = ["commented", "approved", "changes requested"][picked] || "commented"; S.verdictAs = acctLogin(); S.submitted = true; S.sumText = "";
+        S.verdict = ["commented", "approved", "changes requested"][picked] || "commented"; S.verdictAs = acctLogin(); S.submitted = true; S.sumText = S.sumSaved ?? ""; S.sumSaved = null;
       }
       finishReview(mark ? "Marked as reviewed. Nothing was posted to GitHub."
         : `${S.verdict === "approved" ? "Approved" : S.verdict === "commented" ? "Commented" : "Requested changes"} on GitHub${pend ? ` with ${posting}` : ""}.`);
+      if (!mark && fileOpt() === "after") say("Posted on GitHub, but not saved here", `Review Lens couldn't write this review's file.${pend ? " If these comments still show as pending later, delete them, or Finish will post them again." : ""}`, null, "err");
   }
 }
-document.getElementById("ide").addEventListener("input", e => { if (e.target.id === "summary") S.sumText = e.target.value; if (e.target.id === "draft") { S.draftText = e.target.value; grow(e.target); } if (e.target.id === "cm-draft") S.cmText = e.target.value; });
+document.getElementById("ide").addEventListener("input", e => { if (e.target.id === "summary") { S.sumText = e.target.value; S.sumNew = true; } if (e.target.id === "draft") { S.draftText = e.target.value; grow(e.target); } if (e.target.id === "cm-draft") S.cmText = e.target.value; });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") { S.pop = null; S.hunk = null; S.draft = null; S.replyTo = null; if (S.kept) S.kept = S.postedEdit = null; S.cmEdit = null; render(); return; }
   if (e.target.id === "cm-draft" && e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); document.querySelector('[data-act="cm-save"]')?.click(); return; }
@@ -1978,7 +2015,7 @@ document.getElementById("opt-typing").addEventListener("change", e => {
   if (why === "deleted") S.threads = S.threads.filter(x => x !== t);
   if (ofEdit) { if (why !== "editgone") t.replies.push({ who: "me", text: "Good point." }); S.replyTo = null; S.postedEdit = `r:${id}:${t.replies.length - 1}`; }
   if (why === "edit") { say("Couldn't save the edit", `${hostKind()} didn't answer in 60 s`, null, "err"); }
-  if (why.startsWith("file")) { S.replyTo = null; say("Your comment wasn't added", `${why === "filegone" ? "invoice_line_repo.py isn't in the commits you picked." : "The commits you picked delete invoice_line_repo.py."} Copy it to keep it.`, [["Copy text", "copy-kept"]]); }
+  if (why.startsWith("file")) { S.replyTo = null; if (why === "fileother") S.draftText = "Could the export send a blank quantity?"; say("Your comment wasn't added", `${why === "filegone" ? "invoice_line_repo.py isn't in the commits you picked." : why === "fileother" ? "The commits you picked show another version of invoice_line_repo.py." : "The commits you picked delete invoice_line_repo.py."} Copy it to keep it.`, [["Copy text", "copy-kept"]]); }
   if (why === "editexit") S.kept = { id, path, line, who, body, why: "moved" };
   if (why === "exit" || why === "editexit") exitReview();
   render();
