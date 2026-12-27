@@ -231,7 +231,7 @@ enum class CommentLook(private val words: String, val fill: Color, val fg: Color
 }
 
 /** A vertical stack that tracks its scroll pane's width, so wrapped text reflows and long titles end in "…" instead of scrolling sideways. */
-class ScrollStack(border: Border) : JPanel(), Scrollable {
+open class ScrollStack(border: Border) : JPanel(), Scrollable {
     init {
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         this.border = border

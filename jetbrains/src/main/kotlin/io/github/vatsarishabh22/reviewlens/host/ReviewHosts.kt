@@ -164,6 +164,13 @@ object ReviewHosts {
         return git.root.toString() in folders && folders.none { names(Path.of(it), server, login) }
     }
 
+    /** Whether any repository still uses Review Lens's own sign-in of [login] on [server], as far as can be told ([names]). Runs git in each: off EDT. */
+    fun inUseAnywhere(server: String, login: String, accounts: Accounts = Accounts.ide): Boolean =
+        accounts.row(server, login)?.folders.orEmpty().any { names(Path.of(it), server, login) }
+
+    /** The accounts Review Lens itself holds on [server], from its list alone. */
+    fun own(server: String): List<String> = held(server, null, null).filter { HeldAccount.OWN in it.from }.map { it.login }
+
     /**
      * Whether [folder]'s own file names [login], true when that can't be told: its drive isn't there, or a read failed.
      * ponytail: gone is a folder missing where its parent is there, so one moved with its parent keeps the sign-in, and a

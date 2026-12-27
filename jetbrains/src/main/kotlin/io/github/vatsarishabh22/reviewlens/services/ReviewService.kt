@@ -582,6 +582,16 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         }
 
         /**
+         * "Remove it" for an account just connected (spec/gitlab.md, step 7): out of the IDE, unless a repository or another
+         * window than [here]'s uses it (false). Off EDT.
+         */
+        fun removeUnused(here: Project, server: String, login: String): Boolean {
+            if (ReviewHosts.inUseAnywhere(server, login) || usedElsewhere(here, server, login)) return false
+            removed(server, login) { ReviewHosts.signOut(server, login) }
+            return true
+        }
+
+        /**
          * [login]'s sign-in on [server] taken by [remove], whether the store held it: the cache's picks naming it go, so the
          * list and Start pick again, and a review that opened as it meanwhile loads again (owed while a step holds it), its
          * Viewed answer dropped at once so no tick goes on the removed token after it. One that fails partway may have taken

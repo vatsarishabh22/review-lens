@@ -30,6 +30,9 @@ class AccountRow(
     private val inReview: () -> Boolean,
     /** Why Sign out waits (this window's review), or null. */
     private val signOutWaits: () -> String?,
+    /** The host's name where a new account can be connected from here, else null; and the click, on that server. */
+    private val connects: (String) -> String? = { null },
+    private val onConnect: (String) -> Unit = {},
     /** Whether the review's sign-in is lost ([ReviewService.lost]): the row says so, never only because nothing is signed in. */
     private val lost: () -> Boolean,
 ) : JButton() {
@@ -93,12 +96,12 @@ class AccountRow(
     }
 
     /** One menu row: an account to switch to, the exit from a signed-out review, or the sign-out line (greyed when it can't be picked). */
-    internal class Item(val text: String, val use: String? = null, val via: String? = null, val current: Boolean = false, val signOut: Boolean = false, val enabled: Boolean = true, val exit: Boolean = false)
+    internal class Item(val text: String, val use: String? = null, val via: String? = null, val current: Boolean = false, val signOut: Boolean = false, val enabled: Boolean = true, val exit: Boolean = false, val connect: Boolean = false)
 
     private fun popup() {
         if (checking != null) return
         val now = shown ?: return
-        val items = menuItems(now, lost(), signOutWaits())
+        val items = menuItems(now, lost(), signOutWaits(), connects(now.server))
         JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<Item>(if (now.signedIn) "Signed in to ${now.server}" else now.server, items) {
             override fun getTextFor(value: Item) = value.text
             override fun isSelectable(value: Item) = value.enabled
@@ -106,6 +109,7 @@ class AccountRow(
             override fun onChosen(selectedValue: Item, finalChoice: Boolean): PopupStep<*>? {
                 when {
                     selectedValue.exit -> onExit()
+                    selectedValue.connect -> onConnect(now.server)
                     selectedValue.signOut -> onSignOut(now.server, now.login)
                     selectedValue.use != null && !selectedValue.current -> onUse(selectedValue.use, selectedValue.via)
                 }
@@ -124,7 +128,7 @@ class AccountRow(
          * because a CLI didn't answer, which it says ("couldn't check"); each other sign-in held to switch to, one of the same
          * account too; then Sign out, or from a review signed out by itself the way out, to sign in.
          */
-        internal fun menuItems(now: InUse, lost: Boolean = false, signOutWaits: String? = null): List<Item> {
+        internal fun menuItems(now: InUse, lost: Boolean = false, signOutWaits: String? = null, connects: String? = null): List<Item> {
             val mine = { a: HeldAccount -> a.login.equals(now.login, ignoreCase = true) }
             val via = now.cli ?: HeldAccount.OWN
             val first = when {
@@ -134,6 +138,7 @@ class AccountRow(
             }
             val others = now.held.flatMap { a -> a.from.map { HeldAccount(a.login, listOf(it)) } }.filterNot { mine(it) && (lost || it.from.single() == via) }
             return listOf(first) + others.map { Item(heldLine(it, false), use = it.login, via = it.from.single()) } +
+                listOfNotNull(connects?.takeUnless { lost }?.let { Item("+ Connect a new $it account…", connect = true) }) +
                 if (lost) Item(if (back(now)) "Exit and continue as ${now.login}" else "Exit and sign in as ${now.login}", exit = true) else signOutItem(signOutWaits)
         }
 

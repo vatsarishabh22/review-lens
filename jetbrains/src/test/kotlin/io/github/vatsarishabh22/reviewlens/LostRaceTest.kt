@@ -1109,9 +1109,98 @@ class LostRaceTest : BasePlatformTestCase() {
 
 
     /** The Review panel over this test's repository, its first list in. */
-    private fun panel() = io.github.vatsarishabh22.reviewlens.ui.ReviewPanel(project, com.intellij.toolWindow.ToolWindowHeadlessManagerImpl.MockToolWindow(project)).also { p ->
+    private fun panel(signIn: (String) -> SignIn? = ReviewHosts::signIn) = io.github.vatsarishabh22.reviewlens.ui.ReviewPanel(project, com.intellij.toolWindow.ToolWindowHeadlessManagerImpl.MockToolWindow(project), signIn).also { p ->
         p.javaClass.getDeclaredField("git").apply { isAccessible = true }.set(p, git)
         pump(300); var listed = false; p.whenListed { listed = true }; assertTrue("listed", waitUntil { listed }); pump(100)
+    }
+
+    /** The panel with a browser that approves [login] once [approve]d: stored in the IDE's list, as the real sign-in does. */
+    private inner class Connects(val login: String) {
+        val approve = java.util.concurrent.CountDownLatch(1)
+        val panel = panel { object : SignIn {
+            override val hostName = "GitHub"
+            override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
+            override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd {
+                while (!approve.await(20, java.util.concurrent.TimeUnit.MILLISECONDS)) if (stopped()) return SignInEnd.Stopped
+                ideRows.write(listOf(io.github.vatsarishabh22.reviewlens.host.signin.KeptAccount("new", "github.com", login)) + ideRows.read()); return SignInEnd.SignedIn(login)
+            }
+        } }
+        private fun parts(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) parts(it) else emptyList() }
+        fun words() = parts(panel).mapNotNull { when (it) { is javax.swing.text.JTextComponent -> it.text; is javax.swing.AbstractButton -> it.text; is javax.swing.JLabel -> it.text; else -> null } }
+        fun picked() = parts(panel).filterIsInstance<javax.swing.JRadioButton>().associate { it.accessibleContext.accessibleName to it.isSelected }
+        fun click(text: String) = parts(panel).filterIsInstance<javax.swing.AbstractButton>().first { it.text == text }.doClick()
+        fun pick(login: String) = parts(panel).filterIsInstance<javax.swing.JRadioButton>().first { it.accessibleContext.accessibleName == login }.doClick()
+        fun open() { panel.javaClass.getDeclaredMethod("connectNew", String::class.java).apply { isAccessible = true }.invoke(panel, "github.com"); says("AB12-CD34") }
+        fun says(text: String) = assertTrue("\"$text\" in ${words()}", waitUntil { words().any { text in it } })
+        fun held() = (panel.javaClass.getDeclaredField("listing").apply { isAccessible = true }.get(panel) as io.github.vatsarishabh22.reviewlens.services.Listing).held.map { "${it.login} ${it.from}" }
+        fun saved() = AccountFile(git).let { "${it.login("github.com")} via ${it.via("github.com")}" }
+        fun close() { approve.countDown(); pump(200); ideRows.write(emptyList()); com.intellij.openapi.util.Disposer.dispose(panel) }
+    }
+
+    fun `test a new account connected at home switches nothing until asked, and can be removed again`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        val c = Connects("octo")
+        try {
+            val was = c.saved(); c.open(); assertFalse("nobody named: ${c.words()}", c.words().any { "Reviewing as" in it || it == "me" })
+            var again = false; c.panel.whenListed { again = true }; assertTrue(waitUntil { again }); assertTrue("a list leaves the code up", "AB12-CD34" in c.words())
+            c.approve.countDown(); c.says("octo is connected"); assertTrue("listed: ${c.held()}", waitUntil { c.held().any { it.startsWith("octo") } }); pump(200)
+            assertEquals("$was | true", "${c.saved()} | ${"octo is connected" in c.words()}")
+            notes.clear(); c.click("Remove it"); assertTrue(waitUntil { notes.isNotEmpty() }); pump(300)
+            assertEquals("octo removed | [] | $was", "${notes.first().title} | ${ideRows.read()} | ${c.saved()}")
+        } finally { c.close() }
+    }
+
+    fun `test an account another repository uses stays, though "Remove it" was clicked`() {
+        loadWorking(); exit(); pump(200)
+        val other = java.nio.file.Files.createTempDirectory("other"); check(ProcessBuilder("git", "init", "-q", other.toString()).start().waitFor() == 0)
+        try {
+            AccountFile(GitClient(other)).remember("github.com", "octo", "Review Lens")
+            fun removed(vararg folders: String): String { ideRows.write(listOf(io.github.vatsarishabh22.reviewlens.host.signin.KeptAccount("t", "github.com", "octo", folders = folders.toSet()))); return "${ReviewService.removeUnused(project, "github.com", "octo")} ${ideRows.read().size}" }
+            assertEquals("false 1, true 0", "${removed(other.toString())}, ${removed()}")
+        } finally { ideRows.write(emptyList()); other.toFile().deleteRecursively() }
+    }
+
+    fun `test a review that begins takes the connect screen away, never the sign-in, which is said`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        val c = Connects("octo")
+        try {
+            c.open(); if (ReviewLifecycle(git).active() == null) ReviewLifecycle(git).start(target, head); loadWorking(); pump(300)
+            assertFalse("${c.words()}", "AB12-CD34" in c.words()); notes.clear(); c.approve.countDown()
+            assertTrue(waitUntil { notes.any { it.title == "Signed in to GitHub as octo" } })
+            assertEquals("This review goes on as me.", notes.first { it.title == "Signed in to GitHub as octo" }.content)
+        } finally { c.close() }
+    }
+
+    fun `test a pull request opened from a balloon is shown, not opened behind the connect screen`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        val c = Connects("octo")
+        try {
+            c.open(); val pr = ReviewTarget("pr-8", "Next one", 8, "next", "origin/main")
+            c.panel.javaClass.getDeclaredMethod("openDetail", io.github.vatsarishabh22.reviewlens.services.ListedTarget::class.java).apply { isAccessible = true }.invoke(c.panel, io.github.vatsarishabh22.reviewlens.services.ListedTarget(pr, "Next one", null))
+            assertEquals("true false", "${c.words().any { "Next one" in it }} ${"AB12-CD34" in c.words()}")
+        } finally { c.close() }
+    }
+
+    fun `test a refused account keeps its reason and the branches when another account joins the question`() {
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, {}, { _, _ -> }, signIn = { null }, onFailed = { _, _ -> })
+        val held = listOf("a", "b", "c").map { HeldAccount(it, listOf("gh")) }
+        fun shown() = "${com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JRadioButton::class.java).filter { it.isSelected }.map { it.accessibleContext.accessibleName }} ${com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JTextArea::class.java).any { it.isVisible && it.text == "No answer." }} ${card.refusing}"
+        card.ask(FirstQuestion("github.com", held.take(2), null), ReviewUnit.PR, "acme/shop"); card.choose("b"); card.refuse("b", "No answer")
+        card.ask(FirstQuestion("github.com", held, null), ReviewUnit.PR, "acme/shop"); val joined = shown()
+        card.ask(FirstQuestion("github.com", listOf(held[0], held[2]), null), ReviewUnit.PR, "acme/shop")
+        assertEquals("[b] true true | [a] false false", "$joined | ${shown()}")
+    }
+
+    fun `test connecting from the first open's question lists the new account there, the one selected unmoved`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        java.nio.file.Files.deleteIfExists(repo.resolve(".git/review-lens/account.json")); ReviewHosts.picked.remove(git.root); ghAccounts = listOf("me", "alex")
+        val c = Connects("octo")
+        try {
+            c.pick("alex"); c.click("Connect a new account…"); c.says("AB12-CD34"); assertFalse("${c.words()}", c.words().any { "Which account" in it })
+            c.approve.countDown(); c.says("octo is connected"); assertTrue(waitUntil { c.held().any { it.startsWith("octo") } }); pump(200); c.click("Done"); pump(100)
+            assertEquals(mapOf("me" to false, "alex" to true, "octo" to false), c.picked().toSortedMap(compareBy { listOf("me", "alex", "octo").indexOf(it) }).toMap())
+            assertEquals("nothing remembered", "null via null", c.saved())
+        } finally { c.close(); ghAccounts = emptyList() }
     }
 
     fun `test a keychain that didn't keep a sign-in is said above the card, once, and still when the card goes on to a code`() {
@@ -2682,7 +2771,7 @@ class LostRaceTest : BasePlatformTestCase() {
         assertTrue("$during $back", during && "Review as me?" in back && "Can't reach GitHub." in back)
     }
 
-    fun `test the account selected and a sign-in's code stay when the question comes again with git's account known, and a refusal shows on any card but a code`() {
+    fun `test the account selected and a refusal stay when the question comes again with git's account known, and a refusal shows on any card but a code`() {
         val ends = java.util.concurrent.LinkedBlockingQueue<SignInEnd>()
         val fake = object : SignIn { override val hostName = "GitHub"; override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
             override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd { while (!stopped()) ends.poll(20, java.util.concurrent.TimeUnit.MILLISECONDS)?.let { return it }; return SignInEnd.Stopped } }
@@ -2691,15 +2780,15 @@ class LostRaceTest : BasePlatformTestCase() {
         fun click(t: String) = of(javax.swing.JButton::class.java).single { it.text == t }.doClick()
         fun texts() = of(javax.swing.JTextArea::class.java).filter { it.isVisible }.map { it.text } + of(javax.swing.JLabel::class.java).mapNotNull { it.text } + of(javax.swing.JButton::class.java).map { it.text }
         val two = listOf(HeldAccount("a", listOf("gh")), HeldAccount("b", listOf("gh"))); val gitB = GitAs("b", "SSH key for github.com")
-        card.ask(FirstQuestion("github.com", two, null), ReviewUnit.PR, "acme/shop"); card.refuse("a", "Can't reach GitHub"); click("Sign in with GitHub"); pump(400)
-        card.ask(FirstQuestion("github.com", two, gitB), ReviewUnit.PR, "acme/shop"); val code = "AB12-CD34" in texts(); click("Cancel")
+        card.ask(FirstQuestion("github.com", two, null), ReviewUnit.PR, "acme/shop"); card.refuse("a", "Can't reach GitHub")
+        card.ask(FirstQuestion("github.com", two, gitB), ReviewUnit.PR, "acme/shop"); val stays = "Can't reach GitHub." in texts()
         val kept = of(javax.swing.JRadioButton::class.java).single { it.isSelected }.accessibleContext.accessibleName
-        of(javax.swing.JRadioButton::class.java).last().doClick(); val other = "${"Can't reach GitHub." in texts()} ${"Sign in with GitHub" in texts()} ${card.refusing}"
+        of(javax.swing.JRadioButton::class.java).last().doClick(); val other = "${"Can't reach GitHub." in texts()} ${"Connect a new account…" in texts()} ${card.refusing}"
         card.refuse("a", "GitLab did not return this project"); val unseen = texts().any { it == "a can't see acme/shop: GitLab did not return this project. Pick another account." } && texts().any { "Without signing in" in it }
         card.offer(null, null, ReviewUnit.PR); card.ask(FirstQuestion("github.com", two, gitB), ReviewUnit.PR, "acme/shop"); val back = texts().any { "can't see" in it } && card.refusing // off the panel for a sign-in, then back
         card.ask(FirstQuestion("github.com", two.take(1), gitB), ReviewUnit.PR, "acme/shop"); click("Sign in as b"); pump(400); ends += SignInEnd.SignedIn("third"); pump(600)
         val mismatch = texts(); card.refuse("third", "Could not resolve to a Repository"); val said = "Could not resolve to a Repository." in texts()
-        assertEquals("true true true a false true true true true", "$unseen $back $code $kept $other ${mismatch.any { "git uses b for this repository." in it }} $said")
+        assertEquals("true true true a false true true true true", "$unseen $back $stays $kept $other ${mismatch.any { "git uses b for this repository." in it }} $said")
         card.stop()
     }
 
@@ -2746,13 +2835,13 @@ class LostRaceTest : BasePlatformTestCase() {
         fun card() = of(javax.swing.JTextArea::class.java).filter { it.isVisible }.map { it.text } + of(javax.swing.JRadioButton::class.java).map { "${it.accessibleContext.accessibleName}${if (it.isSelected) " *" else ""}" } + of(javax.swing.JButton::class.java).map { it.text }
         fun click(text: String) = of(javax.swing.AbstractButton::class.java).single { text == it.text || it is javax.swing.JRadioButton && text == it.accessibleContext.accessibleName }.doClick()
         val asked = card(); val hidden = (field(panel, "cards") as java.awt.Component).isVisible
-        listFails = "Could not resolve to a Repository with the name 'acme/shop'"; click("other"); val picked = card().last(); click("Review as other")
+        listFails = "Could not resolve to a Repository with the name 'acme/shop'"; click("other"); val picked = card().last { "Review as" in it }; click("Review as other")
         assertTrue(waitUntil { service.busy.ending == null }); pump(300); val refused = card(); val note = com.intellij.util.ui.UIUtil.findComponentsOfType(field(panel, "cards") as javax.swing.JPanel, javax.swing.JTextArea::class.java).count { it.isVisible && "showing branches" in it.text }; val still = "${remembered()} ${(field(panel, "cards") as java.awt.Component).isVisible}"
         listFails = null; listedAs = "me"; click("me"); val cleared = card().none { "can't see" in it }; click("Review as me"); assertTrue(waitUntil { remembered() != null && service.busy.ending == null }); pump(500)
         val title = listOf("Which account reviews this repository?", "You're signed in to more than one. Review Lens remembers your answer for this repository; change it any time in \"Reviewing as\".")
-        assertEquals(title + listOf("from gh · git connects here as this account", "from gh", "me *", "other", "Review as me"), asked)
+        assertEquals(title + listOf("from gh · git connects here as this account", "from gh", "me *", "other", "Review as me", "Connect a new account…"), asked)
         assertEquals("Review as other", picked)
-        assertEquals(title + listOf("other can't see acme/shop: Could not resolve to a Repository with the name 'acme/shop'. Pick another account.", "from gh · git connects here as this account", "from gh", "Without signing in, the panel lists this repository's branches to review.", "me", "other *", "Review as other", "Sign in with GitHub"), refused); assertEquals("the branches' own note stays off", 0, note)
+        assertEquals(title + listOf("other can't see acme/shop: Could not resolve to a Repository with the name 'acme/shop'. Pick another account.", "from gh · git connects here as this account", "from gh", "Without signing in, the panel lists this repository's branches to review.", "me", "other *", "Review as other", "Connect a new account…"), refused); assertEquals("the branches' own note stays off", 0, note)
         assertEquals("true false null true me {a.kt=true} [Reviewing acme/shop as me] false true", "$cleared $hidden $still ${remembered()} ${savedReview().unsent} ${notes.map { it.title }} ${(field(panel, "asks") as java.awt.Component).isVisible} ${(field(panel, "cards") as java.awt.Component).isVisible}")
     }
 
@@ -2772,7 +2861,7 @@ class LostRaceTest : BasePlatformTestCase() {
         again(); ghAccounts = listOf("me", "other"); listedAs = "other"; signsIn("other"); val answered = "${remembered()} ${(field(panel, "asks") as java.awt.Component).isVisible} ${notes.count { it.title.startsWith("Reviewing ") }}"
         again()
         buttons("asks").single { it.text == "Review as me" }.doClick(); assertTrue(waitUntil { remembered() != null && service.busy.ending == null }); pump(500)
-        assertEquals("false [Sign in as other, Review as me] | null [Review as me] | other false 0 | true me", "$waits | $third | $answered | ${start()} ${remembered()}")
+        assertEquals("false [Sign in as other, Review as me] | null [Review as me, Connect a new account…] | other false 0 | true me", "$waits | $third | $answered | ${start()} ${remembered()}")
     }
 
     private val record get() = git.gitDir.resolve("review-lens/active.json")

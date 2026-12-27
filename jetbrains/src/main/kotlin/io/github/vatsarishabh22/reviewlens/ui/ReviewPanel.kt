@@ -34,21 +34,26 @@ class ReviewToolWindowFactory : ToolWindowFactory, DumbAware {
  * The Review tool window: "Reviewing as" above the PR list and one PR's detail before a review, and above its changed
  * files during one.
  */
-class ReviewPanel(private val project: Project, private val toolWindow: ToolWindow) : JPanel(BorderLayout()), Disposable {
+class ReviewPanel(private val project: Project, private val toolWindow: ToolWindow, signIn: (String) -> SignIn? = ReviewHosts::signIn) : JPanel(CardLayout()), Disposable {
 
     private val service = ReviewService.of(project)
     private val cards = JPanel(CardLayout())
     private val accountRow = AccountRow(::signOut, { login, via -> use(login, via) }, { exitReview(project) }, { service.isActive },
-        { ReviewService.signOutWaits(project)?.let(::waitLine) }) { service.lost != null }
+        { ReviewService.signOutWaits(project)?.let(::waitLine) },
+        connects = { server -> signIn(server)?.hostName?.takeUnless { service.isActive } }, onConnect = ::connectNew) { service.lost != null }
     private val listCard = SignInCard({ project.isDisposed }, ::signedIn, { use(it, null) }, ::storedAs, heard = { s, l -> signInChanged(s, l, git) },
         onBack = { login, code -> use(login, null) { read -> sayNotice(read); code() } }, onFailed = { t, w -> signInFailed(project, t, w) })
     /** The first open's question (spec/gitlab.md, Signing in, step 7), above the list and a pull request's page alike. */
-    private val asks: SignInCard = SignInCard({ project.isDisposed }, { s, l, t -> signedIn(s, l, t, answers = l.equals(listing?.question?.takeUnless { it.beforeList }?.git?.login, ignoreCase = true)) }, ::answer, ::storedAs, heard = { s, l -> signInChanged(s, l, git) }, onFailed = { t, w -> signInFailed(project, t, w) })
+    private val asks: SignInCard = SignInCard({ project.isDisposed }, { s, l, t -> signedIn(s, l, t, answers = l.equals(listing?.question?.takeUnless { it.beforeList }?.git?.login, ignoreCase = true)) }, ::answer, ::storedAs, heard = { s, l -> signInChanged(s, l, git) }, onFailed = { t, w -> signInFailed(project, t, w) }, onConnect = ::connectNew)
     private val list = PrListView(::openDetail, ::loadList, ::listFrom, listCard)
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
     /** A review that couldn't be opened: why, and Exit ([unopenedCard]). */
     private val unopened = JPanel(BorderLayout())
+    /** Everything but the "Connect a new account" screen, which stands in its place. */
+    private val home = JPanel(BorderLayout())
+    private val connect = ConnectScreen({ project.isDisposed }, { listing?.row }, Connecting(), signIn)
+    private var connecting = false
     private var git: GitClient? = null
     private var progress: Map<String, ReviewProgress> = emptyMap()
     private var listing: Listing? = null
@@ -67,7 +72,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     init {
         cards.add(list, LIST); cards.add(detail, DETAIL); cards.add(files, FILES); cards.add(unopened, UNOPENED)
-        add(stack(accountRow, asks), BorderLayout.NORTH); add(cards)
+        home.add(stack(accountRow, asks), BorderLayout.NORTH); home.add(cards)
+        add(home, HOME); add(connect, CONNECT)
         service.onChanged(this, ::refresh)
         refresh()
     }
@@ -76,6 +82,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         val active = service.isActive
         if (service.active != null) question(null)
         val stuck = service.unopened
+        if (connecting && (active || stuck != null)) { connect.leave(); connecting(false) } // the sign-in goes on, its end a balloon
         if (stuck != null) {
             accountRow.show(null) // it goes as nobody
             unopened.removeAll(); unopened.add(unopenedCard(project, service.git ?: return, stuck), BorderLayout.NORTH)
@@ -110,6 +117,51 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     /** The question's answer: the switch to [login], a refusal said in the question itself. */
     private fun answer(login: String) = use(login, null, onRefused = { asks.refuse(login, it); cards.isVisible = true }, answered = true)
+
+    /** Opens the "Connect a new account" screen (spec/gitlab.md, Signing in, step 7) for [server], with a code on its way. */
+    private fun connectNew(server: String) {
+        if (service.isActive || service.unopened != null) return // a review began since the menu opened
+        connecting(true)
+        connect.open(server, unit())
+    }
+
+    private fun connecting(on: Boolean) {
+        connecting = on
+        (layout as CardLayout).show(this, if (on) CONNECT else HOME)
+        show(card)
+    }
+
+    /** What the connect screen's account and clicks do: nothing switches but by [use]. */
+    private inner class Connecting : ConnectScreen.Events {
+        override fun stored(server: String, login: String, title: String, shown: Boolean) =
+            background(project, "Signing in to $server", {
+                // no git: a repository signed out of the account stays so, as nothing switches by itself
+                signInChanged(server, login, null) { p, lost, waited, left -> if (p == project) notify(project, title, signedInLine(ReviewService.of(p).isActive, lost, waited, left)) }.first
+            }, current = { true }) { reviews ->
+                if (project in reviews) return@background
+                if (!shown) notify(project, title, accountRow.login?.takeIf { service.isActive }?.let { "This review goes on as $it." } ?: signedInLine(reviewing = false, lost = false, waited = 0))
+                if (!service.isActive) listAgain()
+            }
+
+        override fun heard(server: String, login: String) { signInChanged(server, login, null) }
+        override fun failed(title: String, text: String) { signInFailed(project, title, text) }
+        override fun close() = connecting(false)
+
+        override fun use(login: String) {
+            close()
+            if (listing?.question?.beforeList == true) { asks.choose(login); answer(login) } else use(login, HeldAccount.OWN)
+        }
+
+        override fun remove(server: String, login: String) {
+            close()
+            background(project, "Removing $login", { ReviewService.removeUnused(project, server, login) }, current = { true }) { removed ->
+                if (!removed) { notify(project, "$login stays in this IDE", "Another repository or window may be using it. To remove it later, sign out there."); return@background }
+                val open = ReviewHosts.accessPage(server)?.let { page -> NotificationAction.createSimple("Open $hostName settings") { BrowserUtil.browse(page) } }
+                notify(project, "$login removed", "Its sign-in is removed from this IDE. To end Review Lens's access on $hostName, revoke it there.", actions = listOfNotNull(open).toTypedArray())
+                if (!service.isActive) listAgain()
+            }
+        }
+    }
 
     /** Lists PRs (or branches) and which of them this reviewer has started before. */
     fun loadList() = whenListed {}
@@ -312,6 +364,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     private fun openDetail(listed: ListedTarget) {
         if (service.unopened != null) return // an old balloon's link: Exit comes first
+        if (connecting) { connect.leave(); connecting(false) } // a balloon's "Review #8 next": shown, not opened behind that screen
         detail.open(git ?: return, listed, progress[listed.target.key], list.stacked(listed), list.ownFiles(listed))
         show(DETAIL)
     }
@@ -320,7 +373,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun show(card: String) {
         this.card = card
         (cards.layout as CardLayout).show(cards, card)
-        toolWindow.stripeTitle = when (card) { LIST -> "${unit().heading}s"; DETAIL -> detail.heading; else -> "Review" }
+        toolWindow.stripeTitle = if (connecting) "Connect a new account" else when (card) { LIST -> "${unit().heading}s"; DETAIL -> detail.heading; else -> "Review" }
     }
 
     override fun dispose() = Unit
@@ -392,6 +445,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             }
         }
 
+        private const val HOME = "home"
+        private const val CONNECT = "connect"
         private const val LIST = "list"
         private const val DETAIL = "detail"
         private const val FILES = "files"

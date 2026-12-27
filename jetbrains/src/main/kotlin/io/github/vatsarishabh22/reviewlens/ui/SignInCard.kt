@@ -51,6 +51,8 @@ class SignInCard(
     private val onBack: (login: String, code: () -> Unit) -> Unit = { l, _ -> onUse(l) },
     /** A sign-in no card shows any more whose ask for the code or the token failed: the balloon's title and its words. */
     private val onFailed: (title: String, text: String) -> Unit,
+    /** "Connect a new account…" under the first open's question, on a server. */
+    private val onConnect: (String) -> Unit = {},
 ) : JPanel(BorderLayout()) {
     private var server: String? = null
     private var account: String? = null
@@ -103,12 +105,19 @@ class SignInCard(
         if (q?.beforeList == true && q.copy(git = null) == question?.copy(git = null)) { question = q; return }
         offer(null, null, unit)
         question = q ?: return
-        if (q.copy(git = null) != asked1st?.copy(git = null)) { chosen = q.selected.login; refused = null; refusing = false }
+        if (q.copy(git = null) != asked1st?.copy(git = null)) {
+            // an account connected meanwhile joins the list: the one selected stays selected, with why it was refused
+            val stays = asked1st?.let { it.beforeList && it.server == q.server } == true && q.held.any { it.login == chosen }
+            if (!stays) { chosen = q.selected.login; refused = null; refusing = false }
+        }
         asked1st = q
         server = q.server; account = q.git?.login.takeUnless { q.beforeList }; this.repository = repository
         isVisible = true
         showOffer()
     }
+
+    /** Selects [login] in the question, as a click on it would. */
+    fun choose(login: String) { chosen = login; refused = null; if (question != null && waiting.get() == null) showOffer() }
 
     /** Whether an account picked couldn't be used: from then on, what can go on without one shows too. */
     var refusing = false; private set
@@ -137,8 +146,7 @@ class SignInCard(
         }
         show(card(bold("Which account reviews this repository?"), fine("You're signed in to more than one. Review Lens remembers your answer for this repository; change it any time in \"Reviewing as\"."),
             *why.toTypedArray(), vgap(4), *rows.toTypedArray(), vgap(5),
-            // none of them may do: a way on besides them
-            buttons(*listOfNotNull(go, flow?.takeIf { refusing }?.let { f -> JButton("Sign in with ${f.hostName}").apply { isOpaque = false; addActionListener { begin() } } }).toTypedArray())), below)
+            buttons(*listOfNotNull(go, flow?.let { JButton("Connect a new account…").apply { isOpaque = false; addActionListener { onConnect(q.server) } } }).toTypedArray())), below)
     }
 
     private val flow get() = server?.let(signIn)
