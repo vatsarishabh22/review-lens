@@ -1,6 +1,5 @@
 package io.github.vatsarishabh22.reviewlens
 
-import io.github.vatsarishabh22.reviewlens.services.FINISH_REVIEW
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.nio.file.Files
@@ -49,10 +48,14 @@ class LayersTest {
     fun `only ReviewHosts imports a host's package`() = assertEquals(listOf("ReviewHosts.kt"),
         sources().filter { file -> uses(file).any { it.startsWith("host.") && it != "host.http" && it != "host.signin" && it != packageOf(file) } }.map { it.fileName.toString() })
 
-    /** A service offers UI by an action id (CONTRIBUTING.md); a typo there makes `getAction` null and the balloon throw. */
+    /** Code names an action by its id (CONTRIBUTING.md): a typo makes `getAction` null and a balloon throw, or drops a hint's key in silence. */
     @Test
-    fun `the Finish action id a service names is declared in plugin_xml`() =
-        assertEquals(true, Files.readString(Path.of("src/main/resources/META-INF/plugin.xml")).contains("id=\"$FINISH_REVIEW\""))
+    fun `every action id in the code is declared in plugin_xml`() {
+        val declared = Files.readString(Path.of("src/main/resources/META-INF/plugin.xml"))
+        val named = sources().flatMap { file -> code(file).flatMap { line -> Regex(""""(ReviewLens\.\w+)"""").findAll(line).map { it.groupValues[1] } } }
+        assertEquals(emptyList<String>(), named.filter { "id=\"$it\"" !in declared })
+        assertEquals(true, named.size > 5) // the pattern still finds them
+    }
 
     /** IntelliJ's process runner and logger only (Cli runs git through them); nothing else of the IDE, no UI. */
     private val coreMayUse = listOf("com.intellij.execution.", "com.intellij.openapi.diagnostic.")

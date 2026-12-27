@@ -58,7 +58,7 @@ class ReviewHostTest {
         assertEquals(RemoteHost("github.com", true), remoteHost("ssh://git@github.com:22/acme/shop.git"))
         assertEquals(RemoteHost("github.com", true), remoteHost("git@github.com:acme/shop.git"))
         assertEquals(RemoteHost("github-personal", true), remoteHost("git@github-personal:acme/shop.git"))
-        listOf("/srv/git/shop.git", "../origin.git", "file:///srv/git/shop.git", "C:/repos/shop").forEach { assertNull(it, remoteHost(it)) }
+        listOf("/srv/git/shop.git", "../origin.git", "file:///srv/git/shop.git", "C:/repos/shop", "C:\\repos\\shop").forEach { assertNull(it, remoteHost(it)) }
     }
 
     @Test
@@ -66,7 +66,7 @@ class ReviewHostTest {
         listOf("https://github.com/acme/shop.git", "https://token@github.example.com:8443/acme/shop", "ssh://git@github.com:22/acme/shop.git/",
             "git@github.com:acme/shop.git", "git@github-personal:acme/shop").forEach { assertEquals(it, "acme/shop", remotePath(it)) }
         assertEquals("group/sub/app", remotePath("https://gitlab.com/group/sub/app.git"))
-        listOf("/srv/git/shop.git", "file:///srv/git/shop.git", "C:/repos/shop").forEach { assertNull(it, remotePath(it)) }
+        listOf("/srv/git/shop.git", "file:///srv/git/shop.git", "C:/repos/shop", "C:\\repos\\shop").forEach { assertNull(it, remotePath(it)) }
     }
 
     @Test

@@ -181,13 +181,19 @@ internal fun <T : Any> readSaved(file: Path, type: Class<T>, requires: (T) -> Li
         com.google.gson.Gson().fromJson(text, type)?.also { check(null !in requires(it)) { "incomplete" } }
     }
 
+/** Moves [written] over [file]. Windows refuses that while anything reads the file (another window, a virus scan; seen on its CI), a moment at most: asked again for up to 0.2 s. */
+private fun replace(written: Path, file: Path) {
+    repeat(10) { try { Files.move(written, file, REPLACE_EXISTING, ATOMIC_MOVE); return } catch (_: java.nio.file.AccessDeniedException) { Thread.sleep(20) } }
+    Files.move(written, file, REPLACE_EXISTING, ATOMIC_MOVE)
+}
+
 /** Replaces [file] whole (written beside it, then moved over it), so a reader never sees it half written. */
 fun writeWhole(file: Path, text: String) {
     Files.createDirectories(file.parent)
     val written = Files.createTempFile(file.parent, file.fileName.toString(), ".tmp")
     try {
         Files.writeString(written, text)
-        Files.move(written, file, REPLACE_EXISTING, ATOMIC_MOVE)
+        replace(written, file)
     } finally { Files.deleteIfExists(written) } // gone once moved; a failed write leaves no stray copy
 }
 

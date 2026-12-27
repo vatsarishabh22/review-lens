@@ -393,9 +393,9 @@ data class RemoteHost(val name: String, val ssh: Boolean)
  * resolved, `github-work` didn't); [resolvedHost] lowercases.
  */
 fun remoteHost(url: String): RemoteHost? {
-    // file:///path has no host to match; a scp-like URL is `host:path` with no slash after the colon (C:/ is a path)
+    // file:///path has no host to match; a scp-like URL is `host:path` with no slash after the colon (`C:/` and `C:\` are paths)
     Regex("^([a-z+]+)://(?:[^@/]*@)?([^/:]+)").find(url)?.let { return RemoteHost(it.groupValues[2], it.groupValues[1].contains("ssh")) }
-    return Regex("^(?:[^@/]+@)?([^/:]+):(?!/)").find(url)?.let { RemoteHost(it.groupValues[1], true) }
+    return Regex("^(?:[^@/]+@)?([^/:]+):(?![/\\\\])").find(url)?.let { RemoteHost(it.groupValues[1], true) }
 }
 
 /** The host [remote] reaches, an SSH alias resolved by [ssh] as written, then in lower case, as gh reads one (`GitHub.com` is github.com). */

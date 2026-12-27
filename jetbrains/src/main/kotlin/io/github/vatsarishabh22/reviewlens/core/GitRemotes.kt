@@ -17,6 +17,6 @@ fun parseRemotes(urls: String, markers: String): List<Remote> {
 /** The repository path in a remote URL (`acme/shop` from `git@github.com:acme/shop.git`), or null for a local path. */
 fun remotePath(url: String): String? {
     val path = Regex("^[a-z+]+://[^/]+/(.+)$").find(url)?.groupValues?.get(1)
-        ?: Regex("^(?:[^@/]+@)?[^/:]+:(?!/)(.+)$").find(url)?.groupValues?.get(1) ?: return null
+        ?: Regex("^(?:[^@/]+@)?[^/:]+:(?![/\\\\])(.+)$").find(url)?.groupValues?.get(1) ?: return null
     return path.trim('/').removeSuffix(".git").ifEmpty { null }
 }

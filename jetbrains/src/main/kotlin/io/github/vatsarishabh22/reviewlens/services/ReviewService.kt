@@ -387,9 +387,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         return handed
     }
 
-    fun relativePath(file: VirtualFile): String? {
-        return git?.within(file.path)
-    }
+    fun relativePath(file: VirtualFile): String? = git?.within(file.path)
 
     fun changeFor(file: VirtualFile): FileChange? = relativePath(file)?.let { path -> changes.find { it.path == path } }
 

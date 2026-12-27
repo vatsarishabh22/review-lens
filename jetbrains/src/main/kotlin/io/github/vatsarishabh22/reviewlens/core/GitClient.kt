@@ -6,8 +6,8 @@ import kotlin.io.path.invariantSeparatorsPathString
 /** Git operations on the repository checked out at [root]. */
 class GitClient(val root: Path) {
 
-    /** [path], as the IDE writes one (with `/`, on Windows too), from [root], as git writes it; null outside. The one place the two meet. */
-    fun within(path: String): String? = "${root.invariantSeparatorsPathString}/".let { top -> path.takeIf { it.startsWith(top) }?.removePrefix(top) }
+    /** [path], as the IDE writes one (with `/`, on Windows too), from [root], as git writes it; null outside (the top of a drive, `D:/`, already ends in one). The one place the two meet. */
+    fun within(path: String): String? = "${root.invariantSeparatorsPathString.removeSuffix("/")}/".let { top -> path.takeIf { it.startsWith(top) }?.removePrefix(top) }
 
     /**
      * Where Review Lens keeps a review's commits apart from every branch: the fetched head, a stack's merge base, a

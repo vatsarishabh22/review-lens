@@ -73,6 +73,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew test --continue
         shell: bash
+        env: # the runner's own is spelled short (C:\Users\RUNNER~1), the IDE names its files by the long one: no file matched
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
       - if: always() # a run that timed out is read from them too
         uses: actions/upload-artifact@v4
         with:

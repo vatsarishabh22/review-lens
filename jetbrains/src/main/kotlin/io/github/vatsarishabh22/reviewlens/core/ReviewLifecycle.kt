@@ -93,6 +93,9 @@ class ReviewLifecycle(private val git: GitClient) {
 
     private fun save(review: ActiveReview) = orSay("write") { writeWhole(stateFile, Gson().toJson(review)) }
 
-    /** Before a step moves the checkout: in a folder that can't be written its record could neither follow nor go, so nothing moves. */
-    private fun checkWritable() { if (!Files.isWritable(stateFile.parent)) throw CliException(couldNot("write")) }
+    /**
+     * Before a step moves the checkout: in a folder that can't be written its record could neither follow nor go, so nothing
+     * moves. Tried with a file, as [writeWhole] writes one: Windows' own answer can be a wrong no on a network drive.
+     */
+    private fun checkWritable() = orSay("write") { Files.delete(Files.createTempFile(stateFile.parent, "active", ".tmp")) }
 }
