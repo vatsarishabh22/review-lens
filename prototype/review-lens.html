@@ -400,6 +400,27 @@ div.cm-row .jump { text-align: left; }
 .rb:disabled, .scope-btn:disabled { opacity: .5; cursor: default; }
 .acct-pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 .signin { padding-top: 10px; }
+.connect { --ring: var(--line); display: grid; gap: 16px; padding: 10px 16px 20px; max-width: 380px; margin: 0 auto; }
+.connect .up { justify-self: start; display: inline-flex; align-items: center; gap: 4px; margin-left: -6px; padding: 4px 8px 4px 4px; border-radius: 6px; color: var(--muted); }
+.connect .up:hover { background: var(--hover); color: var(--fg); }
+.connect .hero { display: grid; justify-items: center; gap: 4px; text-align: center; padding: 4px 0 2px; }
+.connect .hero b { font-size: 16px; line-height: 1.3; margin-top: 8px; overflow-wrap: anywhere; }
+.connect .face { position: relative; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: #fff; font: 600 19px var(--ui); }
+.connect .face.new { background: var(--accent-soft); border: 1.5px dashed var(--accent); color: var(--accent); } .connect .face.new svg { width: 20px; height: 20px; }
+.connect .face.bad { background: var(--review); border: 1.5px solid var(--review-line); color: var(--warn); font-size: 24px; }
+.connect .face .done { position: absolute; right: -4px; bottom: -3px; width: 22px; height: 22px; padding: 2px; border-radius: 50%; background: var(--panel); color: var(--ok); } .connect .face .done svg { width: 18px; height: 18px; display: block; }
+.connect .steps { display: grid; }
+.connect .step { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding-bottom: 18px; align-items: start; }
+.connect .step:not(:last-child)::before { content: ""; position: absolute; left: 10.5px; top: 25px; bottom: 3px; width: 1px; background: var(--ring); }
+.connect .step > i { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 600 11px var(--ui); background: var(--panel-2); color: var(--muted); }
+.connect .step.now > i { background: var(--accent); color: #fff; } .connect .step.done > i { background: none; color: var(--ok); } .connect .step.done > i svg { width: 22px; height: 22px; } .connect .step.wait > i { background: none; } .connect .step.wait .spin { width: 16px; height: 16px; }
+.connect .step > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 2px; } .connect .step b { font-weight: 600; color: var(--fg); } .connect .step.later b { color: var(--muted); font-weight: 400; } .connect .step:last-child { padding-bottom: 0; }
+.connect .codebox { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 9px 9px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--win); }
+.connect .devcode { display: contents; } .connect .codebox .n { font: 600 19px var(--mono); letter-spacing: .06em; color: var(--fg); white-space: nowrap; } .connect .codebox button { font: 400 12px var(--ui); letter-spacing: 0; padding: 5px 8px; }
+.connect .wide { width: 100%; padding-block: 8px; text-align: center; } .connect .acts { display: grid; gap: 8px; }
+.connect .who { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--win); } .connect .who .avatar { grid-row: auto; width: 22px; height: 22px; font-size: 9px; } .connect .who b { display: block; color: var(--fg); overflow-wrap: anywhere; }
+.connect .foot { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 8px; margin: 0; padding-top: 14px; border-top: 1px solid var(--line); } .connect .foot svg { margin-top: 3px; }
+.connect .mid { text-align: center; }
 .limit { display: flex; gap: 8px; align-items: center; margin: 0 10px 8px; padding: 6px 10px; border-radius: 6px; background: var(--review); border: 1px solid var(--review-line); }
 .signin .devcode { font: 600 20px var(--mono); letter-spacing: .08em; display: flex; align-items: center; gap: 10px; }
 .signin .devcode button { font: 400 12px var(--ui); letter-spacing: 0; }
@@ -471,6 +492,8 @@ div.cm-row .jump { text-align: left; }
     <label class="chip-btn" title="Tokens Review Lens can already use">Signed in <select id="opt-signed">
       <option value="cli" selected>gh / glab, both accounts</option><option value="other">gh, example-login only</option><option value="rl">Review Lens, git's account</option><option value="own2">Review Lens, two accounts</option><option value="both">Review Lens + gh (gh holds both accounts)</option><option value="none">nothing</option></select></label>
     <label class="chip-btn" title="Nothing is remembered for this repository yet: asked once when two accounts are involved"><input type="checkbox" id="opt-first"> First time in this repository</label>
+    <label class="chip-btn" title="Add account: the browser approves as the account it is signed in to">Add account approves as <select id="opt-addas">
+      <option value="new" selected>example-office (new)</option><option value="blind">example-office, which can't see this repository</option><option value="same">the account in use</option></select></label>
     <button class="chip-btn" id="opt-cameback" title="During a signed-out review: the account signs in again in another window">…and signed in again elsewhere</button>
     <button class="chip-btn" id="opt-gone" title="The account this repository is reviewed as is signed out in another window, or its sign-in ended, without a click here">Account signed out elsewhere</button>
     <label class="chip-btn" title="Signing out here touches no other repository; the last one using an account takes its sign-in out of the IDE"><input type="checkbox" id="opt-others" checked> Other repositories use this account</label>
@@ -642,8 +665,8 @@ const ORIGINS = {
   coHttps: { url: "https://git.acme.dev/acme/invoices.git", kind: null, who: null, self: true, probe: "gitlab" },
   coSilent: { url: "https://git.acme.dev/acme/invoices.git", kind: null, who: null, self: true, probe: "unknown" },
 };
-const LOOK = { vatsarishabh22: { initials: "VR", color: "#7b61c9" }, "example-login": { initials: "EL", color: "#2f8f6f" }, rishabh: { initials: "R", color: "#c06030" } };
-const whyOf = s => ({ git: `git connects here as this account (${s.by})`, picked: "You picked it for this repository", new: "You just signed in with it",
+const LOOK = { vatsarishabh22: { initials: "VR", color: "#7b61c9" }, "example-login": { initials: "EL", color: "#2f8f6f" }, rishabh: { initials: "R", color: "#c06030" }, "example-office": { initials: "EO", color: "#3574f0" } };
+const whyOf = s => ({ git: `git connects here as this account (${s.by})`, picked: "You picked it for this repository", kept: "Remembered for this repository", new: "You just signed in with it",
   only: "The only account you're signed in with that can see this repository", push: s.fork && s.fork !== "no" ? "The only one of your accounts that can push to this fork" : "The only one of your accounts that can push here" })[s.why] || "";
 const SELF = "git.acme.dev";
 // a fork's parent, at a real length (48 characters), and the fork itself (spec/README.md, "Forks")
@@ -688,7 +711,7 @@ const listedOf = s => s.fork === "no" || !ORIGINS[s.origin] ? "origin" : s.fork 
 const wrapName = n => esc(n).replace("/", "/<wbr>");
 const repoOf = s => s.fork === "no" ? "acme/invoices" : ({ parent: PARENT_REPO, third: THIRD_REPO })[listedOf(s)] || FORK_REPO;
 // "can see" reads the listed repository (a public parent: everyone), "can push" reads origin (spec/README.md, "Forks")
-const sees = (s, login) => listedOf(s) === "parent" ? true : access(s, login) !== "none";
+const sees = (s, login) => login === "example-office" && document.getElementById("opt-addas").value === "blind" ? false : listedOf(s) === "parent" ? true : access(s, login) !== "none";
 const pushes = (s, login) => access(s, login) === "push";
 // The account rule (spec/gitlab.md, "Picking the host"), over the accounts that can SEE the repository: your pick for it;
 // else git's own account; else, git saying nothing, the only one that can see it, or the only one that can push; else ask.
@@ -739,6 +762,8 @@ function decide(s, dry) {
   return s;
 }
 const blank = fresh;
+// the first open's question, its accounts changed by Add account: the one selected stays selected
+function relist() { S.choices = accountsOf(S.tokens); if (!S.choices.some(t => t.login === S.account)) S.account = S.choices[0].login; }
 // the accounts behind the sign-ins, one per login: two sign-ins for one login (Review Lens and gh) are one account to pick
 const accountsOf = tokens => tokens.filter((t, i) => tokens.findIndex(u => u.login === t.login) === i);
 // your pick per repository (here: per sample origin), kept across Reset as Review Lens keeps it in the repository's state
@@ -1097,8 +1122,35 @@ function acctPop() {
   // one Sign out, for this repository only, whichever sign-in it uses
   const waits = signOutWaits();
   const out = now && !lost() ? `<button class="item" data-act="signout" ${waits ? "disabled" : ""}><span class="tick"></span><span>Sign out of this repository${waits ? ` <span class="who">· ${waits}</span>` : ""}</span></button>` : "";
-  return `<div class="pop acct-pop"><div class="pop-label">${hostKind()} · ${hostName()}</div>${gone}${rows}${leave}
-    <div class="why fineprint">${cameBack() ? `${esc(now)} is signed in again, but this review started before that. Exit to continue` : lost() && !rows ? "Keep reviewing. Nothing is sent until you sign in" : inReview ? "Switching keeps this review: files viewed at today's version go with the new account, and drafts post as it" : esc(whyOf(S))}.</div>${out ? `<hr>${out}` : ""}</div>`;
+  const add = S.self || inReview ? "" : `<button class="item" data-act="add"><span class="tick">+</span><span>Connect a new ${hostKind()} account…</span></button>`;
+  return `<div class="pop acct-pop"><div class="pop-label">${lost() ? hostName() : `Signed in to ${hostName()}`}</div>${gone}${rows}${leave}
+    <div class="why fineprint">${cameBack() ? `${esc(now)} is signed in again, but this review started before that. Exit to continue` : lost() && !rows ? "Keep reviewing. Nothing is sent until you sign in" : inReview ? "Switching keeps this review: files viewed at today's version go with the new account, and drafts post as it" : esc(whyOf(S))}.</div>${add || out ? `${add && `<hr>${add}`}${out && `<hr>${out}`}` : ""}</div>`;
+}
+// Connect a new account: a screen of its own in the panel, with nobody's name on it until the browser approves one. It signs
+// in beside the accounts held and switches nothing by itself. Back ends a code that waits. Never shown in a review: one that ends there is a balloon
+const adding = () => S.add && S.mode !== "review" && !S.stuck;
+function addCard() {
+  const a = S.add, home = S.auth === "in", now = acctLogin(), fine = t => `<span class="fineprint">${t}</span>`;
+  const other = hostKind() === "GitHub" ? "If github.com shows an account you already use, choose <b>Use a different account</b> there." : "gitlab.com connects the account you're signed in to there, so switch to the new one first.";
+  const back = `<button class="up" data-act="add-done">${I.back} Back</button>`;
+  const face = (who, bad) => bad ? `<span class="face bad">!</span>` : who ? `<span class="face" style="background:${withLook({ login: who }).color}">${withLook({ login: who }).initials}<span class="done">${I.ok}</span></span>` : `<span class="face new">${I.plus}</span>`;
+  const page = (top, title, sub, body, nav = back) => `<div class="add-card connect">${nav}<div class="hero">${top}<b>${title}</b>${sub ? fine(sub) : ""}</div>${body}</div>`;
+  const again = label => `<div class="acts"><button class="primary wide" data-act="add">${label}</button></div>`;
+  if (a.phase === "added") { const same = home && a.login === now, cur = withLook({ login: now || "" });
+    return page(face(a.login), `${esc(a.login)} is connected`, home ? "" : "You can now choose it for this repository.", `${home ? `<div class="who"><span class="avatar" style="background:${cur.color}">${cur.initials}</span><span>${fine(same ? `This repository still uses ${howOf(inUse(now))}'s sign-in of it` : "This repository is still reviewed as")}${same ? "" : `<b>${esc(now)}</b>`}</span></div>` : ""}
+      <div class="acts"><button class="primary wide" data-act="add-use" data-login="${esc(a.login)}" data-how="Review Lens">${same ? "Use the new sign-in here" : `Review as ${esc(a.login)} here`}</button><button class="secondary wide" data-act="add-done">Done</button></div>
+      <span class="fineprint mid signin" style="padding:0">Not the account you meant? <button class="link" data-act="add-remove">Remove it</button></span>`, ""); }
+  if (a.phase === "held") return page(face(a.login), `${esc(a.login)} was already connected`, `Nothing changed. ${other}`, again("Get a new code"));
+  if (a.phase === "expired") return page(face(null, true), "The code ran out", "Nobody approved it on github.com in 15 minutes. A new code starts the sign-in again.", again("Get a new code"));
+  if (a.phase === "denied") return page(face(null, true), "Sign-in was cancelled on GitHub", "Cancel was pressed on github.com, so Review Lens got no token.", again("Sign in again"));
+  if (a.phase === "failed" || a.phase === "nocode") return page(face(null, true), "Couldn't sign in to GitHub", `${a.phase === "failed" ? "GitHub didn't say who signed in (502)" : "Can't reach github.com"}, so nothing was kept. Approving again takes a new code.`, again("Try again"));
+  const sent = a.phase === "approving", step = (how, mark, title, body = "") => `<div class="step ${how}"><i>${mark}</i><div><b>${title}</b>${body}</div></div>`;
+  return page(face(), "New GitHub account", "Approve it once in your browser", `<div class="steps">
+      ${step("done", I.ok, "Your code is copied", `<div class="codebox devcode-row"><span class="n">7QKD-2MXA</span><span class="devcode"><button class="secondary" data-act="copy-code" style="min-width:86px">${S.copied || "Copy"}</button></span></div>${fine("It works for 15 minutes.")}`)}
+      ${sent ? step("done", I.ok, "Enter it on GitHub as the new account", `${fine(other)}<button class="secondary wide" data-act="add-open">Open github.com again</button>`)
+        : step("now", "2", "Enter it on GitHub as the new account", `${fine(other)}<button class="primary wide" data-act="add-open">Open github.com/login/device</button>`)}
+      ${sent ? step("wait", '<span class="spin"></span>', "Waiting for your approval…") : step("later", "3", "Your new account appears here")}</div>
+      <p class="fineprint foot">${I.lock}<span>Review Lens asks for the <b>${gl() ? "api" : "repo"}</b> scope: to list PRs and post your review${gl() ? "" : " and sync Viewed"}. The token is kept in your IDE's password store.</span></p>`);
 }
 // the switch between a fork's parent and the fork itself, remembered per checkout; gh's choice of a third repository
 // beside them, which forgets the pick; while the lookup gets no answer, only what is listed (greyed) and gh's choice.
@@ -1176,8 +1228,8 @@ function signInCard() {
   if (S.auth === "pick") return `<div class="detail signin"><div class="card"><b>Which account reviews this repository?</b>
       <span class="fineprint">You're signed in to more than one. Review Lens remembers your answer for this repository; change it any time in "Reviewing as".</span>
       ${S.pickErr ? `<span class="err">${esc(S.pickErr)}</span>` : ""}
-      ${(S.choices || S.tokens).map(withLook).map(a => `<label class="opt"><input type="radio" name="acct" data-act="acct-pick" data-login="${a.login}" ${S.account === a.login ? "checked" : ""}><span class="avatar" style="width:18px;height:18px;font-size:8px;grid-row:auto;background:${a.color}">${a.initials}</span><span><b>${a.login}</b> <span class="fineprint">from ${esc(howOf(a))}${!S.gl && a.login === S.expect ? " · git connects here as this account" : ""}</span></span></label>`).join("")}
-      <div class="btns"><button class="primary" data-act="pick-go">Review as ${esc(S.account)}</button>${S.pickWas ? `<button class="secondary" data-act="signin">Sign in with ${hostKind()}</button>` : ""}</div></div>${S.pickWas ? `<p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p>` : ""}</div>`;
+      ${(S.choices || S.tokens).map(withLook).map(a => `<label class="opt"><input type="radio" name="acct" data-act="acct-pick" data-login="${a.login}" ${S.account === a.login ? "checked" : ""}><span class="avatar" style="width:18px;height:18px;font-size:8px;grid-row:auto;background:${a.color}">${a.initials}</span><span><b>${a.login}</b> <span class="fineprint">from ${esc(S.tokens.filter(t => t.login === a.login).map(howOf).join(" and "))}${!S.gl && a.login === S.expect ? " · git connects here as this account" : ""}</span></span></label>`).join("")}
+      <div class="btns"><button class="primary" data-act="pick-go">Review as ${esc(S.account)}</button><button class="secondary" data-act="add">Connect a new account…</button></div></div>${S.pickWas ? `<p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p>` : ""}</div>`;
   // no remote: say what's missing in the user's words and offer the one step that fixes it (IntelliJ's Manage Remotes)
   // not a Git repository: nothing to review, and nothing here would make one reviewable
   if (S.notGit) return `<div class="detail signin"><div class="card"><b>This folder isn't a Git repository</b>
@@ -1225,6 +1277,7 @@ function tool() {
   const out = !S.stuck && (S.mode !== "review" && S.auth !== "in" || !!keychainRefused());
   const body = out ? signIn() : (S.mode === "review" ? reviewFiles() : S.stuck ? stuckCard() : S.panel === "list" ? asksCard() + prList() : asksCard() + prDetail());
   const limit = S.limited ? '<div class="limit fineprint"><span class="spin"></span> GitLab is busy (too many calls this minute): trying again in 12 s</div>' : "";
+  if (adding()) return `<aside class="tool"><div class="tool-head">Connect a new account</div><div class="tool-body">${addCard()}</div></aside>`;
   return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out || S.stuck || S.asks && S.mode !== "review" ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
 }
 // Finish review and Exit, as the review bar and the Review panel both show them
@@ -1768,9 +1821,29 @@ document.getElementById("ide").addEventListener("click", e => {
       decide(S); if (S.auth === "in" && S.account === login && !S.expect) S.why = "new";
       if (S.auth === "in") say(`Signed in to ${hostName()} as ${acct().login}`, "Kept in your IDE's password store."); break;
     }
+    case "add": S.pop = null; S.copied = null; S.copying = (S.copying || 0) + 1; S.add = { phase: document.getElementById("opt-device").value === "nocode" ? "nocode" : "code" }; break;
+    case "add-done": S.add = null; break;
+    case "add-remove": { const who = S.add.login; S.tokens = S.tokens.filter(t => !(t.login === who && howOf(t) === "Review Lens")); S.add = null; if (S.auth === "pick") relist(); say(`${who} removed`, "Its sign-in is removed from this IDE. To end Review Lens's access on GitHub, revoke it there.", [["Open GitHub settings", "host-apps"]], "keep"); break; }
+    case "add-open": { const a = S.add; a.phase = "approving"; render();
+      setTimeout(() => { if (S.add !== a) return; // Cancel, or a new code, ended this one
+        const end = document.getElementById("opt-device").value;
+        if (end !== "ok") { S.add = S.mode === "review" ? null : { phase: end }; if (S.mode === "review" && end === "failed") say("Couldn't sign in to GitHub", "GitHub didn't say who signed in (502), so nothing was kept."); render(); return; }
+        const login = document.getElementById("opt-addas").value === "same" ? acctLogin() || S.goneAs || S.expect : "example-office", held = ownHeld(login);
+        // the account in use was remembered with its sign-in at its first list, so an added one never takes its place
+        if (S.auth === "in") { if (!HOW[S.origin]) HOW[S.origin] = howOf(inUse(S.account)); REMEMBERED[S.origin] = S.account; if (["only", "push"].includes(S.why)) S.why = "kept"; }
+        if (!held) S.tokens.push({ login, via: "Signed in with Review Lens" });
+        if (S.auth === "pick") relist();
+        S.add = S.mode === "review" ? null : { phase: held ? "held" : "added", login };
+        if (S.mode === "review") say(`Signed in to GitHub as ${login}`, `This review goes on as ${acctLogin()}.`);
+        render(); renderTable(); }, 2200);
+      return; }
     case "acct-pick": S.account = t.dataset.login; S.pickErr = null; break;
     case "asks-held": REMEMBERED[S.origin] = S.account; decide(S); say(`Reviewing ${repoOf(S)} as ${S.account}`, "Remembered for this repository."); break;
     case "pick-go": if (!sees(S, S.account)) { S.pickErr = `${S.account} can't see ${repoOf(S)}: ${hostKind()} answered 404. Pick another account.`; S.pickWas = true; break; } REMEMBERED[S.origin] = S.account; decide(S); say(`Reviewing ${repoOf(S)} as ${S.account}`, "Remembered for this repository."); break;
+    // from the question it is the question's own pick, refused there in its words; signed out here, a refusal keeps you so
+    case "add-use": { const who = S.add.login; S.add = null;
+      if (S.auth === "pick") { S.account = who; S.pickErr = null; render(); document.querySelector('[data-act="pick-go"]').click(); return; }
+      if (S.auth !== "in" && !sees(S, who)) { say(`${who} can't be used here`, `${who} can't see ${repoOf(S)}: ${hostKind()} answered 404.`); break; } } // falls through: the switch, as the menu's
     case "acct-use": { const login = t.dataset.login, how = t.dataset.how; S.pop = null;
       if (login === acctLogin() && S.auth === "in" && !lost()) { if (how === howOf(inUse(login))) break; // the same account through its other sign-in: only this repository's note changes
         REMEMBERED[S.origin] = login; HOW[S.origin] = how; say(`${login} now goes through ${how} here`, "Remembered for this repository. Nothing else changes."); break; }
@@ -1778,7 +1851,7 @@ document.getElementById("ide").addEventListener("click", e => {
       // the new account reads the repository first: a 404 leaves you where you were, with the host's words
       setTimeout(() => { S.switching = null;
         if (!sees(S, login)) { say(...said("blind", login)); render(); return; }
-        HOW[S.origin] = how;
+        HOW[S.origin] = how; delete OUT[S.origin];
         if (S.mode === "review") { const n = viewedCount(); S.revAs = login; S.waiting = null; S.lostAs = null; if (["code", "mismatch"].includes(S.auth)) S.auth = "in"; REMEMBERED[S.origin] = login; decide(S); carry(login, n); }
         else { REMEMBERED[S.origin] = login; S.goneAs = null; decide(S); S.justAs = Date.now(); setTimeout(render, 3100); }
         render(); renderTable(); }, 800);

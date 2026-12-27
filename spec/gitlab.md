@@ -299,6 +299,21 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
      approved as another account says "You signed in as <other>, not <account>", with "Sign in again as <account>" and
      "Use <other> here" (the switch); that other account's sign-in is stored,
      so reviews going as it in other windows load again as for any sign-in.
+   - **Connecting a new account** (prototype: "Connect a new account"). From the menu's "Connect a new GitHub account…", at home
+     only, never in a review, and from the first open's question; not on a company server, which takes a pasted token. It is a
+     screen of its own in the panel, in place of the account row and the list, and names no account you already have until the
+     browser approves one. The account signs in beside the others and **nothing switches**: the repository stays on its
+     account and sign-in, the same account through gh included, until "Review as <account> here" (the switch above; from the
+     question, its answer).
+     - "Back" ends a code that waits. A list read meanwhile leaves the screen as it is. A review that begins takes the screen
+       away, never the sign-in: its end is said in a balloon ("This review goes on as <account>.").
+     - An account Review Lens already holds "was already connected": its sign-in is the new one, nothing else changes. Where
+       gh or glab only stood in for its ended sign-in, the repository is back on Review Lens's by itself, and it says so.
+     - A code that ran out, was cancelled or failed is said there, with a new one offered.
+     - "Remove it", offered only as the account is connected, takes it out of the IDE again, for a browser that approved the
+       wrong one: an account no repository uses has no Sign out. One another repository or window uses, or may, stays, and it says so.
+     - A pull request opened meanwhile from a balloon ("Review #8 next") takes the screen away, as a review does.
+     - From the question, the new account joins its list and the account selected stays selected, with why it was refused.
    - **The right account on first open** (being built). Asked once per repository, only when two accounts are involved,
      nothing is remembered for origin's server and you haven't signed out here. The accounts are counted by login, from
      files alone (`accounts.json`, gh's `hosts.yml`), so no token is used and no keychain or tool is asked to count them;
@@ -315,8 +330,8 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
        Lens's own is used).
      - The answer is the switch above: the account's own list read checks it, then it is remembered with its sign-in. Two
        windows or IDEs asking at once: each click is a switch, so the last one stands, and a list made since asks nothing.
-       Files you marked viewed before anything was remembered are carried to the answer, as in any switch. Once an answer was refused the
-       question also offers "Sign in with GitHub", and the branch list shows below it, as none of the accounts may do. A load
+       Files you marked viewed before anything was remembered are carried to the answer, as in any switch. The question always
+       offers "Connect a new account…"; once an answer was refused the branch list shows below it, as none of the accounts may do. A load
        that fails, or a sign-in whose switch doesn't happen, leaves it standing. With `GH_TOKEN` or `GITHUB_TOKEN` set (a company server's
        `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`) gh gives only that token, so the accounts its file names aren't counted; nor is one
        of a gh before 2.40, whose file has no `users:`: used without a question, as before. Left unanswered, it is asked at the next list. Only a list asks: a review
