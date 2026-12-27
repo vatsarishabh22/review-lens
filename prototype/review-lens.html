@@ -470,6 +470,7 @@ div.cm-row .jump { text-align: left; }
       <option value="none">no remote</option><option value="notgit">not a Git repository</option></select></label>
     <label class="chip-btn" title="Tokens Review Lens can already use">Signed in <select id="opt-signed">
       <option value="cli" selected>gh / glab, both accounts</option><option value="other">gh, example-login only</option><option value="rl">Review Lens, git's account</option><option value="own2">Review Lens, two accounts</option><option value="both">Review Lens + gh (gh holds both accounts)</option><option value="none">nothing</option></select></label>
+    <label class="chip-btn" title="Nothing is remembered for this repository yet: asked once when two accounts are involved"><input type="checkbox" id="opt-first"> First time in this repository</label>
     <button class="chip-btn" id="opt-cameback" title="During a signed-out review: the account signs in again in another window">…and signed in again elsewhere</button>
     <button class="chip-btn" id="opt-gone" title="The account this repository is reviewed as is signed out in another window, or its sign-in ended, without a click here">Account signed out elsewhere</button>
     <label class="chip-btn" title="Signing out here touches no other repository; the last one using an account takes its sign-in out of the IDE"><input type="checkbox" id="opt-others" checked> Other repositories use this account</label>
@@ -712,13 +713,17 @@ function resolve(s, dry) {
 // The rule itself, over the tokens you have now: the scenario, a sign-in, a pasted token, a pick or a sign-out all end here
 function decide(s, dry) {
   if (!ORIGINS[s.origin]) { s.auth = "out"; return s; }
-  Object.assign(s, { gitBlind: false, choices: null, lost: null });
+  Object.assign(s, { gitBlind: false, choices: null, lost: null, pickErr: null, pickWas: false, asks: false });
   if (OUT[s.origin]) { Object.assign(s, { auth: "left", account: null }); return s; }
   const seeing = accountsOf(s.tokens).filter(t => sees(s, t.login)), pushing = seeing.filter(t => pushes(s, t.login));
   const kept = REMEMBERED[s.origin] && s.tokens.find(t => t.login === REMEMBERED[s.origin]);
   const mine = s.expect && seeing.find(t => t.login === s.expect);
   // remembered for this repository, signed out without a click here: held with a card, never passed over
   if (REMEMBERED[s.origin] && !kept) { Object.assign(s, { auth: "gone", goneAs: REMEMBERED[s.origin], account: (mine || seeing[0])?.login || null }); return s; }
+  // the first time here, two accounts involved: asked once, counted by login without the network (spec, "The right account on first open")
+  const held = accountsOf(s.tokens), says = s.gl ? null : s.expect, first = !kept && !s.self && (dry || document.getElementById("opt-first").checked);
+  if (first && held.length > 1) { Object.assign(s, { auth: "pick", account: (held.find(t => t.login === says) || held[0]).login, choices: held }); return s; }
+  if (first && held.length === 1 && says && held[0].login !== says && seeing.length) { Object.assign(s, { auth: "in", asks: true, account: held[0].login, why: "only" }); return s; }
   if (kept && seeing.includes(kept)) Object.assign(s, { auth: "in", account: kept.login, why: "picked" });
   else if (mine) Object.assign(s, { auth: "in", account: mine.login, why: "git" });
   else if (!s.expect && seeing.length === 1) Object.assign(s, { auth: "in", account: seeing[0].login, why: "only" });
@@ -969,7 +974,7 @@ function prDetail() {
       <span class="fineprint">Review Lens parks them in a stash named after this review and puts them back when you exit. Nothing is committed.</span>
       <div class="btns"><button class="primary" data-act="start-go">Park and start review</button><button class="secondary" data-act="start-cancel">Cancel</button></div></div>`;
   } else {
-    action = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${S.busy === "tree" ? '<button class="primary busy" disabled><span class="spin"></span> Checking your work…</button>' : ""}<button class="primary" data-act="start" ${S.busy === "tree" ? "hidden" : ""} ${fileOpt() === "read" ? `disabled title="${fileWhy()}"` : ""}>${(st => st?.again ? "Review new commits" : st?.done ? "Review again" : st ? "Resume review" : "Start review")(status())}</button>${fileOpt() === "read" ? `<span class="fineprint">${fileWhy()}</span>` : ""}
+    action = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${S.busy === "tree" ? '<button class="primary busy" disabled><span class="spin"></span> Checking your work…</button>' : ""}<button class="primary" data-act="start" ${S.busy === "tree" ? "hidden" : ""} ${fileOpt() === "read" ? `disabled title="${fileWhy()}"` : S.asks ? "disabled" : ""}>${(st => st?.again ? "Review new commits" : st?.done ? "Review again" : st ? "Resume review" : "Start review")(status())}</button>${fileOpt() === "read" ? `<span class="fineprint">${fileWhy()}</span>` : ""}
       <span class="fineprint">Opens the PR in this window, read-only.</span></div>`;
   }
   return `<div class="detail"><button class="secondary" data-act="back" style="justify-self:start">${I.back} All pull requests</button>
@@ -1169,9 +1174,10 @@ function signInCard() {
       <span class="fineprint">${S.tokens.map(t => t.login).join(" and ")} ${S.tokens.length > 1 ? "are" : "is"} signed in, but ${hostKind()} says ${S.tokens.length > 1 ? "none of them can" : "that account can't"} see this repository. Sign in with the account you use for it.</span>
       <div class="btns"><button class="primary" data-act="signin">Sign in with ${hostKind()}</button><button class="secondary" data-act="token">Use a token</button>${back}</div></div></div>`;
   if (S.auth === "pick") return `<div class="detail signin"><div class="card"><b>Which account reviews this repository?</b>
-      <span class="fineprint">Both of your GitHub accounts can push to ${S.fork === "no" ? "acme/invoices" : FORK_REPO}, and its HTTPS remote names no user, so git can't say which one you push as. Review Lens remembers your pick for this repository; change it any time from "Reviewing as".</span>
-      ${(S.choices || S.tokens).map(withLook).map(a => `<label class="opt"><input type="radio" name="acct" data-act="acct-pick" data-login="${a.login}" ${S.account === a.login ? "checked" : ""}><span class="avatar" style="width:18px;height:18px;font-size:8px;grid-row:auto;background:${a.color}">${a.initials}</span><span><b>${a.login}</b> <span class="fineprint">${esc(a.via)}</span></span></label>`).join("")}
-      <div class="btns"><button class="primary" data-act="pick-go">Review as ${esc(S.account)}</button></div></div></div>`;
+      <span class="fineprint">You're signed in to more than one. Review Lens remembers your answer for this repository; change it any time in "Reviewing as".</span>
+      ${S.pickErr ? `<span class="err">${esc(S.pickErr)}</span>` : ""}
+      ${(S.choices || S.tokens).map(withLook).map(a => `<label class="opt"><input type="radio" name="acct" data-act="acct-pick" data-login="${a.login}" ${S.account === a.login ? "checked" : ""}><span class="avatar" style="width:18px;height:18px;font-size:8px;grid-row:auto;background:${a.color}">${a.initials}</span><span><b>${a.login}</b> <span class="fineprint">from ${esc(howOf(a))}${!S.gl && a.login === S.expect ? " · git connects here as this account" : ""}</span></span></label>`).join("")}
+      <div class="btns"><button class="primary" data-act="pick-go">Review as ${esc(S.account)}</button>${S.pickWas ? `<button class="secondary" data-act="signin">Sign in with ${hostKind()}</button>` : ""}</div></div>${S.pickWas ? `<p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p>` : ""}</div>`;
   // no remote: say what's missing in the user's words and offer the one step that fixes it (IntelliJ's Manage Remotes)
   // not a Git repository: nothing to review, and nothing here would make one reviewable
   if (S.notGit) return `<div class="detail signin"><div class="card"><b>This folder isn't a Git repository</b>
@@ -1198,6 +1204,10 @@ function signInCard() {
       <div class="btns"><button class="primary" data-act="signin">Sign in with GitHub</button><button class="secondary" data-act="token">Use a token</button>${other}</div></div>
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
 }
+// one account held and git connects as another: asked once, over the list it reads; Start waits for the answer
+const asksCard = () => !S.asks ? "" : `<div class="detail signin"><div class="card"><b>Review as ${esc(S.account)}?</b>
+  <span class="fineprint">git uses ${esc(S.expect)} for this repository (${esc(S.by)}), but you're signed in as ${esc(S.account)}. What you post here goes out under the name you choose. Review Lens remembers it for this repository.</span>
+  <div class="btns"><button class="primary" data-act="signin">Sign in as ${esc(S.expect)}</button><button class="secondary" data-act="asks-held">Review as ${esc(S.account)}</button></div></div></div>`;
 // a review the IDE reopened on but couldn't open: its record still knows the way back, so Exit is offered
 const unreadWhy = () => S.stuck === "commits" ? "Git couldn't read this review's commits." : "Review Lens couldn't read this review's file.";
 const stuckCard = () => `<div class="detail"><b>Your review of #148 couldn't be opened</b><p class="fineprint">${unreadWhy()}${S.stuck === "reopen" ? " It's still there, unchanged. To review #148 again, exit, then move this file somewhere else: .git/review-lens/pr-148.json" : ""}</p>${S.busy === "exiting" ? '<button class="secondary busy" disabled><span class="spin"></span> Exiting…</button>' : '<button class="secondary" data-act="exit">Exit review</button>'}</div>`;
@@ -1213,9 +1223,9 @@ function tool() {
   if (S.tool === "project") return `<aside class="tool"><div class="tool-head">Project</div><div class="tool-body">${projectTree(S.mode === "review")}</div></aside>`;
   const title = S.mode === "review" || S.stuck ? "Review" : S.panel === "list" ? "Pull requests" : "Pull request";
   const out = !S.stuck && (S.mode !== "review" && S.auth !== "in" || !!keychainRefused());
-  const body = out ? signIn() : (S.mode === "review" ? reviewFiles() : S.stuck ? stuckCard() : S.panel === "list" ? prList() : prDetail());
+  const body = out ? signIn() : (S.mode === "review" ? reviewFiles() : S.stuck ? stuckCard() : S.panel === "list" ? asksCard() + prList() : asksCard() + prDetail());
   const limit = S.limited ? '<div class="limit fineprint"><span class="spin"></span> GitLab is busy (too many calls this minute): trying again in 12 s</div>' : "";
-  return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out || S.stuck ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
+  return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out || S.stuck || S.asks && S.mode !== "review" ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
 }
 // Finish review and Exit, as the review bar and the Review panel both show them
 const underWay = () => ({ posting: "Posting…", exiting: "Exiting…" })[S.busy]; // why a greyed button is greyed, on hover
@@ -1739,6 +1749,7 @@ document.getElementById("ide").addEventListener("click", e => {
         S.ended = null; S.asked = null; if (S.wasOut) HOW[S.origin] = "Review Lens"; S.wasOut = null;
         if (!S.tokens.some(t => t.login === got)) S.tokens.push(token);
         if (S.goneAs === got) S.goneAs = null;
+        if (S.asks) { REMEMBERED[S.origin] = got; HOW[S.origin] = "Review Lens"; } // signed in from the question: that is the answer
         decide(S); if (S.auth === "in" && S.account === got && !S.expect) S.why = "new";
         if (S.auth === "in") say(`Signed in to GitHub as ${got}`, "Kept in your IDE's password store.");
         render(); renderTable(); };
@@ -1757,8 +1768,9 @@ document.getElementById("ide").addEventListener("click", e => {
       decide(S); if (S.auth === "in" && S.account === login && !S.expect) S.why = "new";
       if (S.auth === "in") say(`Signed in to ${hostName()} as ${acct().login}`, "Kept in your IDE's password store."); break;
     }
-    case "acct-pick": S.account = t.dataset.login; break;
-    case "pick-go": REMEMBERED[S.origin] = S.account; decide(S); say(`Reviewing ${repoOf(S)} as ${S.account}`, "Remembered for this repository."); break;
+    case "acct-pick": S.account = t.dataset.login; S.pickErr = null; break;
+    case "asks-held": REMEMBERED[S.origin] = S.account; decide(S); say(`Reviewing ${repoOf(S)} as ${S.account}`, "Remembered for this repository."); break;
+    case "pick-go": if (!sees(S, S.account)) { S.pickErr = `${S.account} can't see ${repoOf(S)}: ${hostKind()} answered 404. Pick another account.`; S.pickWas = true; break; } REMEMBERED[S.origin] = S.account; decide(S); say(`Reviewing ${repoOf(S)} as ${S.account}`, "Remembered for this repository."); break;
     case "acct-use": { const login = t.dataset.login, how = t.dataset.how; S.pop = null;
       if (login === acctLogin() && S.auth === "in" && !lost()) { if (how === howOf(inUse(login))) break; // the same account through its other sign-in: only this repository's note changes
         REMEMBERED[S.origin] = login; HOW[S.origin] = how; say(`${login} now goes through ${how} here`, "Remembered for this repository. Nothing else changes."); break; }
@@ -1925,9 +1937,10 @@ function cellOf(origin, signed) {
   const s = resolve(Object.assign(blank(), { origin, signed }), true), kind = s.self ? ({ gitlab: "GitLab", github: "GitHub Enterprise" }[s.tokenKind] || null) : s.gl ? "GitLab" : "GitHub";
   if (s.notGit) return ["none", "Not a Git repository", "Nothing to review"];
   if (s.noRemote) return ["none", "Link a repository…", "No remote"];
+  if (s.asks) return ["pick", `Asks: sign in as ${s.expect}, or review as ${s.account}`, "git connects as an account that isn't signed in; the list shows meanwhile"];
   if (s.auth === "in") return ["in", `Reviewing as ${s.account}`, whyOf(s) + (s.lost ? ` · ${s.lost} lost access` : "")];
   if (s.auth === "gone") return ["out", `Sign in again as ${s.goneAs}${s.account ? ` · or review as ${s.account}` : ""}`, "remembered for this repository, signed out elsewhere"];
-  if (s.auth === "pick") return ["pick", `Asks: ${s.choices.map(t => t.login).join(" or ")}`, "git can't say, and more than one can push"];
+  if (s.auth === "pick") return ["pick", `Asks: ${s.choices.map(t => t.login).join(" or ")}`, s.expect && !s.gl && s.choices.some(t => t.login === s.expect) ? `${s.expect} is selected: git connects here as it` : "asked once, then remembered"];
   if (s.auth === "blind" && s.gitBlind) { const ok = s.tokens.find(t => t.login !== s.expect && sees(s, t.login));
     return ["blind", `${s.expect} can't see the repo${ok ? ` · or review as ${ok.login}` : ""}`, "git's account is signed in, but its token can't see it"]; }
   if (s.auth === "blind") return ["blind", "None can see the repo", `${accountsOf(s.tokens).map(t => t.login).join(", ")} signed in without access`];
@@ -1986,6 +1999,7 @@ const glOn = () => { if (S.gl) return; document.getElementById("opt-origin").val
 const pickOrigin = () => { S = resolve(blank()); S.tool = "review"; render(); renderTable(); };
 document.getElementById("opt-origin").addEventListener("change", pickOrigin);
 document.getElementById("opt-signed").addEventListener("change", pickOrigin);
+document.getElementById("opt-first").addEventListener("change", () => { for (const k in REMEMBERED) delete REMEMBERED[k]; for (const k in HOW) delete HOW[k]; pickOrigin(); });
 document.getElementById("opt-v4").addEventListener("change", pickOrigin);
 document.getElementById("opt-ended").addEventListener("change", pickOrigin);
 document.getElementById("opt-gone").addEventListener("click", () => {

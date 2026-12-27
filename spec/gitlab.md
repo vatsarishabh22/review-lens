@@ -39,7 +39,7 @@ What git already knows comes first; the host is asked only when git can't say.
    each use of a key.
 3. **Over HTTPS, the account is a user written in the URL** (`https://<user>@github.com/…`) or `credential.<url>.username`.
    Git's saved sign-in is never read: `git credential fill` returns its password with the username (on this machine no
-   `credential.*.username` is set, so an HTTPS remote names no account and push rights decide, step 5).
+   `credential.*.username` is set, so an HTTPS remote names no account).
 4. The kind, when git didn't say: `github.com` is GitHub and `gitlab.com` is GitLab, by name. Any other host is asked
    once, signed out, and the answer is kept for that host: `GET https://<host>/api/v4/version` answering JSON with a
    `message` or a `version` is GitLab (gitlab.com: **401** `{"message":"401 Unauthorized"}` in 0.56 s, measured;
@@ -51,13 +51,10 @@ What git already knows comes first; the host is asked only when git can't say.
    config; an unknown server answers empty, also with `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN` or `OAUTH_TOKEN` set), its answer kept for the session (a `glab` sign-in to
    a new server shows after the IDE restarts); a `glab` that failed, as on a prompt nobody answered, is asked again at the next pick. `github.com` never asks `glab`.
 5. **The account Review Lens acts as** needs a token, as an SSH key can't call the API. Only accounts whose token can
-   **see** the listed repository count (in a fork, the parent: README's [Forks](README.md#forks)), and "can push" is read
-   on `origin`. Seeing means a read of the repository answers: an account without access gets **404**, measured with one account's token on another account's private repository; an organisation's single sign-on not authorised for the token answers 403 with an `X-GitHub-SSO` header, from GitHub's docs, not measured. In order: the account you
-   picked for this repository; else the account git connects as; else, git saying nothing, the only account that can see
-   it, or the only one that can push (the repository's `permissions.push`; on review-lens the owner's account `push=true`,
-   a second account `push=false`, measured); else you pick once among those that can see it, remembered for this repository.
-   - No token for git's account: the sign-in card names it ("Sign in to GitHub as vatsarishabh22", with the branch list below it, as with no token at all), offering
-     "Review as <other> instead" only for an account that can see the repository.
+   **see** the listed repository count (in a fork, the parent: README's [Forks](README.md#forks)). Seeing means a read of the repository answers: an account without access gets **404**, measured with one account's token on another account's private repository; an organisation's single sign-on not authorised for the token answers 403 with an `X-GitHub-SSO` header, from GitHub's docs, not measured. In order: the account you
+   picked for this repository; else, with two accounts involved, the one you answer once (step 7 of
+   [Signing in](#signing-in), "The right account on first open"); else the only one signed in.
+   - No token at all: the sign-in card names git's account ("Sign in to GitHub as vatsarishabh22"), with the branch list below it; one other account held is asked about (step 7 of [Signing in](#signing-in)).
    - git's account has a token that can't see the repository (an organisation's single sign-on not authorised for the
      token, an organisation that hasn't approved Review Lens, a missing scope): the card says so, with "Sign in again" or another account that can.
    - Tokens, none of which can see it: "None of your accounts can see <repo>".
@@ -216,7 +213,7 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
      repository uses through gh leaves it on gh. With no token there, the same account's other sign-in stands in (gh or
      glab for Review Lens's own is said, once, in an IDE whose own sign-in of the account ended; one that never held it says nothing, as nothing ended there: the menu's ticked line says it, as it does the other way), and `via` stays, so the first
      is used again once it works; never another account's. With nothing remembered, the
-     last signed in here whose sign-in hasn't ended is used, until the first-open question below asks. A new sign-in changes no repository's account. When gh can't give the account's token by
+     last signed in here whose sign-in hasn't ended is used, once the first-open question below has nothing to ask. A new sign-in changes no repository's account. When gh can't give the account's token by
      name (gh before 2.40, a `GH_TOKEN`, which `--user` ignores, measured), its plain token is used only once GitHub
      says it is that account's (one `user` read per token); another account's, or one GitHub answers 401, is no token,
      and a check that gets no answer (or one naming no account) is said, with no card, never read as signed out. A gh
@@ -302,10 +299,34 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
      approved as another account says "You signed in as <other>, not <account>", with "Sign in again as <account>" and
      "Use <other> here" (the switch); that other account's sign-in is stored,
      so reviews going as it in other windows load again as for any sign-in.
-   - **The right account on first open** (the piece after): git's own account from the SSH greeting (`ssh -T`:
-     "Hi <login>!", 2.8 to 3.0 s, measured), asked only when nothing is remembered, the repository isn't signed out and more than one account can be
-     used; a greeting that names a repository rather than an account (a deploy key's, not measured) is not taken. GitLab's
-     greeting is not read (no GitLab SSH here to measure).
+   - **The right account on first open** (being built). Asked once per repository, only when two accounts are involved,
+     nothing is remembered for origin's server and you haven't signed out here. The accounts are counted by login, from
+     files alone (`accounts.json`, gh's `hosts.yml`), so no token is used and no keychain or tool is asked to count them;
+     one that can't be read counts what the others hold.
+     - **Two or more held:** "Which account reviews this repository?" stands in the list's place. While it is unanswered
+       nothing is listed, no token is asked for and nothing is written. The account git connects as is selected
+       ("git connects here as this account"), else the first; the selection never moves once the card shows. An account
+       that can't see the repository leaves the question up with the host's own words ("<account> can't see <repo>:
+       <reason>. Pick another account."; any other failure is said as it is).
+     - **One held, and git connects as another:** the list loads as the one held, and "Review as <held>?" stands above it,
+       with "Sign in as <git's>" and "Review as <held>". Start waits for the answer (a branch's doesn't, as it posts nothing), so nothing is posted under a name you
+       didn't choose, and the account isn't remembered until then. A sign-in made on that card is the answer.
+     - **One held, git naming it or nobody:** used and remembered, no question, as is one login held both ways (Review
+       Lens's own is used).
+     - The answer is the switch above: the account's own list read checks it, then it is remembered with its sign-in. Two
+       windows or IDEs asking at once: each click is a switch, so the last one stands, and a list made since asks nothing.
+       Files you marked viewed before anything was remembered are carried to the answer, as in any switch. Once an answer was refused the
+       question also offers "Sign in with GitHub", and the branch list shows below it, as none of the accounts may do. A load
+       that fails, or a sign-in whose switch doesn't happen, leaves it standing. With `GH_TOKEN` or `GITHUB_TOKEN` set (a company server's
+       `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`) gh gives only that token, so the accounts its file names aren't counted; nor is one
+       of a gh before 2.40, whose file has no `users:`: used without a question, as before. Left unanswered, it is asked at the next list. Only a list asks: a review
+       restored with nothing remembered goes on as the account it is picked as, which is then remembered.
+     - Git's account is the greeting's (step 2 of [Picking the host](#picking-the-host); 2.4 to 3.0 s, measured; exit code 1 and the greeting on
+       stderr though it worked, measured), or the user written in an HTTPS URL with no password beside it (a token's user may be any word); one set by
+       `credential.<url>.username` isn't read yet. ssh is asked with git's own `GIT_SSH_COMMAND` or `core.sshCommand` when it is plain ssh with
+       options; any other command names nobody, as a guess could name another account. A greeting that names a repository (a deploy
+       key's), or none in time, names nobody. GitLab's greeting is not read (no GitLab SSH here to measure), so there git
+       names nobody.
 
 ## Calling GitLab
 

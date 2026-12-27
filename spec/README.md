@@ -187,8 +187,7 @@ The listed repository is the one the list names, with its stack counts (compare)
 threads, Viewed, Finish and checks name the review's own repository (below). A repository is fetched through the remote on `origin`'s host that names it (an `upstream`, with its own URL and credentials), else at
 origin's URL with the path swapped (same scheme, SSH alias and user): `git ls-remote git@github-personal:<parent>.git`
 answered (5.2 s, measured), so no `upstream` remote is needed. The account rule (`spec/gitlab.md`, "Picking the
-host") reads "can see" on the listed repository and "can push" on `origin`: in a fork nobody pushes to the parent
-(measured: neither of two accounts can push there; on the fork, one can and the other can't).
+host") reads "can see" on the listed repository, the parent in a fork.
 
 A PR from a repository other than `origin`'s keeps that repository in its target (`target.repo`, its full path, and
 `base` the base branch's bare name), so the review reads the same base however the remotes change later, and its
