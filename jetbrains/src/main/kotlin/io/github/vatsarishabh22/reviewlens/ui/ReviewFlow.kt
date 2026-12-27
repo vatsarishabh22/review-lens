@@ -132,10 +132,10 @@ fun viewedFromFile(project: Project, change: FileChange, file: VirtualFile?) {
  * parent: [seesReview]), said in the host's words, still as before; then the ticks
  * are queued for it, the account written with that pick and an open review loaded again as it, under one claim. [done]
  * hears on EDT the list read as [login] once it switched (the panel shows it, no second read), else null. [noSignIn] runs, with
- * that list, in place of the refusal's balloon when no sign-in of [login] works and Review Lens can make one. The account it
+ * that list, in place of the refusal's balloon when no sign-in of [login] works and Review Lens can make one; [onRefused] in place of any refusal's. The account it
  * goes as already, through its other sign-in: nothing is queued, as the host knows what that account viewed.
  */
-fun switchAccount(project: Project, git: GitClient, login: String, via: String?, from: String?, noSignIn: ((Listing) -> Unit)? = null, done: (Listing?) -> Unit): Boolean {
+fun switchAccount(project: Project, git: GitClient, login: String, via: String?, from: String?, noSignIn: ((Listing) -> Unit)? = null, onRefused: ((String) -> Unit)? = null, done: (Listing?) -> Unit): Boolean {
     val service = ReviewService.of(project)
     // saved reviews are written and an open one loaded again as the new account: Start, Finish and Exit wait, and the
     // switch waits for them, from the list too
@@ -165,6 +165,7 @@ fun switchAccount(project: Project, git: GitClient, login: String, via: String?,
     }, current = { true }, failed = { service.busy.release(claim); done(null) }, inReview = reviewing) { (refused, listing) -> // in a review, said as its refusals are
         service.busy.release(claim)
         if (refused != null && noSignIn != null && listing?.signIn != null) noSignIn(listing)
+        else if (refused != null && onRefused != null) onRefused(refused.trimEnd('.'))
         else refused?.let { notifyInReview(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.takeIf { service.lost == null }?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
         // picked in the menu: the row names only the account, so nothing else shows what changed
         if (refused == null && changed) notify(project, "$login now goes through $via here", "Remembered for this repository. Nothing else changes.")

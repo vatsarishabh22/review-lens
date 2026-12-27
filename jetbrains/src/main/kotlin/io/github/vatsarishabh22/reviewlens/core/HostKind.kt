@@ -30,7 +30,9 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
                 /** The claiming kind's name ("GitHub"), known with no host: a lost review's words still name it. */
                 val name: String? = null,
                 /** Whom you signed out as in this checkout ([AccountFile.signedOut]): no account is used, nobody was asked. */
-                val signedOut: String? = null) {
+                val signedOut: String? = null,
+                /** What a list's first open asks, known once read ([FirstQuestion]); with no [host], asked before any account was used. */
+                val question: Lazy<FirstQuestion?>? = null) {
     /** Why a call finds no host, in the words the list would use. */
     val said: String? get() = why ?: notice
 

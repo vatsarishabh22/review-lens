@@ -18,10 +18,15 @@ import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.datatransfer.StringSelection
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.util.concurrent.atomic.AtomicReference
+import javax.swing.ButtonGroup
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.JRadioButton
+import javax.swing.SwingConstants
 import javax.swing.Timer
 
 /**
@@ -52,6 +57,12 @@ class SignInCard(
     private var repository: String? = null
     private var others: List<String> = emptyList()
     private var signedOut: String? = null
+    /** The first open's question this card asks ([ask]), the account selected, and why the one last picked can't be used. */
+    private var question: FirstQuestion? = null
+    private var chosen: String? = null
+    /** The question last asked: one that comes back, a sign-in having taken it off the card, comes as it was. */
+    private var asked1st: FirstQuestion? = null
+    private var refused: String? = null
     private var unit = ReviewUnit.PR
     /** Whether the card shows the offer, not a code or how a sign-in ended: only the offer names the repository. */
     private var atOffer = false
@@ -79,10 +90,55 @@ class SignInCard(
             if (repository != this.repository) { this.repository = repository; if (atOffer) showOffer() }
             return
         }
+        question = null
         waiting.set(null) // stops showing a sign-in, never ends it
         this.server = server; this.account = account; this.unit = unit; this.repository = repository; this.others = others; this.signedOut = signedOut
         isVisible = server != null
         if (server != null) showOffer()
+    }
+
+    /** Asks a repository's first open's [q] (spec/gitlab.md, step 7), null for none; the same accounts again change nothing shown, though git's became known: the selection, a refusal and a code stay. */
+    fun ask(q: FirstQuestion?, unit: ReviewUnit, repository: String?) {
+        if (q == question) return
+        if (q?.beforeList == true && q.copy(git = null) == question?.copy(git = null)) { question = q; return }
+        offer(null, null, unit)
+        question = q ?: return
+        if (q.copy(git = null) != asked1st?.copy(git = null)) { chosen = q.selected.login; refused = null; refusing = false }
+        asked1st = q
+        server = q.server; account = q.git?.login.takeUnless { q.beforeList }; this.repository = repository
+        isVisible = true
+        showOffer()
+    }
+
+    /** Whether an account picked couldn't be used: from then on, what can go on without one shows too. */
+    var refusing = false; private set
+
+    /** The account picked, [login], can't be used here: the question stays, with the host's [reason]. */
+    fun refuse(login: String, reason: String) {
+        // ponytail: told by the hosts' own words (GitHubApi's, GitLabWire's); a typed fact beside CliException.refused if they change
+        val unseen = listOf("Could not resolve to a Repository", "did not return this project").any { it in reason }
+        refused = if (unseen && question?.beforeList == true) "$login can't see ${repository ?: "this repository"}: $reason. Pick another account." else "$reason."
+        refusing = true
+        if (waiting.get() == null) showOffer() // a code asked for meanwhile stays; its Cancel shows this
+    }
+
+    private fun showQuestion(q: FirstQuestion, below: String?) {
+        val why = listOfNotNull(refused?.let { wrappingText(it, JBFont.small()).apply { foreground = ReviewColors.del } })
+        if (!q.beforeList) return show(card(bold("Review as ${q.selected.login}?"),
+            fine("git uses ${q.git?.login} for this repository (${q.git?.by}), but you're signed in as ${q.selected.login}. What you post here goes out under the name you choose. Review Lens remembers it for this repository."),
+            *why.toTypedArray(), vgap(5), buttons(primary("Sign in as ${q.git?.login}") { begin() }, JButton("Review as ${q.selected.login}").apply { isOpaque = false; addActionListener { onUse(q.selected.login) } })))
+        val go = primary("Review as $chosen") { chosen?.let(onUse) }
+        val group = ButtonGroup()
+        val rows = q.held.flatMap<_, JComponent> { a ->
+            val pick = JRadioButton().apply { isSelected = a.login == chosen; isOpaque = false; group.add(this); accessibleContext.accessibleName = a.login
+                addActionListener { chosen = a.login; go.text = "Review as ${a.login}"; refused = null; why.forEach { it.isVisible = false } } }
+            val name = JBLabel(a.login, AvatarIcon(a.login, a.login, 18), SwingConstants.LEFT).apply { addMouseListener(object : MouseAdapter() { override fun mouseClicked(e: MouseEvent) = pick.doClick() }) }
+            listOf(row(pick, name, gap = 4), fine("from ${a.from.joinToString(" and ")}" + if (a.login.equals(q.git?.login, ignoreCase = true)) " · git connects here as this account" else "").apply { border = JBUI.Borders.emptyLeft(28) })
+        }
+        show(card(bold("Which account reviews this repository?"), fine("You're signed in to more than one. Review Lens remembers your answer for this repository; change it any time in \"Reviewing as\"."),
+            *why.toTypedArray(), vgap(4), *rows.toTypedArray(), vgap(5),
+            // none of them may do: a way on besides them
+            buttons(*listOfNotNull(go, flow?.takeIf { refusing }?.let { f -> JButton("Sign in with ${f.hostName}").apply { isOpaque = false; addActionListener { begin() } } }).toTypedArray())), below)
     }
 
     private val flow get() = server?.let(signIn)
@@ -93,6 +149,7 @@ class SignInCard(
     private fun showOffer() {
         atOffer = true
         val below = "Without signing in, the panel lists this repository's branches to review."
+        question?.let { return showQuestion(it, below.takeIf { _ -> it.beforeList && refusing }) }
         val use = others.map { o -> JButton("Use $o here").apply { isOpaque = false; addActionListener { onUse(o) } } }.toTypedArray()
         // you signed out here (prototype: "You're signed out here"): back at once through a sign-in that still works; else a
         // code, or where Review Lens can't sign in itself the switch's reason
@@ -186,7 +243,7 @@ class SignInCard(
 
     /** "You signed in as <got>, not <wanted>": sign in again as [wanted], or use [got] on purpose (the switch). */
     private fun mismatch(wanted: String, got: String) = show(card(bold("You signed in as $got, not $wanted"),
-        fine("The browser was signed in to $got. You review ${repository ?: "this repository"} as $wanted. Sign in again as $wanted, or use $got on purpose."),
+        fine("The browser was signed in to $got. ${if (question != null) "git uses $wanted for this repository" else "You review ${repository ?: "this repository"} as $wanted"}. Sign in again as $wanted, or use $got on purpose."),
         vgap(5), buttons(primary("Sign in again as $wanted") { begin() }, JButton("Use $got here").apply { isOpaque = false; addActionListener { onUse(got) } })))
 
     private fun failed(reason: String) {

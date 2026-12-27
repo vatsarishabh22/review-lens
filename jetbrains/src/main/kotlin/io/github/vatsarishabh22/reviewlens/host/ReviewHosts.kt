@@ -7,6 +7,9 @@ import io.github.vatsarishabh22.reviewlens.host.gitlab.*
 import io.github.vatsarishabh22.reviewlens.host.signin.*
 import java.nio.file.Files
 import java.nio.file.Path
+import com.intellij.util.EnvironmentUtil
+import com.intellij.util.concurrency.AppExecutorUtil
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -24,6 +27,41 @@ object ReviewHosts {
     internal var kinds: List<HostKind> = listOf(GitLabKind, GitHubKind)
 
     internal val picked = ConcurrentHashMap<Path, Pick>()
+
+    /** What ssh answers when asked who git connects as: its stderr, as a greeting exits 1 (measured), nothing past 5 s. Replaced in tests, which never run it. */
+    internal var greet: (Path, List<String>) -> String = { root, ask -> (runCatching { runCli(root, *ask.toTypedArray(), timeoutMs = 5_000) }.exceptionOrNull() as? CliException)?.takeUnless { it.timedOut }?.stderr.orEmpty() }
+
+    /** Whom git connects as, by how ssh was asked, this session: an agent may ask to approve each use of a key. One that gave no name isn't kept: the next list asks. */
+    internal val gitSays = ConcurrentHashMap<List<String>, GitAs>()
+
+    /** The account git connects to origin on [server] as, when it says so (spec/gitlab.md, Picking the host, steps 2 and 3); GitLab's isn't read. May run ssh: off EDT. */
+    private fun gitAs(git: GitClient, server: String): GitAs? {
+        if (server == "gitlab.com") return null
+        val url = git.originUrl() ?: return null
+        urlUser(url)?.let { return GitAs(it, "the user in origin's URL") }
+        val ask = sshGreeting(url, gitSsh(EnvironmentUtil::getValue) { runCatching { runCli(git.root, "git", "config", "core.sshCommand") }.getOrNull() }) ?: return null
+        return gitSays[ask] ?: greeted(greet(git.root, ask))?.let { GitAs(it, "SSH key for ${remoteHost(url)?.name}") }?.also { gitSays[ask] = it }
+    }
+
+    /** The [held] accounts a first open counts: none of gh's while [env] holds a token for it, the only one gh then gives, whoever its file names. */
+    internal fun countable(server: String, held: List<HeldAccount>, env: (String) -> String?): List<HeldAccount> =
+        if (ghTokens(server).all { env(it).isNullOrBlank() }) held else held.map { it.copy(from = it.from - "gh") }.filter { it.from.isNotEmpty() }
+
+    /** The variables gh reads a token for [server] from: one pair for github.com and `ghe.com`, one for a company's own server. */
+    private fun ghTokens(server: String) = (if (server == "github.com" || server.endsWith(".ghe.com")) "" else "ENTERPRISE_").let { listOf("GH_${it}TOKEN", "GITHUB_${it}TOKEN") }
+
+    /**
+     * What [git]'s first list asks (spec/gitlab.md, Signing in, step 7), nothing remembered on [server]: the accounts are
+     * counted from files alone. With one held, git is asked beside the list's own read, so the list waits less.
+     */
+    private fun firstOpen(git: GitClient, server: String): Lazy<FirstQuestion?>? {
+        val held = countable(server, held(server, null, null), EnvironmentUtil::getValue)
+        fun ask(says: GitAs?) = firstQuestion(server, held, says)
+        if (held.isEmpty() || held.size == 1 && SignInApp.of(server) == null) return null // nothing to ask, whoever git is
+        if (held.size > 1) return lazyOf(ask(gitAs(git, server)))
+        val says = CompletableFuture.supplyAsync({ gitAs(git, server) }, AppExecutorUtil.getAppExecutorService())
+        return lazy { ask(runCatching { says.join() }.getOrNull()) }
+    }
 
     /**
      * The host and account for [git]'s calls; a pick that found none is tried again, as a review never reloads the list (a
@@ -217,7 +255,7 @@ object ReviewHosts {
         while (true) {
             val since = forgetCount()
             val p = make()
-            if (synchronized(picked) { (forgets.size == since).also { if (it) picked[git.root] = p } }) return p.also { if (picked[git.root] === it) used(git, it) }
+            if (synchronized(picked) { (forgets.size == since).also { if (it) picked[git.root] = p } }) return p.also { if (picked[git.root] === it && it.question == null) used(git, it) } // else once its list knows nothing is asked
         }
     }
 
@@ -228,7 +266,7 @@ object ReviewHosts {
      * account's other sign-in written between this read and this write may leave the folder counted, or not, until its next
      * list; one lock over both files if that ever matters.
      */
-    private fun used(git: GitClient, p: Pick) {
+    internal fun used(git: GitClient, p: Pick) {
         val server = p.host?.server ?: return
         val (login, via) = runCatching { AccountFile(git).let { it.login(server) to it.via(server) } }.getOrElse { return }
         if (if (p.account != null) login != null && !login.equals(p.account, ignoreCase = true) else p.standsIn != null || via == HeldAccount.OWN) return
@@ -319,7 +357,10 @@ object ReviewHosts {
         // signed out here: nobody is asked, gh and glab included; the card offers the way back
         val left = try { file.signedOut(server) } catch (e: CliException) { return connect(kinds, server) { Pick(null, e.message, unanswered = true) } }
         if (login == null && left != null) return connect(kinds, server) { Pick(null, signIn = server, signedOut = left) }
-        return connect(kinds, server) { it.connect(git, server, remotes, list, login ?: file.login(server), if (login != null) via ?: file.leftVia(server, login) else file.via(server)) }
+        val first = if (login == null && list && file.login(server) == null) firstOpen(git, server) else null
+        // two accounts or more: asked before any is used
+        first?.takeIf { it.isInitialized() }?.let { return connect(kinds, server) { _ -> Pick(null, question = it) } }
+        return connect(kinds, server) { it.connect(git, server, remotes, list, login ?: file.login(server), if (login != null) via ?: file.leftVia(server, login) else file.via(server)).let { p -> if (p.host != null) p.copy(question = first) else p } }
     }
 
     /** The first of [kinds] claiming [server] connects; the pick carries that kind's [HostKind.unit] and name, whatever the kind put in it. */

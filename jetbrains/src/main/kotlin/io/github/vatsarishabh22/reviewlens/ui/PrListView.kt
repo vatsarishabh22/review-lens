@@ -131,7 +131,7 @@ class PrListView(
         val others = if (login == null) emptyList() else listing.held.map { it.login }.filterNot { it.equals(login, ignoreCase = true) }
         signInCard.offer(listing.signIn, login.takeIf { listing.signedOut == null }, listing.unit, listing.repository, others, listing.signedOut)
         // the card says why branches stand in; a reason it doesn't carry (an old gh) still shows
-        fallbackNote.isVisible = listing.branchesOnly && (listing.signIn == null || listing.why != null)
+        fallbackNote.isVisible = listing.branchesOnly && listing.question?.beforeList != true && (listing.signIn == null || listing.why != null)
         fallbackNote.text = "${listing.why ?: "Couldn't get ${unit.noun}s from ${listing.hostName}"} · showing branches"
         empty.text = if (listing.branchesOnly) "No branches to review" else "No open ${unit.noun}s"
         rebuild()

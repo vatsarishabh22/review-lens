@@ -77,6 +77,9 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
     private var scopePicked = false
     /** Start review was clicked (checking, the park card, the steps): a later count changes nothing on screen. */
     private var starting = false
+    /** The repository's first open still asks which account reviews it, above this page: Start waits for the answer, except a branch's, which posts nothing. */
+    var asked = false
+        set(value) { field = value; busyChanged() }
     /** The fetch failed (offline, no access): say so and offer a retry instead of "Fetching…" forever. */
     private var fetchFailed = false
     /** Why this review's own file stopped the fetch, when it did: fetching again won't help. */
@@ -207,7 +210,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         starting = false
         // a start, a re-scope, a Finish or an Exit under way: Start waits for it, as Finish and Exit do
         val busy = ReviewService.of(project).ending
-        val ready = loaded != null && loaded!!.commits.isNotEmpty() && busy == null
+        val ready = loaded != null && loaded!!.commits.isNotEmpty() && busy == null && !(asked && listed!!.target.reviewable)
         val start = primaryButton(progress?.startLabel(since != null) ?: "Start review").apply {
             isEnabled = ready
             addActionListener { checkWorkThenStart() }

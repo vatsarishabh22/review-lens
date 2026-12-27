@@ -37,12 +37,15 @@ data class Listing(
     val inUse: InUse? = null,
     /** Whom you signed out as in this repository: the card says so and offers the way back (spec/gitlab.md, step 5). */
     val signedOut: String? = null,
+    /** Which account reviews this repository, asked at its first open ([FirstQuestion]); the account isn't remembered while it stands. */
+    val question: FirstQuestion? = null,
 ) {
     /**
      * The row above the list: none while the card offers a sign-in (the prototype's list draws one or the other), nor with
-     * no host (a server Review Lens can't sign in to, a CLI that didn't answer: the list's own words say why), else [inUse].
+     * no host (a server Review Lens can't sign in to, a CLI that didn't answer: the list's own words say why), nor while the
+     * [question] stands, as the account isn't settled; else [inUse].
      */
-    val row: InUse? get() = inUse.takeIf { signIn == null && host != null }
+    val row: InUse? get() = inUse.takeIf { signIn == null && host != null && question == null }
 
     /** Whether this list knows [login] works here: listed as it (true), or its card shows (false); null when it can't say. */
     fun worksAs(login: String): Boolean? = if (signIn != null && inUse?.login.equals(login, ignoreCase = true)) false else true.takeIf { row?.let { it.signedIn && it.login.equals(login, ignoreCase = true) } == true }
@@ -96,6 +99,10 @@ class ReviewTargets(
         val answer = host?.let { runCatching { it.openPullRequests() } }
         val read = answer?.getOrNull()
         val prs = read?.items
+        // read as another account than the one held after all: the question isn't about it
+        val asks = picked.question?.value?.takeIf { it.beforeList || read?.viewer == null || it.selected.login.equals(read.viewer, ignoreCase = true) }
+        if (picked.question != null && asks == null) ReviewHosts.used(git, picked)
+        if (asks?.beforeList == true) return Load(Listing(branches(), branchesOnly = true, picked.name ?: ReviewHosts.nameOf(null), unit = picked.unit, repository = git.originUrl()?.let(::remotePath), held = asks.held, question = asks), again = false)
         // the host's own reason (a refused token, an untrusted certificate) is one the user can act on
         if (prs == null) {
             val failure = answer?.exceptionOrNull() as? CliException
@@ -109,7 +116,7 @@ class ReviewTargets(
                 switch = picked.switch, listed = host?.repository, host = host, unit = picked.unit, signIn = card, account = picked.account, remembered = picked.remembered,
                 repository = host?.repository ?: git.originUrl()?.let(::remotePath), held = all,
                 // a refused token (401) is signed out, as the card says; no answer says nothing of the account
-                inUse = picked.inUse(all, signedIn = failure?.refused != true), signedOut = picked.signedOut),
+                inUse = picked.inUse(all, signedIn = failure?.refused != true), signedOut = picked.signedOut, question = asks.takeIf { card == null }),
                 // a tool stuck after a 401 says so, not refused; Review Lens's own sign-in of the account still lists
                 again = all.any { it.login.equals(picked.remembered, ignoreCase = true) && HeldAccount.OWN in it.from }.let { ours ->
                     failure?.refused == true && (picked.account != null || ours) || picked.cli != null && ours && host?.refused == true })
@@ -129,7 +136,7 @@ class ReviewTargets(
                 // the remembered account isn't signed in where the read named another; a read naming nobody says nothing of it
                 inUse = picked.inUse(all, signedIn = read.viewer == null)), again = false)
         }
-        read.viewer?.let { remember(host.server, it, picked.via) }
+        if (asks == null) read.viewer?.let { remember(host.server, it, picked.via) }
         // what this list sees is written down, so a parent pushed to before the next list is said to have moved, not guessed
         val parents = StackStore(git).observe(prs, host.repository)
         val repo = listedRepo(git.originUrl(), host.repository)
@@ -140,7 +147,7 @@ class ReviewTargets(
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }
         val all = held(host.server, read.viewer, picked.cli)
         return Load(Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host, unit = picked.unit, account = picked.account,
-            viewer = read.viewer, cli = picked.cli, remembered = remembered, held = all, inUse = picked.inUse(all, viewer = read.viewer)), again = false)
+            viewer = read.viewer, cli = picked.cli, remembered = remembered, held = all, inUse = picked.inUse(all, viewer = read.viewer), question = asks), again = false)
     }
 
     /**

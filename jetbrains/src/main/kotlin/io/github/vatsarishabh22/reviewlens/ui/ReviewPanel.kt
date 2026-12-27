@@ -42,6 +42,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         { ReviewService.signOutWaits(project)?.let(::waitLine) }) { service.lost != null }
     private val listCard = SignInCard({ project.isDisposed }, ::signedIn, { use(it, null) }, ::storedAs, heard = { s, l -> signInChanged(s, l, git) },
         onBack = { login, code -> use(login, null) { read -> sayNotice(read); code() } }, onFailed = { t, w -> signInFailed(project, t, w) })
+    /** The first open's question (spec/gitlab.md, Signing in, step 7), above the list and a pull request's page alike. */
+    private val asks: SignInCard = SignInCard({ project.isDisposed }, { s, l, t -> signedIn(s, l, t, answers = l.equals(listing?.question?.takeUnless { it.beforeList }?.git?.login, ignoreCase = true)) }, ::answer, ::storedAs, heard = { s, l -> signInChanged(s, l, git) }, onFailed = { t, w -> signInFailed(project, t, w) })
     private val list = PrListView(::openDetail, ::loadList, ::listFrom, listCard)
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
@@ -65,13 +67,14 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     init {
         cards.add(list, LIST); cards.add(detail, DETAIL); cards.add(files, FILES); cards.add(unopened, UNOPENED)
-        add(accountRow, BorderLayout.NORTH); add(cards)
+        add(stack(accountRow, asks), BorderLayout.NORTH); add(cards)
         service.onChanged(this, ::refresh)
         refresh()
     }
 
     private fun refresh() {
         val active = service.isActive
+        if (service.active != null) question(null)
         val stuck = service.unopened
         if (stuck != null) {
             accountRow.show(null) // it goes as nobody
@@ -93,6 +96,20 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         } else detail.busyChanged()
         wasActive = active
     }
+
+    /** Shows [listing]'s question, none for null: nothing else while it is asked before the list, the branches once an answer was refused; Start waits for either. */
+    private fun question(listing: Listing?) {
+        val q = listing?.question
+        asks.ask(q, listing?.unit ?: unit(), listing?.repository ?: listing?.listed)
+        cards.isVisible = q?.beforeList != true || asks.refusing
+        detail.asked = q != null
+    }
+
+    /** The question again when a sign-in took it off the panel and the switch after it didn't happen. */
+    private fun askAgain() { if (listing?.question != null && !asks.isVisible) question(listing) }
+
+    /** The question's answer: the switch to [login], a refusal said in the question itself. */
+    private fun answer(login: String) = use(login, null, onRefused = { asks.refuse(login, it); cards.isVisible = true }, answered = true)
 
     /** Lists PRs (or branches) and which of them this reviewer has started before. */
     fun loadList() = whenListed {}
@@ -121,21 +138,22 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private var reviewerReads = 0
 
     /** The switch to [login] through [via], null any sign-in of it (spec/gitlab.md, Signing in, step 7), then the list or the review's row as it; [noSignIn] when none of it works. */
-    private fun use(login: String, via: String?, noSignIn: ((Listing) -> Unit)? = null) {
+    private fun use(login: String, via: String?, onRefused: ((String) -> Unit)? = null, answered: Boolean = false, noSignIn: ((Listing) -> Unit)? = null) {
         val git = gitHere() ?: return
         // the row says "Switching to…" only once the switch holds the busy state: a refused one leaves it as the step under way left it
-        val started = switchAccount(project, git, login, via, accountRow.login, noSignIn) { listing ->
+        val started = switchAccount(project, git, login, via, accountRow.login, noSignIn, onRefused) { listing ->
             // only the switch ends "Switching to…", naming whom its own read was made as: answers landing meanwhile waited (AccountRow.show)
             accountRow.switched(listing?.row)
+            if (listing != null && answered) notify(project, "Reviewing ${listing.repository ?: listing.listed} as $login", "Remembered for this repository.")
             when {
-                listing == null -> Unit
+                listing == null -> askAgain()
                 service.isActive -> showReviewer()
                 // the switch's own read is shown, after a load already on its way (read as the old account; it shows briefly)
                 waiting.busy -> waiting.add { whenListed(listing) {} }
                 else -> whenListed(listing) {}
             }
         }
-        if (started) accountRow.switching(login)
+        if (started) accountRow.switching(login) else askAgain()
     }
 
     /** What [read] found the keychain didn't keep, above the card, and said by that: never under a review's files. */
@@ -152,15 +170,20 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
      * Review Lens signed in as [login] (spec/gitlab.md, Signing in), from the list, though a review may have begun since: one
      * going as it loads again; else listed again as that account. A stand-in for it is said again after its next end ([Handover]).
      */
-    private fun signedIn(server: String, login: String, title: String) {
+    private fun signedIn(server: String, login: String, title: String) = signedIn(server, login, title, answers = false)
+
+    /** [signedIn]; as the account the first open's question asks to sign in as, it [answers] it: the same switch, or the question is back with a balloon. */
+    private fun signedIn(server: String, login: String, title: String, answers: Boolean) {
         // what the load found, never what the click assumed: a Finish may have ended the review while it waited
         val git = gitHere()
         background(project, "Signing in to $server", {
             signInChanged(server, login, git) { p, lost, waited, left -> if (p == project) notify(project, title, signedInLine(ReviewService.of(p).isActive, lost, waited, left)) }
         },
-            current = { true }) { (reviews, left) ->
+            current = { true }, failed = { askAgain() }) { (reviews, left) ->
             if (project in reviews) return@background
+            cards.isVisible = true // the question went with its sign-in
             notify(project, title, signedInLine(reviewing = false, lost = false, waited = 0, left))
+            if (answers && !service.isActive) return@background use(login, null, onRefused = { notify(project, "Not switched to $login", "$it.", NotificationType.WARNING) })
             if (!service.isActive) listAgain()
         }
     }
@@ -219,7 +242,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             val source = ReviewTargets(git)
             val listing = listed ?: source.list()
             Triple(git, listing, listing.targets.mapNotNull { t -> source.progress(t)?.let { t.target.key to it } }.toMap())
-        }, current = { true }, failed = { list.failed(unit()); waiting.settle(false) }) { (git, listing, progress) ->
+        }, current = { true }, failed = { if (service.active == null) askAgain(); list.failed(unit()); waiting.settle(false) }) { (git, listing, progress) ->
             this.git = git
             this.progress = progress
             this.listing = listing
@@ -230,7 +253,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             val counts = Waiters().also { counted = it }
             try {
                 list.show(listing, progress); if (service.active == null) sayNotice(listing)
-                if (service.active == null) { accountRow.show(listing.row); sayHandover(listing.inUse) }
+                if (service.active == null) { accountRow.show(listing.row); question(listing); sayHandover(listing.inUse) }
                 show(card) // the header's words follow the host just picked
                 fillStackCounts(git, listing)
                 waiting.settle(true)
