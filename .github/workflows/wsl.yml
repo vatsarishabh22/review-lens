@@ -15,7 +15,7 @@ jobs:
   wsl:
     name: JetBrains · a project inside WSL
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - run: git config --global core.autocrlf false # the Linux half's script must keep its line ends
         working-directory: /
@@ -45,17 +45,39 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew test --tests '*WslTest'
+      # what people have: a real PyCharm on the project, asked the same through JetBrains' Robot Server
+      - name: Ask in a real PyCharm
+        env:
+          SHOP: \\wsl.localhost\rl\home\dev\shop
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          $out = "$PWD\build\wsl-ide.txt"
+          Start-Process -FilePath "$PWD\gradlew.bat" -ArgumentList "runIdeForUiTests", "--args=$env:SHOP" -RedirectStandardOutput build\ide.log -RedirectStandardError build\ide.err
+          $up = $false
+          foreach ($i in 1..240) { try { Invoke-WebRequest http://127.0.0.1:8082 -TimeoutSec 3 | Out-Null; $up = $true; break } catch { if ($_.Exception.Response) { $up = $true; break }; Start-Sleep 5 } }
+          if (-not $up) { Get-Content build\ide.log -Tail 60; throw "PyCharm never answered" }
+          $js = "var OUT = " + (ConvertTo-Json $out) + ", SHOP = " + (ConvertTo-Json $env:SHOP) + ";`n" + (Get-Content -Raw src\test\wsl\look.js)
+          Invoke-RestMethod http://127.0.0.1:8082/js/execute -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{ script = $js; runInEdt = $false } | ConvertTo-Json) | Out-String
+          foreach ($i in 1..120) { if ((Test-Path $out) -and (Select-String -Quiet '^== done' $out)) { break }; Start-Sleep 3 }
+          Get-Content $out
+          # closed before the next step: two builds in one folder wait on each other
+          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'robot-server\.port' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          ./gradlew --stop
+      - if: always()
+        run: ./gradlew test --tests '*WslTest'
         env:
           REVIEW_LENS_WSL: \\wsl.localhost\rl\home\dev
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
       - if: always()
-        run: Get-Content build/wsl.txt
+        run: Get-Content build/wsl*.txt
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: wsl
+          include-hidden-files: true # the test PyCharm's own log
           path: |
-            jetbrains/build/wsl.txt
+            jetbrains/build/wsl*
+            jetbrains/build/ide.*
+            jetbrains/.intellijPlatform/sandbox/**/log*/**/idea.log
             jetbrains/build/test-results/test/*.xml

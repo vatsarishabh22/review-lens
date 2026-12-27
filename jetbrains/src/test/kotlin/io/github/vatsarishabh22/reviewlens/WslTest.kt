@@ -1,13 +1,17 @@
 package io.github.vatsarishabh22.reviewlens
 
+import com.intellij.ide.plugins.PluginManagerCore
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.testFramework.replaceService
 import com.intellij.util.EnvironmentUtil
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubKind
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import kotlin.system.measureTimeMillis
 
 /**
@@ -16,11 +20,22 @@ import kotlin.system.measureTimeMillis
  * folder in `REVIEW_LENS_WSL`, and without that there is nothing to ask.
  */
 class WslTest : BasePlatformTestCase() {
-    private val said = StringBuilder()
+    /** Written as it goes: a step that breaks the run leaves what came before it. */
+    private fun say(line: String) { println(line); Files.writeString(Path.of("build/wsl.txt"), "$line\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND) }
+
+    /** The platform's tests ask for a helper JetBrains doesn't ship: the shipped one, which puts its agent into the Linux, takes its place. */
+    private fun shippedAgent() {
+        val api = "com.intellij.platform.ijent.IjentExecFileProvider"
+        val loader = PluginManagerCore.plugins.first { it.pluginId.idString == "intellij.platform.ijent.impl" }.pluginClassLoader!!
+        @Suppress("UNCHECKED_CAST") val type = Class.forName(api, true, loader) as Class<Any>
+        val shipped = Class.forName("com.intellij.platform.ijent.impl.ProductionIjentExecFileProvider", true, loader).getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+        ApplicationManager.getApplication().replaceService(type, shipped, testRootDisposable)
+    }
+
     private fun note(what: String, ask: () -> Any?) {
         var answer: Any? = null
         val ms = measureTimeMillis { answer = runCatching(ask).getOrElse { "FAILED ${it.javaClass.simpleName}: ${it.message} | ${(it as? CliException)?.stderr.orEmpty()}" } }
-        said.appendLine("$what ($ms ms): ${answer.toString().replace("\n", " ⏎ ").take(400)}")
+        say("$what ($ms ms): ${answer.toString().replace("\n", " ⏎ ").take(400)}")
     }
 
     private fun lookAt(home: Path) {
@@ -59,8 +74,8 @@ class WslTest : BasePlatformTestCase() {
     fun `test what a project inside WSL answers`() {
         val home = Path.of(System.getenv("REVIEW_LENS_WSL") ?: return)
         com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess.allowRootAccess(testRootDisposable, home.toString().replace('\\', '/'))
-        said.appendLine("== no project open there"); lookAt(home)
-        said.appendLine("== its project open"); PlatformTestUtil.loadAndOpenProject(home.resolve("shop"), testRootDisposable).let { p -> note("the project's folder as the IDE says it") { p.basePath } }; lookAt(home)
-        Files.writeString(Path.of("build/wsl.txt"), said); println(said)
+        shippedAgent()
+        say("== no project open there"); lookAt(home)
+        say("== its project open"); PlatformTestUtil.loadAndOpenProject(home.resolve("shop"), testRootDisposable).let { p -> note("the project's folder as the IDE says it") { p.basePath } }; lookAt(home)
     }
 }
