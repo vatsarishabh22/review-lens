@@ -45,6 +45,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private val list = PrListView(::openDetail, ::loadList, ::listFrom, listCard)
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
+    /** A review that couldn't be opened: why, and Exit ([unopenedCard]). */
+    private val unopened = JPanel(BorderLayout())
     private var git: GitClient? = null
     private var progress: Map<String, ReviewProgress> = emptyMap()
     private var listing: Listing? = null
@@ -62,7 +64,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private var counted = Waiters()
 
     init {
-        cards.add(list, LIST); cards.add(detail, DETAIL); cards.add(files, FILES)
+        cards.add(list, LIST); cards.add(detail, DETAIL); cards.add(files, FILES); cards.add(unopened, UNOPENED)
         add(accountRow, BorderLayout.NORTH); add(cards)
         service.onChanged(this, ::refresh)
         refresh()
@@ -70,6 +72,14 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     private fun refresh() {
         val active = service.isActive
+        val stuck = service.unopened
+        if (stuck != null) {
+            accountRow.show(null) // it goes as nobody
+            unopened.removeAll(); unopened.add(unopenedCard(project, service.git ?: return, stuck), BorderLayout.NORTH)
+            show(UNOPENED); unopened.revalidate(); unopened.repaint()
+            wasActive = null // once exited, a fresh list
+            return
+        }
         if (active) {
             if (wasActive != true) listCard.offer(null, null, unit()) // hidden once a review shows; a sign-in under way goes on (spec step 2)
             // a review has no list read: who it goes as, from its pick, read again after every load (a sign-in lost or back, a switch)
@@ -202,7 +212,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     fun whenListed(listed: Listing? = null, then: (Boolean) -> Unit) {
         if (!waiting.add { listed -> if (listed) counted.add(then) else then(false) }) return
         // a review's row is the review's (showReviewer): a list landing during it never touches it
-        list.loading(unit()); if (!service.isActive) accountRow.show(null)
+        list.loading(unit()); if (service.active == null) accountRow.show(null)
         // always current: the newest list is always the one to show, and every waiter must hear
         background(project, "Listing ${unit().noun}s", {
             val git = git ?: GitClient.forProject(project.basePath!!)
@@ -219,8 +229,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             // read pills still waiting on theirs (a link to a PR only rebased); per-listing answers if that ever shows
             val counts = Waiters().also { counted = it }
             try {
-                list.show(listing, progress); if (!service.isActive) sayNotice(listing)
-                if (!service.isActive) { accountRow.show(listing.row); sayHandover(listing.inUse) }
+                list.show(listing, progress); if (service.active == null) sayNotice(listing)
+                if (service.active == null) { accountRow.show(listing.row); sayHandover(listing.inUse) }
                 show(card) // the header's words follow the host just picked
                 fillStackCounts(git, listing)
                 waiting.settle(true)
@@ -278,6 +288,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     fun openKeyed(key: String): Boolean = listing?.targets?.find { it.target.key == key }?.also(::openDetail) != null
 
     private fun openDetail(listed: ListedTarget) {
+        if (service.unopened != null) return // an old balloon's link: Exit comes first
         detail.open(git ?: return, listed, progress[listed.target.key], list.stacked(listed), list.ownFiles(listed))
         show(DETAIL)
     }
@@ -361,6 +372,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         private const val LIST = "list"
         private const val DETAIL = "detail"
         private const val FILES = "files"
+        private const val UNOPENED = "unopened"
     }
 }
 

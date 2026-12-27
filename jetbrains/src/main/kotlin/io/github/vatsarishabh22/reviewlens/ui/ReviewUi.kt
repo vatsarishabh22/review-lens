@@ -386,11 +386,11 @@ fun finishButton(project: Project): JButton? {
     }
 }
 
-/** Exit, for the review bar and the Review panel: "Exiting…" with a spinner while it exits, greyed while the review posts. */
-fun exitButton(project: Project, icon: Icon? = null): JButton {
+/** Exit, for the review bar, the Review panel and a review that couldn't be opened: "Exiting…" with a spinner while it exits, greyed while the review posts. */
+fun exitButton(project: Project, icon: Icon? = null, text: String = "Exit"): JButton {
     val service = ReviewService.of(project)
     val exiting = service.ending == ReviewService.Ending.EXITING
-    return JButton(if (exiting) ReviewService.Ending.EXITING.busy else "Exit", if (exiting) AnimatedIcon.Default.INSTANCE else icon).apply {
+    return JButton(if (exiting) ReviewService.Ending.EXITING.busy else text, if (exiting) AnimatedIcon.Default.INSTANCE else icon).apply {
         toolTipText = greyedBy(service.ending, "Exit") ?: "Back to ${service.active?.originalRef}"
         isEnabled = service.ending == null
         addActionListener { exitReview(project) }

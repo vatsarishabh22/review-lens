@@ -13,6 +13,12 @@ data class ActiveReview(
     val stashMessage: String?,
 )
 
+/**
+ * A [review] whose record says how to go back, but which couldn't be opened: [why], and its own [file] when that is what
+ * can't be read (it stays as it is, and Start is refused while it is there); null when starting it again works.
+ */
+data class Unopened(val review: ActiveReview, val why: String, val file: Path?)
+
 /** The visible stages of starting a review, reported as each begins. */
 enum class StartStep { PARK, CHECKOUT }
 
@@ -29,10 +35,10 @@ data class Exited(val restored: Restored, val changedDuringReview: List<String> 
  */
 class ReviewLifecycle(private val git: GitClient) {
 
-    private val stateFile: Path by lazy { git.gitDir.resolve("review-lens/active.json") }
+    val stateFile: Path by lazy { git.gitDir.resolve("review-lens/active.json") }
 
     /** The review this checkout is on, null with none; a record that can't be read, an empty one too, throws: never taken as no review, as parked work may wait under it. */
-    fun active(): ActiveReview? = readSaved(stateFile, ActiveReview::class.java) ?: if (Files.exists(stateFile)) throw CliException(couldNot("read")) else null
+    fun active(): ActiveReview? = readSaved(stateFile, ActiveReview::class.java) { it.target.parts() + listOf(it.head, it.reviewBranch, it.originalRef) } ?: if (Files.exists(stateFile)) throw CliException(couldNot("read")) else null
 
     fun start(target: ReviewTarget, head: String, progress: (StartStep) -> Unit = {}): ActiveReview {
         active()?.let { error("Already reviewing ${it.target.label}. Exit that review first.") }

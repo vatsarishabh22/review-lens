@@ -84,6 +84,7 @@ fun beginReview(
         service.busy.release(claim)
         refreshViews(project)
         ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate(null)
+        service.unopened?.let { return@background sayUnopened(project, it) }
         if (wasActive || !CommentInlays.of(project).openWaiting()) service.nextUnreviewed(null)?.let { openChange(project, it) }
         if (wasActive) return@background
         // left signed out and now back on the scope it had: that all of it is back is the news

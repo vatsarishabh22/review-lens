@@ -2622,6 +2622,132 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals(null, targets.progress(listed))
     }
 
+    private val record get() = git.gitDir.resolve("review-lens/active.json")
+
+    /** The IDE opening on this folder ([ReviewStartup]), waited out. */
+    private fun ideOpens() {
+        notes.clear()
+        val done = java.util.concurrent.CompletableFuture.runAsync { kotlinx.coroutines.runBlocking { io.github.vatsarishabh22.reviewlens.ui.ReviewStartup().execute(project) } }
+        assertTrue("opened", waitUntil { done.isDone }); done.get(); pump(200)
+    }
+
+    private fun exitOffered(): Boolean {
+        val exit = io.github.vatsarishabh22.reviewlens.ui.ExitReviewAction()
+        val e = com.intellij.testFramework.TestActionEvent.createTestEvent(exit, com.intellij.openapi.actionSystem.impl.SimpleDataContext.getProjectContext(project))
+        exit.update(e); return e.presentation.isEnabledAndVisible
+    }
+
+    /** Whether typing in the checkout is refused. */
+    private fun guarded() = io.github.vatsarishabh22.reviewlens.ui.ReadOnlyGuard(project).requestWriting(listOf(com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByNioFile(repo.resolve("a.kt"))!!)).isNotEmpty()
+
+    private fun branch() = runCli(git.root, "git", "branch", "--show-current")
+
+    /** The review started again by hand on work of the reviewer's own when [parked], its file then holding [text]; null: none. */
+    private fun damaged(text: String?, parked: Boolean = false) {
+        ReviewLifecycle(git).exit(); if (parked) Files.writeString(repo.resolve("mine.txt"), "work")
+        ReviewLifecycle(git).start(target, head)
+        if (text == null) Files.delete(reviewFile) else Files.writeString(reviewFile, text)
+    }
+
+    fun `test an IDE that opens on a review whose file is damaged says so and offers Exit, which brings the parked work back and leaves the file`() {
+        for (parked in listOf(true, false)) {
+            damaged("{broken", parked); ideOpens()
+            assertEquals("[Your review of ${target.ref} couldn't be opened.: Review Lens couldn't read this review's file. Exit review takes you back to main${if (parked) " and restores your parked changes" else ""}.[Exit Review]]", "${saidNow()}")
+            assertEquals("no review open, Exit offered, its files read-only", "false true true", "${service.isActive} ${exitOffered()} ${guarded()}")
+            exitReview(project); assertTrue(waitUntil { service.active == null && service.busy.ending == null }); pump(200)
+            assertEquals("main null $parked {broken false", "${branch()} ${ReviewLifecycle(git).active()} ${Files.exists(repo.resolve("mine.txt"))} ${Files.readString(reviewFile)} ${exitOffered()}")
+            assertEquals("nothing left of it", "null false", "${service.unopened} ${guarded()}")
+            assertTrue("${notes.map { it.title }}", notes.any { it.title == "Back on main" })
+            Files.deleteIfExists(repo.resolve("mine.txt")); notes.clear()
+        }
+    }
+
+    fun `test a review whose file is empty or gone, or whose commits git lost, offers Exit too`() {
+        val good = Files.readString(reviewFile); val seen = mutableListOf<String>()
+        for (text in listOf("", null, good.replace(git.revParse("main"), "1".repeat(40)), good.replace(git.revParse("main"), "1".repeat(40) + "^"))) {
+            damaged(text); ideOpens()
+            seen += "${notes.map { "${it.title} ${it.content}" }} ${exitOffered()} ${service.unopened?.file}"
+            exit(); assertTrue(waitUntil { service.active == null }); assertEquals("main", branch())
+        }
+        val file = "Review Lens couldn't read this review's file."; val commits = "Git couldn't read this review's commits."
+        assertEquals(listOf(file, file, commits, commits).map { "[Your review of ${target.ref} couldn't be opened. $it Exit review takes you back to main.] true null" }, seen)
+    }
+
+    fun `test a review on screen stays there though its file breaks and it loads again`() {
+        loadWorking(); val good = Files.readString(reviewFile)
+        val seen = listOf("{broken", "", null).map { text ->
+            if (text == null) Files.delete(reviewFile) else Files.writeString(reviewFile, text)
+            val claim = hold(ReviewService.Ending.SIGN_IN); val why = runCatching { service.reload(claim, fresh = true) }.exceptionOrNull()?.message; service.busy.release(claim)
+            "$why ${service.isActive} ${service.changes.map { it.path }} ${service.unopened}"
+        }
+        Files.writeString(reviewFile, good)
+        assertEquals(List(3) { "Review Lens couldn't read this review's file true [a.kt] null" }, seen)
+    }
+
+    fun `test an IDE that opens on a damaged record of the review says how to get back, with no Exit`() {
+        for (text in listOf("", "{broken", "{}")) {
+            Files.writeString(record, text); val good = service.active; ideOpens()
+            assertEquals("[Review Lens can't tell which branch you came from.: It couldn't read .git/review-lens/active.json. Switch back to your branch in Git. If you had parked changes, they're in a stash named \"review-lens: parked from \u2026\". Then delete that file.[]]", "${saidNow()}")
+            assertEquals("$text null false", "${Files.readString(record)} $good ${exitOffered()}")
+        }
+        Files.delete(record); sh("checkout", "-q", "main")
+    }
+
+    fun `test the panel shows why a review couldn't be opened and Exit, then the list again once exited`() {
+        ReviewLifecycle(git).exit(); load(); working = true; listed = listOf(PullRequest(target.prNumber!!, "t", "pr", head, "main", Person("x", "x"))); listedAs = "me"; ownHolds = true
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        fun list() { var done = false; panel.whenListed { done = true }; assertTrue(waitUntil { done }); pump(100) }
+        fun shown() = "${field(panel, "card")} ${field(panel, "unopened").let { p -> com.intellij.util.ui.UIUtil.findComponentsOfType(p as javax.swing.JPanel, javax.swing.text.JTextComponent::class.java).map { it.text } + com.intellij.util.ui.UIUtil.findComponentsOfType(p, javax.swing.JButton::class.java).map { it.text } }}"
+        val seen = mutableListOf<String>()
+        for (text in listOf("{broken", "")) {
+            damaged(text); ideOpens(); seen += shown()
+            list(); assertTrue("listed", panel.openKeyed(target.key)); seen += "${field(panel, "card")} ${(field(panel, "accountRow") as java.awt.Component).isVisible}" // a list on its way lands under it
+            val button = com.intellij.util.ui.UIUtil.findComponentsOfType(field(panel, "unopened") as javax.swing.JPanel, javax.swing.JButton::class.java).single()
+            button.doClick(); assertTrue(waitUntil { service.active == null && service.busy.ending == null }); pump(300)
+            seen += "${field(panel, "card")} ${branch()}"
+        }
+        val title = "Your review of ${target.ref} couldn't be opened"; val why = "Review Lens couldn't read this review's file."
+        assertEquals(listOf("unopened [$title, $why It's still there, unchanged. To review ${target.ref} again, exit, then move this file somewhere else: .git/review-lens/${target.key}.json, Exit review]", "unopened false", "list main",
+            "unopened [$title, $why, Exit review]", "unopened false", "list main"), seen)
+    }
+
+    fun `test a Start whose review can't be opened after its checkout says so, never that it is under way`() {
+        ReviewLifecycle(git).exit(); load(); notes.clear()
+        // a scope git can pin but not compare: the checkout is done, only the load after it fails
+        val blob = git.revParse("main:a.kt"); val loaded = LoadedTarget(target, head, git.revParse("main"), listOf(Commit(head, "pr")))
+        io.github.vatsarishabh22.reviewlens.ui.beginReview(project, ReviewSession(git), loaded, ScopeRange(blob, head), "All")
+        assertTrue(waitUntil { service.active != null && service.busy.ending == null }); pump(300)
+        assertEquals("[Your review of ${target.ref} couldn't be opened.] review/${target.key} true", "${notes.map { it.title }} ${branch()} ${exitOffered()}")
+        exitReview(project); assertTrue(waitUntil { service.active == null && service.busy.ending == null }); assertEquals("main", branch())
+    }
+
+    fun `test a review file of scrambled bytes is damaged, and a Start never writes over it`() {
+        for (bytes in listOf(ByteArray(64), byteArrayOf('{'.code.toByte(), -1, -2, -61))) {
+            damaged("x"); Files.write(reviewFile, bytes); ideOpens()
+            assertEquals("[Your review of ${target.ref} couldn't be opened.] true", "${notes.map { it.title }} ${service.unopened?.file == reviewFile}")
+            exitReview(project); assertTrue(waitUntil { service.active == null && service.busy.ending == null })
+            val why = runCatching { ReviewSession(git).begin(LoadedTarget(target, head, git.revParse("main"), listOf(Commit(head, "pr"))), ScopeRange(git.revParse("main"), head), "All") }.exceptionOrNull()?.message
+            assertEquals("Review Lens couldn't read this review's file main true", "$why ${branch()} ${Files.readAllBytes(reviewFile).contentEquals(bytes)}")
+        }
+    }
+
+    fun `test a review file that is JSON but lacks a part is damaged too, and the list still shows`() {
+        val good = com.google.gson.JsonParser.parseString(Files.readString(reviewFile)).asJsonObject; val seen = mutableListOf<String>()
+        val parts = listOf("target", "range", "scopeLabel", "reviewed", "key", "label", "head", "base")
+        for (part in parts) {
+            damaged(good.deepCopy().apply { remove(part); getAsJsonObject("target")?.remove(part) }.toString()); ideOpens(); seen += "${notes.map { it.title }} ${service.unopened?.file == reviewFile}"
+            exitReview(project); assertTrue(waitUntil { service.active == null && service.busy.ending == null })
+            seen += "${io.github.vatsarishabh22.reviewlens.services.ReviewTargets(git).progress(io.github.vatsarishabh22.reviewlens.services.ListedTarget(target, "t", null))}"
+        }
+        assertEquals(List(parts.size) { listOf("[Your review of ${target.ref} couldn't be opened.] true", "null") }.flatten(), seen)
+    }
+
+    fun `test an Exit that is refused keeps the damaged review's way out`() {
+        damaged("{broken"); ideOpens(); notes.clear()
+        unwritable { exitReview(project); assertTrue(waitUntil { service.busy.ending == null }); pump(200) }
+        assertEquals("[Exiting review failed: Review Lens couldn't write this review's file[]] true true", "${saidNow()} ${exitOffered()} ${service.unopened != null}")
+    }
+
     /** What stands at the next Start for [typed] in the box [open] made: the box as drawn, or the notices; and what is still saved. */
     private fun backAfterExit(range: ScopeRange? = null, typed: String = "half a tho", meanwhile: () -> Unit = {}, open: (com.intellij.openapi.editor.Editor) -> Unit): String = onFile { e ->
         open(e); boxField()!!.text = typed; said.clear(); notes.clear(); exit()

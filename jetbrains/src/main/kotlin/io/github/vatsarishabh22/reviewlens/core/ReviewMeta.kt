@@ -70,11 +70,12 @@ data class ReviewMeta(
     companion object {
         private val gson = GsonBuilder().setPrettyPrinting().create()
 
-        private fun fileFor(git: GitClient, key: String): Path = git.gitDir.resolve("review-lens/$key.json")
+        /** Review [key]'s own file. */
+        fun fileFor(git: GitClient, key: String): Path = git.gitDir.resolve("review-lens/$key.json")
 
         /** What review [key]'s file holds, with what it still [owe]s; null when there is none. One that can't be read throws, saying so. */
         fun load(git: GitClient, key: String): ReviewMeta? = fileFor(git, key).let { file ->
-            readSaved(file, ReviewMeta::class.java)?.let { owed[file]?.invoke(it) ?: it }
+            readSaved(file, ReviewMeta::class.java) { m -> m.target.parts() + listOf(m.range.from, m.range.to, m.scopeLabel, m.reviewed) }?.let { owed[file]?.invoke(it) ?: it }
         }
 
         /** Changes that happened (a Finish posted, the host's Viewed heard) while the file couldn't be saved: every read counts them, and the next save writes them. This session only. */
@@ -170,9 +171,15 @@ internal fun <T> orSay(did: String, work: () -> T): T = try { work() } catch (e:
     throw CliException(couldNot(did))
 }
 
-/** What a review's own [file] holds, null when there is none or it is empty; one that can't be read throws ([couldNot]). */
-internal fun <T : Any> readSaved(file: Path, type: Class<T>): T? =
-    readIfThere(file) { couldNot("read") }?.let { orSay("read") { com.google.gson.Gson().fromJson(it, type) } }
+/** What the schema requires of a saved target. */
+internal fun ReviewTarget.parts() = listOf<Any?>(key, label, head, base)
+
+/** What a review's own [file] holds, null when there is none or it is empty; one that can't be read, or lacks what the schema [requires], throws ([couldNot]). */
+internal fun <T : Any> readSaved(file: Path, type: Class<T>, requires: (T) -> List<Any?>): T? =
+    orSay("read") {
+        val text = try { Files.readString(file) } catch (_: java.nio.file.NoSuchFileException) { "" } // bytes that aren't text throw: never taken as empty
+        com.google.gson.Gson().fromJson(text, type)?.also { check(null !in requires(it)) { "incomplete" } }
+    }
 
 /** Replaces [file] whole (written beside it, then moved over it), so a reader never sees it half written. */
 fun writeWhole(file: Path, text: String) {

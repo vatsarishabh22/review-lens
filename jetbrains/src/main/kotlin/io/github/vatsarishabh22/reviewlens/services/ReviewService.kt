@@ -18,6 +18,7 @@ import com.intellij.ui.EditorNotifications
 import com.intellij.util.concurrency.AppExecutorUtil
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.*
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -68,6 +69,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
 
     @Volatile var active: ActiveReview? = null; private set
     @Volatile var meta: ReviewMeta? = null; private set
+    /** Why the review the checkout is on ([active]) isn't open; null when it is, or there is none. Only Exit works on it. */
+    @Volatile var unopened: Unopened? = null; private set
     @Volatile var changes: List<FileChange> = emptyList(); private set
     /** Every tracked path at the review's checkout, for the panel's whole-project view. */
     @Volatile var trackedFiles: List<String> = emptyList(); private set
@@ -273,6 +276,19 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     }
 
     /**
+     * Review [r] as saved with its scope's changes, or why it can't be opened: its file unreadable, empty or gone, or git
+     * without its commits. One already on screen stays there: this throws, publishing nothing.
+     */
+    private fun opened(git: GitClient, r: ActiveReview): Pair<Pair<ReviewMeta, List<FileChange>>?, Unopened?> {
+        fun not(e: CliException, why: String, file: Path? = null) = if (isActive) throw e else null to Unopened(r, why, file)
+        val unread = couldNot("read")
+        val saved = try { ReviewMeta.load(git, r.target.key) } catch (e: CliException) { return not(e, unread, ReviewMeta.fileFor(git, r.target.key)) }
+            ?: return not(CliException(unread), unread)
+        // git's own words are in the log (runCli)
+        return try { (saved to git.changes(saved.range)) to null } catch (e: CliException) { not(e, "Git couldn't read this review's commits") }
+    }
+
+    /**
      * Re-reads which review is active and recomputes its changes, for the step holding [by]: only the load on opening and
      * the checkouts of Start, re-scope and Exit, so two never overlap, and one whose claim was since replaced publishes
      * nothing. A load for a sign-in change ([fresh]) picks again; another keeps the review's pick while it is usable; a
@@ -285,8 +301,9 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     fun reload(by: Busy.Claim, fresh: Boolean = false): Int {
         val git = git ?: project.basePath?.let { runCatching { GitClient.forProject(it) }.getOrNull() }?.also { git = it } ?: return 0
         val review = ReviewLifecycle(git).active()
-        val read = review?.let { ReviewMeta.load(git, it.target.key) }
-        val changed = read?.let { git.changes(it.range) }.orEmpty()
+        val (open, stuck) = review?.let { opened(git, it) } ?: (null to null)
+        val read = open?.first
+        val changed = open?.second.orEmpty()
         // whose sign-in the review goes on with, picked once and given to the load's calls: a host answering, the account
         // lost, or neither known (a CLI that didn't answer); a branch sends nothing and picks nothing
         val key = read?.target?.takeIf { it.reviewable }?.key
@@ -341,6 +358,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
             HostViewed.of(project).adopt(heard?.second?.second?.takeIf { !waits }?.let { heard(it, lostNow) } ?: HostViewed.View(null, null, HostViewed.Status.LOCAL),
                 fresh = review?.target?.key != active?.target?.key)
             active = review
+            unopened = stuck
             // a file that can't take it keeps nothing back: the review shows, Exit works, and the next save has it
             meta = heard?.let { (read, answer) -> try { ReviewMeta.foldIn(git, read, answer.first) } catch (e: CliException) {
                 ReviewMeta.owe(git, read.target.key) { if (it == read) answer.first else it }
