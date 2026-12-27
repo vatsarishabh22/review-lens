@@ -16,7 +16,7 @@ import java.nio.file.Path
 
 /**
  * A project inside WSL (Linux inside Windows), from an IDE on Windows: git, gh, glab and ssh are that Linux's, and so are the
- * accounts and settings Review Lens reads for them. Its CI job (wsl.yml) makes the Linux, with other logins than Windows has,
+ * accounts and settings Review Lens reads for them. Its CI job makes the Linux, with other logins than Windows has,
  * and names its home folder in `REVIEW_LENS_WSL`; without that there is nothing to ask.
  */
 class WslTest : BasePlatformTestCase() {

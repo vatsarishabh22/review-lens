@@ -80,7 +80,7 @@ Principles the code follows:
 - **A project's computer is asked, never assumed.** A project inside WSL is opened from Windows but lives on a Linux, whose
   git, gh, glab and ssh the IDE runs for it. Their home folder and variables come from that computer: `Machine`
   (`git.machine`), never `user.home` or `EnvironmentUtil` (`LayersTest`). What the IDE does itself stays its own: Review
-  Lens's sign-ins, the proxy. `WslTest` runs in a real WSL on CI (`wsl.yml`).
+  Lens's sign-ins, the proxy. `WslTest` runs in a real WSL on CI.
 - **An interface only where a second implementation is planned:** `ReviewHost`, `HostKind`, `HostDialect` (GitLab,
   0.2.0), `TokenSource` (gh's, glab's, Review Lens's own) and `ImpactLanguage` (one per language). Each layer
   imports only the layers below it, and only `ReviewHosts` imports a host's package; `LayersTest` fails otherwise.
