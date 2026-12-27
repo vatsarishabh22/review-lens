@@ -6,7 +6,7 @@ name: JetBrains
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "ci/**"] # ci/<anything>: every check on a branch with no pull request yet
 
 defaults:
   run:
@@ -52,6 +52,32 @@ jobs:
         with:
           name: review-lens-jetbrains
           path: jetbrains/build/distributions/*.zip
+
+  # paths, git and the IDE's own password file (encrypted by Windows itself there) behave differently on Windows
+  windows:
+    name: JetBrains · test on Windows
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      # the runner's git turns every line ending into CRLF, the shared fixtures' and the test repositories' too
+      - run: git config --global core.autocrlf false
+        working-directory: /
+        shell: bash
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew test --continue
+        shell: bash
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-results
+          path: jetbrains/build/test-results/test/*.xml
 
   ides:
     name: JetBrains · list IDEs to verify

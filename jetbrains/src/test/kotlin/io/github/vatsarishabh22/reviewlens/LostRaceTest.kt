@@ -550,7 +550,7 @@ class LostRaceTest : BasePlatformTestCase() {
         assertTrue("its balloon went", notes.single { "is signed out" in it.title }.isExpired)
     }
 
-    fun `test "Reviewing as" another account carries a signed-out review on, and a refused one leaves it signed out`() {
+    fun `test 'Reviewing as' another account carries a signed-out review on, and a refused one leaves it signed out`() {
         loadLost(); tick(); pump(200); gone += "me"; working = true; notes.clear()
         fun switch(): String { var done = false; assertTrue(io.github.vatsarishabh22.reviewlens.ui.switchAccount(project, git, "other", null, "me") { done = true })
             assertTrue(waitUntil { done && service.busy.ending == null }); pump(200); return "lost=${service.lost?.login} as=${service.account?.remembered} sent=$sent" }
@@ -1150,7 +1150,7 @@ class LostRaceTest : BasePlatformTestCase() {
         } finally { c.close() }
     }
 
-    fun `test an account another repository uses stays, though "Remove it" was clicked`() {
+    fun `test an account another repository uses stays, though 'Remove it' was clicked`() {
         loadWorking(); exit(); pump(200)
         val other = java.nio.file.Files.createTempDirectory("other"); check(ProcessBuilder("git", "init", "-q", other.toString()).start().waitFor() == 0)
         try {
@@ -1283,7 +1283,7 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("queued=null me via gh []", switchedAtHome("me", "gh"))
     }
 
-    fun `test "Sign in as" from the signed-out card says what the keychain didn't keep as it goes on to a code`() {
+    fun `test 'Sign in as' from the signed-out card says what the keychain didn't keep as it goes on to a code`() {
         loadWorking(); exit(); pump(200)
         sh("remote", "set-url", "origin", "git@ghe.acme.com:acme/shop.git"); ReviewHosts.signOutHere(git, "ghe.acme.com", "me") // no server Review Lens can ask a code of
         ReviewHosts.kinds = listOf(object : HostKind by kind { override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) = Pick(null, notice = "Not kept", signIn = server, account = "me", remembered = "me") })

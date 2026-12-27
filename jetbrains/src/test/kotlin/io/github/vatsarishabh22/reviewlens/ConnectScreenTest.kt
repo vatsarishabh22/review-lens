@@ -98,7 +98,7 @@ class ConnectScreenTest : BasePlatformTestCase() {
         assertEquals("me is connected / This repository uses Review Lens's sign-in again. / [Done]", s.words().joinToString(" / "))
     }
 
-    fun `test "Remove it" stays in sight in a narrow panel`() {
+    fun `test 'Remove it' stays in sight in a narrow panel`() {
         val s = screen(Fake(signedIn("office"))); s.until("AB12"); release.countDown(); s.until("is connected"); s.setSize(230, 700); repeat(4) { layOut(s); PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue() }
         val link = parts(s).first { it is ActionLink && it.text == "Remove it" }
         assertTrue("${link.bounds} in ${link.parent.size}", link.y + link.height <= link.parent.height && link.x + link.width <= link.parent.width)
