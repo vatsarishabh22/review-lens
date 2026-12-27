@@ -82,6 +82,7 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
    client id `Ov23liJhGEuX2IddUX2Y` and scope `repo read:org`; GitLab `POST https://gitlab.com/oauth/authorize_device`
    with application id `b6b70d7c0d4360015f8e14d73c2c3acb3f7507411a36f4848f55ecf697042922` and scope `api`. Both are
    public clients: no secret ships in the plugin. The card shows the code, copies it, and opens the page to enter it;
+   it names the scopes it asks for, all of them;
    its Copy button says "Copied" for 2 s after a click, then "Copy again".
 2. **Waiting.** Review Lens asks for the token at the interval the server gave (5 s on both, measured); a `slow_down`
    answer waits longer and shows nothing (GitHub names the new interval, 10 then 15 s; GitLab names none, so 5 s more; measured). A code nobody approves runs out (GitHub 899 s, GitLab 300 s, measured; GitLab then

@@ -1150,7 +1150,7 @@ function addCard() {
       ${sent ? step("done", I.ok, "Enter it on GitHub as the new account", `${fine(other)}<button class="secondary wide" data-act="add-open">Open github.com again</button>`)
         : step("now", "2", "Enter it on GitHub as the new account", `${fine(other)}<button class="primary wide" data-act="add-open">Open github.com/login/device</button>`)}
       ${sent ? step("wait", '<span class="spin"></span>', "Waiting for your approval…") : step("later", "3", "Your new account appears here")}</div>
-      <p class="fineprint foot">${I.lock}<span>Review Lens asks for the <b>${gl() ? "api" : "repo"}</b> scope: to list PRs and post your review${gl() ? "" : " and sync Viewed"}. The token is kept in your IDE's password store.</span></p>`);
+      <p class="fineprint foot">${I.lock}<span>Review Lens asks for the ${gl() ? "<b>api</b> scope" : "<b>repo</b> and <b>read:org</b> scopes"}: to list PRs and post your review${gl() ? "" : " and sync Viewed"}. The token is kept in your IDE's password store.</span></p>`);
 }
 // the switch between a fork's parent and the fork itself, remembered per checkout; gh's choice of a third repository
 // beside them, which forgets the pick; while the lookup gets no answer, only what is listed (greyed) and gh's choice.
@@ -1199,7 +1199,7 @@ function signInCard() {
       <div class="devcode">4TSN-3TS0 <button class="secondary" data-act="copy-code" style="min-width:86px">${S.copied || "Copy"}</button></div>
       <div class="btns"><button class="primary" data-act="open-browser">Open github.com/login/device</button>${cancel}</div>
       <div class="wait fineprint">${S.approving ? '<span class="spin"></span> Waiting for you to approve in the browser…' : "The code is copied. It works for 15 minutes."}</div></div>
-    <p class="fineprint">Review Lens asks for the <b>${gl() ? "api" : "repo"}</b> scope: to list PRs and post your review${gl() ? "" : " and sync Viewed"}. The token is kept in your IDE's password store.</p></div>`;
+    <p class="fineprint">Review Lens asks for the ${gl() ? "<b>api</b> scope" : "<b>repo</b> and <b>read:org</b> scopes"}: to list PRs and post your review${gl() ? "" : " and sync Viewed"}. The token is kept in your IDE's password store.</p></div>`;
   if (S.auth === "token") {
     const kind = S.self ? `<div class="opt"><span class="fineprint">${SELF} runs${S.tokenKind && S.tokenKind === S.probe ? (S.by ? " (its SSH greeting said so)" : " (it said so)") : ""}</span><span class="seg"><button class="${S.tokenKind === "github" ? "on" : ""}" data-act="token-kind" data-v="github">Git&#72;ub Enterprise</button><button class="${S.tokenKind === "gitlab" ? "on" : ""}" data-act="token-kind" data-v="gitlab">GitLab</button></span></div>` : "";
     const scope = S.self && S.tokenKind === "gitlab" ? "<b>api</b>" : S.self && !S.tokenKind ? "<b>api</b> (GitLab) or <b>repo</b> (GitHub)" : "<b>repo</b>";
