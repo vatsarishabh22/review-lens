@@ -485,7 +485,7 @@ div.cm-row .jump { text-align: left; }
     <label class="chip-btn" title="With 'Review Lens, git's account', which gh doesn't hold. Refuses a read: on a Mac, Deny on the keychain's prompt, or a locked keychain; nothing is signed out. Didn't save: locked when you signed in, said once at the next refresh. The list: Sign out of the last repository leaves the sign-in in the IDE, and says so; one that can't be read removes nothing, whichever sign-in is used">Keychain <select id="opt-refused">
       <option value="" selected>answers</option><option value="read">refuses a read</option><option value="slow">waits for a password</option><option value="save">didn't save the last sign-in</option><option value="list">list of accounts can't be saved</option><option value="unread">list of accounts can't be read</option></select></label>
     <label class="chip-btn" title="The review's own file on this laptop. Can't be written: a full disk. Posted, then can't be saved: that file alone broke while Finish posted (on a full disk Exit is refused too, and the review stays open)">Review's file <select id="opt-file">
-      <option value="" selected>works</option><option value="write">can't be written</option><option value="read">can't be read</option><option value="after">Finish posts, then it can't be saved</option></select></label>
+      <option value="" selected>works</option><option value="write">can't be written</option><option value="read">can't be read</option><option value="after">Finish posts, then it can't be saved</option><option value="reopen">damaged, and the IDE reopens</option><option value="empty">empty, and the IDE reopens</option><option value="commits">fine, but git lost its commits, and the IDE reopens</option><option value="record">where you came from is damaged, and the IDE reopens</option></select></label>
     <button class="chip-btn" id="opt-reload" title="The account changed during the review, and loading the review again failed">Review doesn't load again</button>
     <button class="chip-btn" id="opt-limited" title="GitLab answers 429: about 30 calls at once hit its per-minute limit">GitLab busy</button>
     <button class="chip-btn" id="opt-webdrafts" title="You wrote 2 comments on GitLab's own page and never submitted them">Drafts from GitLab's page</button>
@@ -873,7 +873,7 @@ const markIcon = p => { const b = badge(p); return `<button class="mark ${b}" da
 function titlebar() {
   const branch = S.mode === "review"
     ? `<button class="widget branch in-review" data-act="branch-info">${I.branch} PR #148 <span class="muted">· read-only</span></button>`
-    : `<button class="widget branch">${I.branch} feat/my-work ${S.dirty ? '<span class="muted">· 3 changes</span>' : ""} ${I.down}</button>`;
+    : `<button class="widget branch">${I.branch} ${S.leftOn || "feat/my-work"} ${S.dirty && !S.leftOn ? '<span class="muted">· 3 changes</span>' : ""} ${I.down}</button>`;
   return `<div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>
     <button class="widget"><span class="badge-sq">LP</span> ledger-pipelines ${I.down}</button>${branch}
     <div class="spacer"></div><span class="muted">Python 3.14 (.venv)</span></div>`;
@@ -1198,15 +1198,24 @@ function signInCard() {
       <div class="btns"><button class="primary" data-act="signin">Sign in with GitHub</button><button class="secondary" data-act="token">Use a token</button>${other}</div></div>
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
 }
+// a review the IDE reopened on but couldn't open: its record still knows the way back, so Exit is offered
+const unreadWhy = () => S.stuck === "commits" ? "Git couldn't read this review's commits." : "Review Lens couldn't read this review's file.";
+const stuckCard = () => `<div class="detail"><b>Your review of #148 couldn't be opened</b><p class="fineprint">${unreadWhy()}${S.stuck === "reopen" ? " It's still there, unchanged. To review #148 again, exit, then move this file somewhere else: .git/review-lens/pr-148.json" : ""}</p>${S.busy === "exiting" ? '<button class="secondary busy" disabled><span class="spin"></span> Exiting…</button>' : '<button class="secondary" data-act="exit">Exit review</button>'}</div>`;
+function reopenOn(how) {
+  if (S.mode !== "review") { say("Start the review first", "Then the IDE closes and reopens on it."); document.getElementById("opt-file").value = ""; return; }
+  Object.assign(S, { mode: "normal", stuck: how === "record" ? null : how, leftOn: "review/pr-148", tool: "review", panel: "list", pop: null, draft: null, replyTo: null, kept: null, postedEdit: null, cmEdit: null, diff: false, tabs: [OWN_FILE.path], open: OWN_FILE.path });
+  if (how === "record") say("Review Lens can't tell which branch you came from.", "It couldn't read .git/review-lens/active.json. Switch back to your branch in Git. If you had parked changes, they're in a stash named \"review-lens: parked from \u2026\". Then delete that file.", null, "err");
+  else say("Your review of #148 couldn't be opened.", `${unreadWhy()} Exit review takes you back to feat/my-work${S.dirty ? " and restores your parked changes" : ""}.`, [["Exit review", "exit"]], "err");
+}
 function tool() {
   if (S.tool === "commit") return `<aside class="tool"><div class="tool-head">Commit</div><div class="tool-body" style="padding:8px 12px" class="fineprint">
     ${S.mode === "review" ? '<p class="fineprint">Nothing to commit. Review mode is read-only; your parked changes come back when you exit.</p>' : S.dirty ? `<p class="fineprint">Changes on feat/my-work</p>${DIRTY.map(d => `<div class="row" style="padding-left:4px;font:12px var(--mono)">${esc(d)}</div>`).join("")}` : '<p class="fineprint">No changes.</p>'}</div></aside>`;
   if (S.tool === "project") return `<aside class="tool"><div class="tool-head">Project</div><div class="tool-body">${projectTree(S.mode === "review")}</div></aside>`;
-  const title = S.mode === "review" ? "Review" : S.panel === "list" ? "Pull requests" : "Pull request";
-  const out = S.mode !== "review" && S.auth !== "in" || !!keychainRefused();
-  const body = out ? signIn() : (S.mode === "review" ? reviewFiles() : S.panel === "list" ? prList() : prDetail());
+  const title = S.mode === "review" || S.stuck ? "Review" : S.panel === "list" ? "Pull requests" : "Pull request";
+  const out = !S.stuck && (S.mode !== "review" && S.auth !== "in" || !!keychainRefused());
+  const body = out ? signIn() : (S.mode === "review" ? reviewFiles() : S.stuck ? stuckCard() : S.panel === "list" ? prList() : prDetail());
   const limit = S.limited ? '<div class="limit fineprint"><span class="spin"></span> GitLab is busy (too many calls this minute): trying again in 12 s</div>' : "";
-  return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
+  return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out || S.stuck ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
 }
 // Finish review and Exit, as the review bar and the Review panel both show them
 const underWay = () => ({ posting: "Posting…", exiting: "Exiting…" })[S.busy]; // why a greyed button is greyed, on hover
@@ -1471,7 +1480,7 @@ function tabs() {
   return `<div class="tabs">${S.tabs.map(p => `<div class="tab ${p === S.open ? "on" : ""}" data-act="open" data-path="${esc(p)}">${iconFor(p)} ${esc(p.split("/").pop())}${S.mode === "review" && file(p) ? `<span class="mark ${badge(p)}" style="width:auto">${badge(p) === "check" ? "" : badge(p) === "since" ? I.since : I.star}</span>` : ""}</div>`).join("")}</div>`;
 }
 function statusbar() {
-  return `<div class="statusbar">${S.mode === "review" ? `<span class="rv">Reviewing #148 · ${viewedCount()} of ${scopedFiles().length} viewed</span>` : "<span>feat/my-work</span>"}
+  return `<div class="statusbar">${S.mode === "review" ? `<span class="rv">Reviewing #148 · ${viewedCount()} of ${scopedFiles().length} viewed</span>` : `<span>${S.leftOn || "feat/my-work"}</span>`}
     <span class="grow"></span><span>${S.caret ? `${S.caret}:1` : ""}</span><span>UTF-8</span><span>4 spaces</span><span>Python 3.14 (.venv)</span></div>`;
 }
 function toast() {
@@ -1629,7 +1638,8 @@ function exitReview() {
   // left signed out: the balloon says how to go on, and the list's card signs in
   const away = lost() ? S.lostAs : null; if (away) S.away = true;
   if (S.lostAs || S.revAs) { settleLost(); S.revAs = null; S.asked = null; if (["code", "mismatch"].includes(S.auth)) S.auth = "in"; decide(S); }
-  S.mode = "normal"; S.tool = "project"; S.panel = "list"; S.tabs = [OWN_FILE.path]; S.open = OWN_FILE.path; S.pop = null; S.diff = false; S.caret = null; S.resume = started();
+  const unread = S.stuck; S.stuck = S.leftOn = null; S.mode = "normal"; S.tool = "project"; S.panel = "list"; S.tabs = [OWN_FILE.path]; S.open = OWN_FILE.path; S.pop = null; S.diff = false; S.caret = null; S.resume = !unread && started();
+  if (unread) return say("Back on feat/my-work", S.dirty ? "Your 3 parked changes are restored." : "Nothing to restore."); // its file says nothing more
   say("Back on feat/my-work", (allViewed() ? `All ${scopedFiles().length} files reviewed. ` : "") + (S.dirty ? "Your 3 parked changes are restored." : "Nothing to restore.") + (pend ? ` Your ${drafts()} kept for next time.` : "") + (S.typing ? " Your unfinished comment is kept too." : "") + (away ? ` Your review of #148 is kept: ${S.auth === "in" && acctLogin() === away ? "open it to continue" : `sign in as ${away} to continue it`}.` : ""));
   if (away) S.tool = "review";
 }
@@ -1904,6 +1914,7 @@ document.addEventListener("keydown", e => {
 });
 document.getElementById("opt-dirty").addEventListener("change", e => { S.dirty = e.target.checked; render(); });
 document.getElementById("opt-stuck").addEventListener("change", () => render());
+document.getElementById("opt-file").addEventListener("change", e => { if (["reopen", "empty", "commits", "record"].includes(e.target.value)) { reopenOn(e.target.value); render(); } });
 document.getElementById("opt-refused").addEventListener("change", () => render());
 document.getElementById("opt-reset").addEventListener("click", () => { for (const k in REMEMBERED) delete REMEMBERED[k]; for (const k in HOW) delete HOW[k]; for (const k in OUT) delete OUT[k]; for (const k in SERVER_KIND) delete SERVER_KIND[k]; for (const k in LISTED) delete LISTED[k]; S = resolve(blank()); render(); });
 document.querySelectorAll('input[name="stack"]').forEach(r => r.addEventListener("change", () => { S.stack = stackMode(); stackFresh = true; if (S.scope !== "since") { S.scope = "all"; S.picked = new Set(); } render(); }));
