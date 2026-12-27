@@ -109,6 +109,8 @@ class CommentInlays(private val project: Project) : Disposable {
     private val unfolded = HashSet<String>()
     /** The comments waiting in a closed file already said ([next]). */
     private val pointed = HashSet<Typing>()
+    /** The Comments tab's open edits, each saving itself once its review ended ([keepAtEnd]). */
+    private val edits = LinkedHashSet<() -> Unit>()
 
     init {
         val factory = EditorFactory.getInstance()
@@ -521,6 +523,7 @@ class CommentInlays(private val project: Project) : Disposable {
      * So does a new comment once they show another version of its file: added there, no Finish of this scope would post it.
      */
     internal fun letGo() {
+        edits.toList().forEach { it() } // all of them, before Exit counts what was kept
         val open = box ?: return
         val shown = shownAt(open.change.path) // before whether it ended: the ending load writes the two the other way round
         val ended = review.meta?.target?.key != open.key
@@ -537,7 +540,7 @@ class CommentInlays(private val project: Project) : Disposable {
 
     /**
      * The Comments tab's Edit of [draft], a box of its own whose [text] this keeps when its review ends or the project closes
-     * with it open, as [letGo] does for the editor's box; it then [close]s. Listens until [parent], the box, is gone.
+     * with it open, as [letGo] does for the editor's box, and by it; it then [close]s. Until [parent], the box, is gone.
      */
     internal fun keepAtEnd(parent: Disposable, draft: Draft, text: () -> String, close: () -> Unit) {
         val key = review.meta?.target?.key ?: return
@@ -546,7 +549,9 @@ class CommentInlays(private val project: Project) : Disposable {
             if (body != null && !store(key, null, Typing(draft.copy(body = body), was = draft.body))) keepText(body, ENDED, edit = true)
             close()
         }
-        review.onChanged(parent) { if (review.meta?.target?.key != key) keep() }
+        val ended = { if (review.meta?.target?.key != key) keep() }
+        edits += ended
+        Disposer.register(parent) { edits -= ended }
         ApplicationManager.getApplication().messageBus.connect(parent).subscribe(ProjectCloseListener.TOPIC, object : ProjectCloseListener {
             override fun projectClosing(closing: Project) { if (closing == project) keep() }
         })
