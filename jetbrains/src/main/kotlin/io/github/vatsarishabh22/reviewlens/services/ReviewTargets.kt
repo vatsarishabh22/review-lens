@@ -78,7 +78,7 @@ class ReviewTargets(
     /** Remembers the server, the account a list was first read as, and through which sign-in ([ReviewHosts.remember]). */
     private val remember: (String, String, String) -> Unit = { server, login, via -> ReviewHosts.remember(git, server, login, via) },
     /** The accounts a server can be reviewed as ([ReviewHosts.held]). */
-    private val held: (String, String?, String?) -> List<HeldAccount> = ReviewHosts::held,
+    private val held: (String, String?, String?) -> List<HeldAccount> = { server, viewer, cli -> ReviewHosts.held(git, server, viewer, cli) },
 ) {
 
     /**

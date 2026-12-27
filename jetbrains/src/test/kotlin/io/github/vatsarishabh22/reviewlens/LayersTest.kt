@@ -57,8 +57,8 @@ class LayersTest {
         assertEquals(true, named.size > 5) // the pattern still finds them
     }
 
-    /** IntelliJ's process runner and logger only (Cli runs git through them); nothing else of the IDE, no UI. */
-    private val coreMayUse = listOf("com.intellij.execution.", "com.intellij.openapi.diagnostic.")
+    /** IntelliJ's process runner and logger (Cli runs git through them), and what this computer is (Machine asks); nothing else of the IDE, no UI. */
+    private val coreMayUse = listOf("com.intellij.execution.", "com.intellij.openapi.diagnostic.", "com.intellij.util.system.OS", "com.intellij.util.EnvironmentUtil")
 
     /** By import or fully qualified name, as [uses] reads ours. */
     @Test
@@ -75,6 +75,11 @@ class LayersTest {
             code(file).filter { line -> Regex("""os\.name|\bSystemInfo(Rt)?\b|File\.(separator|pathSeparator)""").containsMatchIn(line) || file.startsWith(root) && "OS.CURRENT" in line.replace("os: OS = OS.CURRENT", "") }
                 .map { "${file.fileName}: ${it.take(120)}" }
         })
+
+    /** A project in WSL isn't on the IDE's computer: only [Machine] says a home folder or a variable, and nothing picks the IDE's own for it. The proxy is the IDE's: it makes the calls. */
+    @Test
+    fun `what a project's computer holds is asked of its Machine alone`() = assertEquals(emptyList<String>(),
+        sources().filter { it.fileName.toString() !in setOf("Machine.kt", "HostHttp.kt") }.flatMap { file -> code(file).filter { Regex("""user\.home|EnvironmentUtil|getenv|Machine\.LOCAL""").containsMatchIn(it) }.map { "${file.fileName}: ${it.take(120)}" } })
 
     /** Keys are written as the user's own keymap and system have them (`keyHint`), never typed into a text. */
     @Test

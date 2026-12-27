@@ -7,7 +7,6 @@ import io.github.vatsarishabh22.reviewlens.host.gitlab.*
 import io.github.vatsarishabh22.reviewlens.host.signin.*
 import java.nio.file.Files
 import java.nio.file.Path
-import com.intellij.util.EnvironmentUtil
 import com.intellij.util.concurrency.AppExecutorUtil
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -31,16 +30,17 @@ object ReviewHosts {
     /** What ssh answers when asked who git connects as: its stderr, as a greeting exits 1 (measured), nothing past 5 s. Replaced in tests, which never run it. */
     internal var greet: (Path, List<String>) -> String = { root, ask -> (runCatching { runCli(root, *ask.toTypedArray(), timeoutMs = 5_000) }.exceptionOrNull() as? CliException)?.takeUnless { it.timedOut }?.stderr.orEmpty() }
 
-    /** Whom git connects as, by how ssh was asked, this session: an agent may ask to approve each use of a key. One that gave no name isn't kept: the next list asks. */
-    internal val gitSays = ConcurrentHashMap<List<String>, GitAs>()
+    /** Whom git connects as, by the computer and how ssh was asked there, this session: an agent may ask to approve each use of a key. One that gave no name isn't kept: the next list asks. */
+    internal val gitSays = ConcurrentHashMap<Pair<Machine, List<String>>, GitAs>()
 
     /** The account git connects to origin on [server] as, when it says so (spec/gitlab.md, Picking the host, steps 2 and 3); GitLab's isn't read. May run ssh: off EDT. */
     private fun gitAs(git: GitClient, server: String): GitAs? {
         if (server == "gitlab.com") return null
         val url = git.originUrl() ?: return null
         urlUser(url)?.let { return GitAs(it, "the user in origin's URL") }
-        val ask = sshGreeting(url, gitSsh(EnvironmentUtil::getValue) { runCatching { runCli(git.root, "git", "config", "core.sshCommand") }.getOrNull() }) ?: return null
-        return gitSays[ask] ?: greeted(greet(git.root, ask))?.let { GitAs(it, "SSH key for ${remoteHost(url)?.name}") }?.also { gitSays[ask] = it }
+        val ask = sshGreeting(url, git.machine.home, gitSsh(git.machine::variable) { runCatching { runCli(git.root, "git", "config", "core.sshCommand") }.getOrNull() }) ?: return null
+        val by = git.machine to ask
+        return gitSays[by] ?: greeted(greet(git.root, ask))?.let { GitAs(it, "SSH key for ${remoteHost(url)?.name}") }?.also { gitSays[by] = it }
     }
 
     /** The [held] accounts a first open counts: none of gh's while [env] holds a token for it, the only one gh then gives, whoever its file names. */
@@ -55,7 +55,7 @@ object ReviewHosts {
      * counted from files alone. With one held, git is asked beside the list's own read, so the list waits less.
      */
     private fun firstOpen(git: GitClient, server: String): Lazy<FirstQuestion?>? {
-        val held = countable(server, held(server, null, null), EnvironmentUtil::getValue)
+        val held = countable(server, held(git, server, null, null), git.machine::variable)
         fun ask(says: GitAs?) = firstQuestion(server, held, says)
         if (held.isEmpty() || held.size == 1 && SignInApp.of(server) == null) return null // nothing to ask, whoever git is
         if (held.size > 1) return lazyOf(ask(gitAs(git, server)))
@@ -169,7 +169,7 @@ object ReviewHosts {
         accounts.row(server, login)?.folders.orEmpty().any { names(Path.of(it), server, login) }
 
     /** The accounts Review Lens itself holds on [server], from its list alone. */
-    fun own(server: String): List<String> = held(server, null, null).filter { HeldAccount.OWN in it.from }.map { it.login }
+    fun own(server: String): List<String> = if (SignInApp.of(server) == null) emptyList() else runCatching { Accounts.ide.held(server) }.getOrDefault(emptyList())
 
     /**
      * Whether [folder]'s own file names [login], true when that can't be told: its drive isn't there, or a read failed.
@@ -195,12 +195,12 @@ object ReviewHosts {
     /**
      * Every account [server] can be reviewed as, known without the network (the switch's menu, spec/gitlab.md, Signing in,
      * step 7): Review Lens's own, its kind's CLI's ([HostKind.held]), and [viewer], whom the list was read as through
-     * [cli]; one row per login, in any case, naming each sign-in holding it. Reads files: off EDT.
+     * [cli]; one row per login, in any case, naming each sign-in holding it. Throws when the project's computer can't be asked: fewer accounts could settle a question nobody answered. Reads files: off EDT.
      */
-    fun held(server: String, viewer: String?, cli: String?): List<HeldAccount> =
+    fun held(git: GitClient, server: String, viewer: String?, cli: String?): List<HeldAccount> =
         // Review Lens's own from its list, never the keychain, which may wait on a prompt; one whose sign-in ended is no
         // account to switch to ("Use <other> here", step 7)
-        heldOf(if (SignInApp.of(server) == null) emptyList() else runCatching { Accounts.ide.held(server) }.getOrDefault(emptyList()), kinds.firstOrNull { it.claims(server) }?.held(server).orEmpty(), viewer, cli)
+        heldOf(own(server), kinds.firstOrNull { it.claims(server, git.machine) }?.held(server, git.machine).orEmpty(), viewer, cli)
 
     /** [held] from what it read: [own], Review Lens's; [tool], the kind's CLI's; [viewer] through [cli]. Own first, one row per login. */
     internal fun heldOf(own: List<String>, tool: List<HeldAccount>, viewer: String?, cli: String?): List<HeldAccount> {
@@ -219,9 +219,9 @@ object ReviewHosts {
      * Who a review's [pick] goes as, for "Reviewing as" in a review (no list read): Review Lens's own when in use, else the
      * remembered account through the CLI; null when neither is known. Reads the password store: off EDT.
      */
-    fun inUse(pick: Pick?): InUse? {
+    fun inUse(git: GitClient, pick: Pick?): InUse? {
         val server = (pick ?: return null).host?.server ?: pick.server ?: return null
-        return pick.inUse(held(server, null, null))
+        return pick.inUse(held(git, server, null, null))
     }
 
     /**
@@ -230,8 +230,8 @@ object ReviewHosts {
      * one, nor while the file can't be read. Read from the file now, as a lost review keeps its pick. Reads files: off EDT.
      */
     fun reviewer(git: GitClient?, pick: Pick?, lost: InUse?): InUse? {
-        val now = inUse(pick) ?: lost?.let { it.copy(held = held(it.server, null, null)) } ?: return null
-        val left = git?.takeUnless { now.signedIn }?.let { runCatching { AccountFile(it).signedOut(now.server) }.getOrDefault(now.login) } ?: return now
+        val now = inUse(git ?: return null, pick) ?: lost?.let { it.copy(held = held(git, it.server, null, null)) } ?: return null
+        val left = git.takeUnless { now.signedIn }?.let { runCatching { AccountFile(it).signedOut(now.server) }.getOrDefault(now.login) } ?: return now
         return now.copy(held = now.held.map { a -> if (a.login.equals(left, ignoreCase = true)) a.copy(from = a.from - HeldAccount.OWN) else a }.filter { it.from.isNotEmpty() })
     }
 
@@ -362,17 +362,17 @@ object ReviewHosts {
         val (server, remotes) = originsHost(git) ?: return Pick(null)
         val file = AccountFile(git)
         // signed out here: nobody is asked, gh and glab included; the card offers the way back
-        val left = try { file.signedOut(server) } catch (e: CliException) { return connect(kinds, server) { Pick(null, e.message, unanswered = true) } }
-        if (login == null && left != null) return connect(kinds, server) { Pick(null, signIn = server, signedOut = left) }
+        val left = try { file.signedOut(server) } catch (e: CliException) { return connect(kinds, server, git.machine) { Pick(null, e.message, unanswered = true) } }
+        if (login == null && left != null) return connect(kinds, server, git.machine) { Pick(null, signIn = server, signedOut = left) }
         val first = if (login == null && list && file.login(server) == null) firstOpen(git, server) else null
         // two accounts or more: asked before any is used
-        first?.takeIf { it.isInitialized() }?.let { return connect(kinds, server) { _ -> Pick(null, question = it) } }
-        return connect(kinds, server) { it.connect(git, server, remotes, list, login ?: file.login(server), if (login != null) via ?: file.leftVia(server, login) else file.via(server)).let { p -> if (p.host != null) p.copy(question = first) else p } }
+        first?.takeIf { it.isInitialized() }?.let { return connect(kinds, server, git.machine) { _ -> Pick(null, question = it) } }
+        return connect(kinds, server, git.machine) { it.connect(git, server, remotes, list, login ?: file.login(server), if (login != null) via ?: file.leftVia(server, login) else file.via(server)).let { p -> if (p.host != null) p.copy(question = first) else p } }
     }
 
     /** The first of [kinds] claiming [server] connects; the pick carries that kind's [HostKind.unit] and name, whatever the kind put in it. */
-    internal fun connect(kinds: List<HostKind>, server: String, connect: (HostKind) -> Pick): Pick {
-        val kind = kinds.firstOrNull { it.claims(server) } ?: return Pick(null)
+    internal fun connect(kinds: List<HostKind>, server: String, on: Machine, connect: (HostKind) -> Pick): Pick {
+        val kind = kinds.firstOrNull { it.claims(server, on) } ?: return Pick(null)
         return connect(kind).copy(unit = kind.unit, server = server, name = kind.name)
     }
 

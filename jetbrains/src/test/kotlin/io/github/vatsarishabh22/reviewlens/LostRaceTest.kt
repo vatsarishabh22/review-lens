@@ -169,8 +169,8 @@ class LostRaceTest : BasePlatformTestCase() {
     private val kind = object : HostKind {
         override val unit = ReviewUnit.PR
         override val name = "GitHub"
-        override fun claims(server: String) = true
-        override fun held(server: String) = ghAccounts.map { HeldAccount(it, listOf("gh")) }
+        override fun claims(server: String, on: Machine) = true
+        override fun held(server: String, on: Machine) = ghAccounts.map { HeldAccount(it, listOf("gh")) }
         override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) = picks.incrementAndGet().let {
             // gone: the account's token, or with ownHolds its own pair only (gh's then answers by ghHolds)
             val (keychain, working) = keychain to (working && (ownHolds || (remembered ?: "me") !in gone))
@@ -1401,7 +1401,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val pick = kind.connect(git, "github.com", emptyList(), false, "other", null).copy(server = "github.com")
         ReviewService.signInChanged("github.com", "other") // another window's, between the check and the write
         ReviewHosts.switchTo(git, pick, since); service.switched()
-        assertEquals("the row, and whether its sign-in is in use", "other true false", "${ReviewHosts.inUse(service.account)?.login} ${service.goesAs("github.com", "other")} ${service.goesAs("github.com", "me")}")
+        assertEquals("the row, and whether its sign-in is in use", "other true false", "${ReviewHosts.inUse(git, service.account)?.login} ${service.goesAs("github.com", "other")} ${service.goesAs("github.com", "me")}")
     }
 
     fun `test A3 - a Sign out during a load that picked before it leaves the review lost`() {
@@ -2258,6 +2258,19 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("0 1 [] new | new [old]", edited("new") { com.intellij.openapi.application.ApplicationManager.getApplication().messageBus.syncPublisher(com.intellij.openapi.project.ProjectCloseListener.TOPIC).projectClosing(project) })
     }
 
+    fun `test the Comments tab's open edit is saved before Exit counts it, though the review's end isn't announced yet`() {
+        val seen = onFile { e ->
+            openBox(e); boxField()!!.text = "old"; call("save"); pump(100)
+            val popup = com.intellij.openapi.util.Disposer.newDisposable(testRootDisposable, "popup"); var closed = 0
+            inlays.keepAtEnd(popup, service.meta!!.drafts!!.single(), { "new" }) { closed++; com.intellij.openapi.util.Disposer.dispose(popup) }
+            // the review ends off EDT and nothing here runs EDT's queue, where its announcement waits: Windows' order once
+            java.util.concurrent.CompletableFuture.runAsync { ReviewLifecycle(git).exit(); service.busy.claim(ReviewService.Ending.EXITING) {}!!.let { claim -> service.reload(claim); service.busy.release(claim) } }.get()
+            inlays.letGo(); val counted = "$closed ${typed()}"; pump(200)
+            "$counted | $closed ${typed()}".also { startAgain(); call("close"); service.update { m -> m.copy(drafts = null, typing = null) }; load(); pump(100) }
+        }
+        assertEquals("1 new | 1 new", seen)
+    }
+
     fun `test the Edit of a comment written with Windows line ends opens its box`() {
         threadsNow = listOf(threadAt().let { it.copy(comments = listOf(it.comments[0].copy(body = "first\r\nsecond\rthird"))) })
         assertEquals("first\nsecond\nthird", onFile { e ->
@@ -2748,7 +2761,7 @@ class LostRaceTest : BasePlatformTestCase() {
         fun state() = "${(field(panel, "asks") as java.awt.Component).isVisible} ${detail.asked} ${remembered()}"
         fun relist() { var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again }); pump(300) }
         @Suppress("UNCHECKED_CAST") fun signsIn() { (field(field(panel, "asks")!!, "onSignedIn") as (String, String, String) -> Unit)("github.com", "other", "t"); pump(1500); waitUntil { service.busy.ending == null }; pump(500) }
-        val fails = ReviewHosts.kinds; ReviewHosts.kinds = listOf(object : HostKind by kind { override fun held(server: String): List<HeldAccount> = throw CliException("git broke") }); relist(); val failed = state(); ReviewHosts.kinds = fails
+        val fails = ReviewHosts.kinds; ReviewHosts.kinds = listOf(object : HostKind by kind { override fun held(server: String, on: Machine): List<HeldAccount> = throw CliException("git broke") }); relist(); val failed = state(); ReviewHosts.kinds = fails
         val card = field(panel, "asks") as io.github.vatsarishabh22.reviewlens.ui.SignInCard
         card.offer(null, null, ReviewUnit.PR); val busy = hold(ReviewService.Ending.SWITCHING); signsIn(); service.busy.release(busy); pump(300); val held = state() // as a sign-in's end leaves the card
         card.offer(null, null, ReviewUnit.PR); listedAs = "other"; unwritable { signsIn() }; val unsaved = state()

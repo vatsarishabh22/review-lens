@@ -214,7 +214,7 @@ class KeyRingTest {
 
     @Test
     fun `a review takes glab's token only checked, and asks it once, a list unchecked`() {
-        val (cli, checked) = GitLabKind.clis("gitlab.com", "me", list = false); val (listCli, listChecked) = GitLabKind.clis("gitlab.com", "me", list = true)
+        val (cli, checked) = GitLabKind.clis(Machine.LOCAL, "gitlab.com", "me", list = false); val (listCli, listChecked) = GitLabKind.clis(Machine.LOCAL, "gitlab.com", "me", list = true)
         assertEquals(listOf(true, true, false, true), listOf(cli === checked, cli("me").checkFirst, listCli("me").checkFirst, listChecked("me").checkFirst))
     }
 

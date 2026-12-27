@@ -24,17 +24,17 @@ class ReviewHostTest {
         fun kind(u: ReviewUnit) = object : HostKind {
             override val unit = u
             override val name = if (u == ReviewUnit.MR) "GitLab" else "GitHub"
-            override fun claims(server: String) = server == "gitlab.com" || u == ReviewUnit.PR
+            override fun claims(server: String, on: Machine) = server == "gitlab.com" || u == ReviewUnit.PR
             override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) = Pick(null)
         }
         val kinds = listOf(kind(ReviewUnit.MR), kind(ReviewUnit.PR))
-        assertEquals(ReviewUnit.MR, ReviewHosts.connect(kinds, "gitlab.com") { Pick(null) }.unit)
+        assertEquals(ReviewUnit.MR, ReviewHosts.connect(kinds, "gitlab.com", Machine.LOCAL) { Pick(null) }.unit)
         // a lost review's pick has no host, yet its words still name the host, never "your code host"
         val lost = java.nio.file.Files.createTempDirectory("rl-name")
-        ReviewHosts.picked[lost] = ReviewHosts.connect(kinds, "gitlab.com") { Pick(null, signIn = "gitlab.com", remembered = "me") }
+        ReviewHosts.picked[lost] = ReviewHosts.connect(kinds, "gitlab.com", Machine.LOCAL) { Pick(null, signIn = "gitlab.com", remembered = "me") }
         try { assertEquals("GitLab", ReviewHosts.nameOf(GitClient(lost))) } finally { ReviewHosts.picked.remove(lost) }
-        assertEquals(ReviewUnit.PR, ReviewHosts.connect(kinds, "github.com") { Pick(null, unit = ReviewUnit.MR) }.unit)
-        assertEquals("no kind claims: GitHub's words", ReviewUnit.PR, ReviewHosts.connect(kinds.take(1), "example.org") { error("never asked") }.unit)
+        assertEquals(ReviewUnit.PR, ReviewHosts.connect(kinds, "github.com", Machine.LOCAL) { Pick(null, unit = ReviewUnit.MR) }.unit)
+        assertEquals("no kind claims: GitHub's words", ReviewUnit.PR, ReviewHosts.connect(kinds.take(1), "example.org", Machine.LOCAL) { error("never asked") }.unit)
     }
 
     // its own client: the IDE's needs a running IDE, which this plain test doesn't start
@@ -161,7 +161,7 @@ class ReviewHostTest {
     @Test
     fun `glab's token with no login to check it by, refused for good, is never handed out again`() {
         val host = "gitlab${System.nanoTime()}.example.com"
-        fun glab() = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(host, null, who = { _, _ -> throw CliException("401 Unauthorized", refused = true) }, read = { "glpat-plain" }, renew = {})
+        fun glab() = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(Machine.LOCAL, host, null, who = { _, _ -> throw CliException("401 Unauthorized", refused = true) }, read = { "glpat-plain" }, renew = {})
         // the same token back from the renewal is no replacement (the transport drops it); the pick made again gets none
         assertEquals(listOf("glpat-plain", "glpat-plain", null), listOf(glab().token(5_000), glab().renewed("glpat-plain", 5_000), glab().token(5_000)))
     }
@@ -171,7 +171,7 @@ class ReviewHostTest {
         val host = "gitlab${System.nanoTime()}.example.com"
         var renews = 0
         var held = "glpat-expired"
-        fun glab() = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(host, null, checkFirst = false,
+        fun glab() = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(Machine.LOCAL, host, null, checkFirst = false,
             who = { t, _ -> if (t == "glpat-expired") throw CliException("401 Unauthorized", refused = true) else "alice" }, read = { held },
             renew = { if (++renews == 1) throw CliException("glab timed out", timedOut = true) else held = "glpat-renewed" })
         // the list's 401 renews: glab fails once and GitLab refuses the token whose it is, so it's dead; the next pick renews again
@@ -187,7 +187,7 @@ class ReviewHostTest {
         val revoked = { throw CliException("401", refused = true) }
         fun said(ask: () -> String?) = runCatching(ask).fold({ "$it" }, { e -> "${e.message}" + if ((e as? UncheckedAccount)?.timedOut == true) " (no time)" else if (e is UncheckedAccount) (if (e.askAgain) "" else " (never asked again)") else " (${e.javaClass.simpleName})" })
         fun gh(whose: () -> String?) = GhToken(git, "github${System.nanoTime()}.example.com", "Vats", { _, _ -> stuck("gh") }, { _, _ -> whose() })
-        fun glab(whose: () -> String?) = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken("gitlab${System.nanoTime()}.example.com", "Vats", who = { _, _ -> whose() }, read = { "tok" }, renew = { stuck("glab") })
+        fun glab(whose: () -> String?) = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(Machine.LOCAL, "gitlab${System.nanoTime()}.example.com", "Vats", who = { _, _ -> whose() }, read = { "tok" }, renew = { stuck("glab") })
         for ((tool, source) in listOf<Pair<String, (() -> String?) -> TokenSource>>("gh" to ::gh, "glab" to ::glab))
             assertEquals(tool, listOf("$tool didn't answer in 10 s; check for a keychain prompt", "tok", "Couldn't tell which account $tool's token is: $tool didn't answer in 10 s (no time)"),
                 listOf(said { source(revoked).renewed("tok", 20_000) }, said { source { "Vats" }.renewed("tok", 20_000) }, said { source(revoked).renewed("tok", 500) }))
@@ -216,7 +216,7 @@ class ReviewHostTest {
         fun after401(revoked: Boolean): String? {
             val host = "gitlab${System.nanoTime()}.example.com"
             var asks = 0
-            fun glab() = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(host, "alice",
+            fun glab() = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(Machine.LOCAL, host, "alice",
                 who = { _, _ -> if (revoked && asks++ > 0) throw CliException("401 Unauthorized", refused = true) else "alice" }, read = { "glpat-a" }, renew = {})
             check(glab().token(5_000) == "glpat-a") // checked and kept
             glab().renewed("glpat-a", 5_000) // a call answered 401, glab still holds the same token
@@ -236,7 +236,7 @@ class ReviewHostTest {
         val held = accounts.held("github.com")
         accounts.drop("github.com", "octo")
         assertEquals(listOf(listOf("octo"), emptyList()), listOf(held, accounts.held("github.com")))
-        val cli = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.cliFor("gitlab.com", null, list = true)
+        val cli = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.cliFor(Machine.LOCAL, "gitlab.com", null, list = true)
         assertEquals("a list: glab's own account unchecked (its read names it); one standing in for octo checked first", listOf(false, true),
             listOf(cli(null).checkFirst, cli("octo").checkFirst))
     }

@@ -254,7 +254,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
 
     /** Reads the password store and gh's own file for who else could go on: off EDT, no call. */
     private fun sayLost(now: InUse) {
-        val others = ReviewHosts.held(now.server, null, null).any { !it.login.equals(now.login, ignoreCase = true) }
+        val others = git?.let { ReviewHosts.held(it, now.server, null, null) }.orEmpty().any { !it.login.equals(now.login, ignoreCase = true) }
         lostWarning = notify(project, "${now.login} is signed out", signedOutLine(hostName, others), NotificationType.ERROR, ActionManager.getInstance().getAction(EXIT_REVIEW))
     }
 

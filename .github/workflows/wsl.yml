@@ -56,7 +56,7 @@ jobs:
           $up = $false
           foreach ($i in 1..240) { try { Invoke-WebRequest http://127.0.0.1:8082 -TimeoutSec 3 | Out-Null; $up = $true; break } catch { if ($_.Exception.Response) { $up = $true; break }; Start-Sleep 5 } }
           if (-not $up) { Get-Content build\ide.log -Tail 60; throw "PyCharm never answered" }
-          $js = "var OUT = " + (ConvertTo-Json $out) + ", SHOP = " + (ConvertTo-Json $env:SHOP) + ";`n" + (Get-Content -Raw src\test\wsl\look.js)
+          $js = "var OUT = " + (ConvertTo-Json $out) + ", SHOP = " + (ConvertTo-Json $env:SHOP) + ", SCREEN = true;`n" + (Get-Content -Raw src\test\wsl\look.js)
           Invoke-RestMethod http://127.0.0.1:8082/js/execute -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{ script = $js; runInEdt = $false } | ConvertTo-Json) | Out-String
           foreach ($i in 1..120) { if ((Test-Path $out) -and (Select-String -Quiet '^== done' $out)) { break }; Start-Sleep 3 }
           Get-Content $out
@@ -70,7 +70,7 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
       - if: always()
-        run: Get-Content build/wsl*.txt
+        run: Get-Content build/wsl-ide.txt
       - if: always()
         uses: actions/upload-artifact@v4
         with:

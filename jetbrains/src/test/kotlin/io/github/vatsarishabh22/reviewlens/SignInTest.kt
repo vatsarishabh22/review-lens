@@ -338,7 +338,7 @@ class SignInTest {
             io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ended }, failing(unchecked)),
         ))
         // glab's real token for the ended account with GitLab unreachable: its account can't be told, the same couldn't check
-        val offline = { login: String? -> io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken("gitlab.com", login, who = { _, _ -> throw CliException("Can't reach gitlab.com", unsent = true) }, read = { "glab-token" }) }
+        val offline = { login: String? -> io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(Machine.LOCAL, "gitlab.com", login, who = { _, _ -> throw CliException("Can't reach gitlab.com", unsent = true) }, read = { "glab-token" }) }
         val glOffline = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ended }, offline)
         assertEquals(listOf(null, null, "me", true), listOf(glOffline.host, glOffline.signIn, glOffline.standsIn, glOffline.unanswered))
         // signed in, but no remote names a repository: the branches, and no card saying the sign-in ended

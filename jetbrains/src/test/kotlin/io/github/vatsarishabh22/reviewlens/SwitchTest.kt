@@ -50,7 +50,7 @@ class SwitchTest {
     @Test
     fun `gh's config folder is found as gh finds it`() {
         val home = System.getProperty("user.home")
-        fun dir(vararg env: Pair<String, String>, os: OS = OS.macOS) = GitHubKind.ghConfigDir({ mapOf(*env)[it] }, os).toString()
+        fun dir(vararg env: Pair<String, String>, os: OS = OS.macOS) = GitHubKind.ghConfigDir(Machine(os, home, mapOf(*env)::get)).toString()
         assertEquals(listOf(
             Paths.get("/cfg/gh-own").toString(), Paths.get("/xdg", "gh").toString(), Paths.get("/app", "GitHub CLI").toString(), Paths.get(home, ".config", "gh").toString(),
             Paths.get(home, ".config", "gh").toString(),
@@ -376,7 +376,7 @@ class SwitchTest {
     @Test
     fun `glab's token serves a review only as the remembered account, and an unanswered check is said`() {
         var n = 0 // each its own host: the last answer per host is kept, as one token is one account
-        fun token(login: String?, who: (String, Int) -> String?) = runCatching { GlabToken("gitlab${++n}.example.com", login, who = who, read = { "glpat-x" }, renew = {}).token(5_000) }
+        fun token(login: String?, who: (String, Int) -> String?) = runCatching { GlabToken(Machine.LOCAL, "gitlab${++n}.example.com", login, who = who, read = { "glpat-x" }, renew = {}).token(5_000) }
             .fold({ it ?: "none" }, { "said: ${it.message}" })
         assertEquals(listOf(
             "glpat-x", "glpat-x", "said: glab is signed in as bob, not alice: sign in as alice with glab auth login", "none",
@@ -395,7 +395,7 @@ class SwitchTest {
     @Test
     fun `a list's glab token is checked by its read, and a renewed one always, as a review goes on with the list's pick`() {
         var n = 100
-        fun glab(checkFirst: Boolean, holds: String) = GlabToken("gitlab${++n}.example.com", "alice", checkFirst, who = { _, _ -> holds }, read = { "glpat-$holds" }, renew = {})
+        fun glab(checkFirst: Boolean, holds: String) = GlabToken(Machine.LOCAL, "gitlab${++n}.example.com", "alice", checkFirst, who = { _, _ -> holds }, read = { "glpat-$holds" }, renew = {})
         val bob = "glab is signed in as bob, not alice: sign in as alice with glab auth login"
         assertEquals(listOf("glpat-bob", bob, bob, "glpat-alice"), listOf(
             glab(checkFirst = false, holds = "bob").token(5_000),                 // a list's first token: its read names bob, with its words
@@ -404,7 +404,7 @@ class SwitchTest {
             glab(checkFirst = false, holds = "alice").renewed("glpat-old", 5_000),
         ))
         // the wiring: a list's pick leaves the first token to its read, a review's checks it, and a list's glab pick never serves a review
-        assertEquals(listOf(false, true), listOf(true, false).map { GitLabKind.glab("gitlab.example.com", "alice", list = it).checkFirst })
+        assertEquals(listOf(false, true), listOf(true, false).map { GitLabKind.glab(Machine.LOCAL, "gitlab.example.com", "alice", list = it).checkFirst })
         assertEquals(listOf(true, false, false, false), listOf(
             Pick(host("alice"), cli = "glab", remembered = "alice") to true,
             Pick(host("alice"), cli = "glab", remembered = "alice") to false,
@@ -419,7 +419,7 @@ class SwitchTest {
         fun tried(after: String?): Pair<String?, Int> {
             var renews = 0
             var token = "glpat-old"
-            val glab = GlabToken("gitlab${++n}.example.com", "alice", checkFirst = true, renew = { renews++; token = "glpat-new" }, read = { token },
+            val glab = GlabToken(Machine.LOCAL, "gitlab${++n}.example.com", "alice", checkFirst = true, renew = { renews++; token = "glpat-new" }, read = { token },
                 who = { t, _ -> if (t == "glpat-old" || after == null) throw CliException("401", refused = true) else after })
             return glab.token(5_000) to renews
         }

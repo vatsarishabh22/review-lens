@@ -65,8 +65,8 @@ interface HostKind {
     /** The host's name in the UI's words ("GitHub", "GitLab"), the same as its [ReviewHost.name]. */
     val name: String
 
-    /** Whether [server] (origin's host, an SSH alias resolved) is this kind's. */
-    fun claims(server: String): Boolean
+    /** Whether [server] (origin's host, an SSH alias resolved) is this kind's, as the CLIs [on] the project's computer know it. */
+    fun claims(server: String, on: Machine): Boolean
 
     /**
      * The host for [git] on [server], whose [remotes] are the ones on that server: the account's token, the repository
@@ -76,10 +76,10 @@ interface HostKind {
     fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick
 
     /**
-     * The accounts this kind's CLI holds for [server], read without the network, for the switch's menu (spec/gitlab.md,
+     * The accounts this kind's CLI holds for [server] [on] the project's computer, read without the network, for the switch's menu (spec/gitlab.md,
      * Signing in, step 7); none when it can't tell offline.
      */
-    fun held(server: String): List<HeldAccount> = emptyList()
+    fun held(server: String, on: Machine): List<HeldAccount> = emptyList()
 }
 
 /** An account [login] that can be picked in "Reviewing as", and the sign-ins holding it ("Review Lens", "gh"). */

@@ -4,6 +4,8 @@ set -euxo pipefail
 apt-get update -q && apt-get install -yq git gh openssh-client
 useradd -m -s /bin/bash dev
 printf '[user]\ndefault=dev\n' > /etc/wsl.conf
+# a glab that knows one made-up token; Windows has none
+printf '#!/bin/sh\necho glpat-made-up-linux\n' > /usr/local/bin/glab; chmod +x /usr/local/bin/glab
 sudo -iu dev bash -eux <<'DEV'
 echo 'export RL_FROM=linux-profile' >> ~/.profile
 mkdir -p ~/.config/gh ~/.ssh

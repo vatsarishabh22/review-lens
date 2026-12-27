@@ -1,7 +1,6 @@
 package io.github.vatsarishabh22.reviewlens.host.github
 
 import com.google.gson.JsonObject
-import com.intellij.util.EnvironmentUtil
 import com.intellij.util.system.OS
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.signin.Lender
@@ -11,7 +10,6 @@ import io.github.vatsarishabh22.reviewlens.host.signin.chooseAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.ownAccount
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -27,7 +25,7 @@ object GitHubKind : HostKind {
     private val forks = ConcurrentHashMap<String, Looked>()
 
     /** On every server: gh says whether it knows one, as before GitLab (spec/gitlab.md, Picking the host). */
-    override fun claims(server: String) = true
+    override fun claims(server: String, on: Machine) = true
 
     /** The [remembered] account on [server] (else gh's), on gh's repository; for a [list], on the repository it lists, with origin's fork. */
     override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick =
@@ -46,19 +44,18 @@ object GitHubKind : HostKind {
         }
 
     /** gh's accounts on [server], from its `hosts.yml`: `gh auth status` would check every token online (spec/gitlab.md, step 7). */
-    override fun held(server: String): List<HeldAccount> =
-        ghUsers(runCatching { Files.readString(ghConfigDir().resolve("hosts.yml")) }.getOrDefault(""), server).map { HeldAccount(it, listOf("gh")) }
+    override fun held(server: String, on: Machine): List<HeldAccount> =
+        ghUsers(runCatching { Files.readString(ghConfigDir(on).resolve("hosts.yml")) }.getOrDefault(""), server).map { HeldAccount(it, listOf("gh")) }
 
     /**
      * gh's config folder as gh finds it (`gh help environment`): `GH_CONFIG_DIR`, else `XDG_CONFIG_HOME/gh`, else
      * `%AppData%/GitHub CLI` on Windows, else `~/.config/gh`, read from the environment gh itself is run with (the login
      * shell's: an IDE opened from the Dock lacks the profile's variables in its own).
      */
-    internal fun ghConfigDir(env: (String) -> String? = EnvironmentUtil::getValue, os: OS = OS.CURRENT): Path {
-        env("GH_CONFIG_DIR")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it) }
-        env("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it, "gh") }
-        if (os == OS.Windows) env("AppData")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it, "GitHub CLI") }
-        return Paths.get(System.getProperty("user.home"), ".config", "gh")
+    internal fun ghConfigDir(on: Machine): Path {
+        fun folder(name: String) = on.variable(name)?.takeIf { it.isNotBlank() }?.let(on::path)
+        return folder("GH_CONFIG_DIR") ?: folder("XDG_CONFIG_HOME")?.resolve("gh")
+            ?: folder("AppData")?.takeIf { on.os == OS.Windows }?.resolve("GitHub CLI") ?: on.path(on.home).resolve(".config/gh")
     }
 
     /**

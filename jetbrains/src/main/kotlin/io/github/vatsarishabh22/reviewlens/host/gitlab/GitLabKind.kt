@@ -7,7 +7,6 @@ import io.github.vatsarishabh22.reviewlens.host.signin.OwnAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.TokenAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.chooseAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.ownAccount
-import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -19,14 +18,14 @@ object GitLabKind : HostKind {
     override val name = "GitLab"
 
     /**
-     * Each server's answer this session. ponytail: a glab sign-in to a new server shows after an IDE restart, and a glab that
+     * Each server's answer this session, by the computer whose glab gave it. ponytail: a glab sign-in to a new server shows after an IDE restart, and a glab that
      * fails (a stuck prompt past 3 s) leaves a company GitLab to GitHub's words until the next pick; both end with the sign-in,
      * whose signed-out `/api/v4/version` probe tells the server's kind apart from whether an account is signed in.
      */
-    private val known = ConcurrentHashMap<String, Boolean>()
+    private val known = ConcurrentHashMap<Machine, MutableMap<String, Boolean>>()
 
     // 3 s: glab answered in 0.58 to 1.7 s (measured); a prompt nobody answers holds a company GitHub server's list load that long, never 10 s
-    override fun claims(server: String) = claims(server, known) { GlabToken(it).token(3_000) != null }
+    override fun claims(server: String, on: Machine) = claims(server, known.computeIfAbsent(on) { ConcurrentHashMap() }) { GlabToken(on, it).token(3_000) != null }
 
     /**
      * [server] is GitLab's: gitlab.com is, github.com never asks glab, any other is [glabKnows] it, its answer [kept]; a glab
@@ -45,20 +44,20 @@ object GitLabKind : HostKind {
     override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick =
         // a list compares glab's account itself, with its words, so only a review's pick checks the first token; a token
         // renewed after a 401 is checked for every pick, a list's included, as a review goes on with the list's pick
-        clis(server, remembered, list).let { (cli, checked) -> listPick(connect(git, server, remembered, { ownAccount(server, remembered = remembered) }, cli, checked, via), list) }
+        clis(git.machine, server, remembered, list).let { (cli, checked) -> listPick(connect(git, server, remembered, { ownAccount(server, remembered = remembered) }, cli, checked, via), list) }
 
     /** glab's token as a pick asks it, and checked: one and the same for a review, so it is asked once and never taken unchecked. */
-    internal fun clis(server: String, remembered: String?, list: Boolean): Pair<(String?) -> GlabToken, (String?) -> GlabToken> =
-        cliFor(server, remembered, false).let { checked -> (if (list) cliFor(server, remembered, true) else checked) to checked }
+    internal fun clis(on: Machine, server: String, remembered: String?, list: Boolean): Pair<(String?) -> GlabToken, (String?) -> GlabToken> =
+        cliFor(on, server, remembered, false).let { checked -> (if (list) cliFor(on, server, remembered, true) else checked) to checked }
 
     /** glab's token by the login asked: one standing in for an ended own account (not remembered) is checked first, as no list read compares it. */
-    internal fun cliFor(server: String, remembered: String?, list: Boolean): (String?) -> GlabToken = { login -> glab(server, login, list && login == remembered) }
+    internal fun cliFor(on: Machine, server: String, remembered: String?, list: Boolean): (String?) -> GlabToken = { login -> glab(on, server, login, list && login == remembered) }
 
     /** [pick] marked [Pick.unchecked] when a [list] took glab's token as the remembered account without asking GitLab whose it is. */
     internal fun listPick(pick: Pick, list: Boolean) = pick.copy(unchecked = list && pick.cli != null && pick.remembered != null)
 
     /** glab's token as [remembered]: a [list] leaves the first one unchecked, as its read names the account. */
-    internal fun glab(server: String, remembered: String?, list: Boolean) = GlabToken(server, remembered, checkFirst = !list)
+    internal fun glab(on: Machine, server: String, remembered: String?, list: Boolean) = GlabToken(on, server, remembered, checkFirst = !list)
 
     /**
      * [connect] as the account [chooseAccount] picks from Review Lens's own ([ownRead]) and glab's ([cli]): glab holds one,
@@ -80,9 +79,10 @@ object GitLabKind : HostKind {
 
 /**
  * glab's token for [host], each read stopped after the milliseconds given (10 s at most). Every read runs in one folder (the
- * home folder), so the claim and the account read the same config. Never logged: runCli logs a failure's stderr only.
+ * home folder of the project's computer), so the claim and the account read the same config. Never logged: runCli logs a failure's stderr only.
  */
 class GlabToken(
+    private val on: Machine,
     private val host: String,
     /** The account the token must be (the repository's, spec/gitlab.md, Signing in, step 7); null takes glab's whoever it is. */
     private val login: String? = null,
@@ -90,9 +90,9 @@ class GlabToken(
     internal val checkFirst: Boolean = true,
     private val who: (String, Int) -> String? = { token, ms -> (GitLabApi(host, token).get("user", ms) as? JsonObject)?.get("username")?.takeIf { it.isJsonPrimitive }?.asString },
     /** glab's token, read within the milliseconds given. */
-    private val read: (Int) -> String = { ms -> runCli(Path.of(System.getProperty("user.home")), "glab", "config", "get", "token", "--host", host, timeoutMs = ms) },
+    private val read: (Int) -> String = { ms -> runCli(on.path(on.home), "glab", "config", "get", "token", "--host", host, timeoutMs = ms) },
     /** One glab call that renews an expired OAuth token, within the milliseconds given. */
-    private val renew: (Int) -> Unit = { ms -> runCli(Path.of(System.getProperty("user.home")), "glab", "api", "--hostname", host, "user", timeoutMs = ms) },
+    private val renew: (Int) -> Unit = { ms -> runCli(on.path(on.home), "glab", "api", "--hostname", host, "user", timeoutMs = ms) },
 ) : TokenSource {
     private val account = TokenAccount("glab", "GitLab", host, who)
 

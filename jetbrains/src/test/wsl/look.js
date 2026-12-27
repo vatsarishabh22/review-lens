@@ -1,5 +1,5 @@
 // What a project inside WSL answers, asked in a real IDE on Windows through JetBrains' Robot Server (wsl.yml): SHOP is its
-// folder as Windows writes it, OUT the file that takes the answers. Its own thread: the server's call would run out.
+// folder as Windows writes it, OUT the file that takes the answers, SCREEN whether to picture the whole screen (never a person's own). Its own thread: the server's call would run out.
 function look() {
   var J = java.lang, P = java.nio.file.Path, F = java.nio.file.Files, pkg = 'io.github.vatsarishabh22.reviewlens.';
   var cl = com.intellij.ide.plugins.PluginManagerCore.getPlugin(com.intellij.openapi.extensions.PluginId.getId('io.github.vatsarishabh22.reviewlens')).getPluginClassLoader();
@@ -27,7 +27,7 @@ function look() {
   note('the same through a login shell', function () { return cli(shop, ['bash', '-lc', 'echo $RL_FROM']); });
   note("the IDE's environment: HOME, RL_FROM, AppData", function () { var E = com.intellij.util.EnvironmentUtil; return [E.getValue('HOME'), E.getValue('RL_FROM'), E.getValue('AppData')].join(', '); });
   note('the ssh alias, from whose settings', function () { return String(cli(shop, ['ssh', '-G', 'work'])).split('\n').filter(function (l) { return /^hostname /.test(l); })[0]; });
-  note("gh's accounts as Review Lens reads them", function () { return m(K('host.github.GitHubKind').getField('INSTANCE').get(null), 'held', ['github.com']); });
+  note("gh's accounts as Review Lens reads them", function () { return m(K('host.github.GitHubKind').getField('INSTANCE').get(null), 'held', ['github.com', m(client(shop), 'getMachine', [])]); });
   note("the checkout's folder", function () { return m(m(companion, 'forProject', [SHOP]), 'getRoot', []); });
   note("the same, from the IDE's spelling", function () { return m(m(companion, 'forProject', [p.getBasePath()]), 'getRoot', []); });
   note("git's own folder", function () { return m(client(shop), 'getGitDir', []); });
@@ -41,10 +41,18 @@ function look() {
     var on = m(g, 'currentRef', []) + ' ' + F.readString(dir.resolve('a.py')).trim() + ' record at ' + m(life, 'getStateFile', []); return on + ' | ' + m(life, 'exit', []) + ' ' + m(g, 'currentRef', []); }
   note('a review started and exited', function () { return review(shop) + ' mine back=' + F.exists(shop.resolve('mine.txt')); });
   note('the same in a worktree', function () { return review(tree); });
-  note('the Review panel', function () { var said = [], pic; com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait(new J.Runnable({ run: function () { com.intellij.openapi.wm.ToolWindowManager.getInstance(p).getToolWindow('Review').show(null); } })); J.Thread.sleep(15000);
-    com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait(new J.Runnable({ run: function () { var c = com.intellij.openapi.wm.ToolWindowManager.getInstance(p).getToolWindow('Review').getComponent();
-      (function all(k) { if (k.isShowing() && (k instanceof javax.swing.text.JTextComponent || k instanceof javax.swing.JLabel || k instanceof javax.swing.AbstractButton)) { var t = k.getText(); if (t) said.push(String(t)); } if (k instanceof java.awt.Container) { var cs = k.getComponents(); for (var i = 0; i < cs.length; i++) all(cs[i]); } })(c);
-      if (c.getWidth() > 0) { pic = new java.awt.image.BufferedImage(c.getWidth(), c.getHeight(), 1); var g = pic.createGraphics(); c.paint(g); g.dispose(); javax.imageio.ImageIO.write(pic, 'png', new java.io.File(OUT + '.png')); } } })); return said.join(' / '); });
+  // never waits on the UI for good: a dialog in front of it would hold this script, and is what to know about
+  function onUi(what) { var done = new java.util.concurrent.CountDownLatch(1), said = 'the UI gave no answer in 60 s'; java.awt.EventQueue.invokeLater(new J.Runnable({ run: function () { try { said = String(what()); } catch (e) { said = why(e); } done.countDown(); } })); done.await(60, java.util.concurrent.TimeUnit.SECONDS); return said; }
+  function tab() { return com.intellij.openapi.wm.ToolWindowManager.getInstance(p).getToolWindow('Review'); }
+  function windows() { var ws = java.awt.Window.getWindows(), t = []; for (var i = 0; i < ws.length; i++) if (ws[i].isShowing()) t.push(ws[i].getClass().getSimpleName() + ' "' + (ws[i].getTitle ? ws[i].getTitle() : '') + '"'); return t.join(', '); }
+  note('windows open', function () { return onUi(windows); });
+  note('the Review panel opens', function () { return onUi(function () { tab().show(null); return 'asked'; }); });
+  J.Thread.sleep(20000);
+  note('the Review panel', function () { return onUi(function () { var c = tab().getComponent(), said = [];
+    (function all(k) { if (k.isShowing() && (k instanceof javax.swing.text.JTextComponent || k instanceof javax.swing.JLabel || k instanceof javax.swing.AbstractButton)) { var t = k.getText(); if (t) said.push(String(t)); } if (k instanceof java.awt.Container) { var cs = k.getComponents(); for (var i = 0; i < cs.length; i++) all(cs[i]); } })(c);
+    return c.getWidth() + ' wide: ' + said.join(' / '); }); });
+  note('windows open now', function () { return onUi(windows); });
+  if (SCREEN) note('the screen', function () { var r = new java.awt.Rectangle(java.awt.Toolkit.getDefaultToolkit().getScreenSize()); javax.imageio.ImageIO.write(new java.awt.Robot().createScreenCapture(r), 'png', new java.io.File(OUT + '.png')); return r.width + ' x ' + r.height; });
   out('== done');
 }
 new java.lang.Thread(new java.lang.Runnable({ run: function () { try { look(); } catch (e) { java.nio.file.Files.writeString(java.nio.file.Path.of(OUT), 'STOPPED ' + e + '\n== done\n', java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND); } } })).start();

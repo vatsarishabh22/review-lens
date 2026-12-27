@@ -259,7 +259,9 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
      per account and sign-in, the one in use first, Review Lens's own accounts (from its list, never the keychain; an ended one is
      left out) and the accounts gh holds for the server, read from gh's `hosts.yml` (`users:` under
      the server, gh 2.103, measured; `GH_CONFIG_DIR`, else `XDG_CONFIG_HOME/gh`, else `%AppData%/GitHub CLI` on Windows,
-     else `~/.config/gh`, as `gh help environment` states), as `gh auth status` checks every account's token online (measured); a missing or unreadable
+     else `~/.config/gh`, as `gh help environment` states; a project inside WSL is asked of its Linux: its home folder and
+     variables, never Windows', as its git, gh, glab and ssh run there, measured; not a variable only its `~/.profile` sets, which
+     no command the IDE runs there sees, measured), as `gh auth status` checks every account's token online (measured); a missing or unreadable
      file lists none of gh's. glab's account shows once a list read names it. No row is checked up front: that would
      spend every account's token. The "<account> is signed out" card offers "Use <other> here" for each account held
      beside it, the same switch. gh is asked for that account's token by name (`gh auth
