@@ -101,7 +101,7 @@ class KeyRingTest {
         val rows = listOf<Pair<String, () -> Unit>>("names nobody" to {}, "octo" to { file.remember("github.com", "Octo", "Review Lens") }, "octo, no via yet" to { file.remember("github.com", "octo", null) },
             "gh's octo, Review Lens's standing in" to { file.remember("github.com", "octo", "gh") }, "alex" to { file.remember("github.com", "alex", "Review Lens") }, "signed out there" to { file.signOut("github.com", "octo") },
             "octo again" to { file.remember("github.com", "octo", "Review Lens") },
-            "its file can't be read" to { other.gitDir.resolve("review-lens/account.json").toFile().setReadable(false); Unit }, "deleted" to { other.root.toFile().deleteRecursively(); Unit },
+            "its file can't be read" to { other.gitDir.resolve("review-lens/account.json").toFile().takesReads(false); Unit }, "deleted" to { other.root.toFile().deleteRecursively(); Unit },
             "its drive not there" to { a.usedBy("github.com", "octo", "/Volumes/rl-not-plugged-in/shop") }, "that one on gh again" to { a.usedBy("github.com", null, "/Volumes/rl-not-plugged-in/shop") }).map { (what, act) -> act(); "$what ${ReviewHosts.lastUse(here, "github.com", "octo", a)}" }
         assertEquals("names nobody true, octo false, octo, no via yet false, gh's octo, Review Lens's standing in false, alex true, signed out there true, octo again false, its file can't be read false, deleted true, its drive not there false, that one on gh again true", rows.joinToString(", "))
         assertEquals("not signed in through Review Lens: nothing to take out", false, ReviewHosts.lastUse(here, "github.com", "work", a))
@@ -187,18 +187,18 @@ class KeyRingTest {
     fun `a list of accounts that can't be read or written loses nobody, keeps no token, and still gives the card`() {
         val file = Files.createTempDirectory("rl-ring").resolve("accounts.json"); val vault = MapVault(); val a = Accounts(vault, AccountRowsFile { file })
         fun said(act: () -> Any?) = runCatching(act).fold({ "$it" }, { "${it.javaClass.simpleName}: ${it.message}" })
-        a.save("github.com", "octo", Tokens("o", "r")); file.toFile().setReadable(false)
+        a.save("github.com", "octo", Tokens("o", "r")); file.toFile().takesReads(false)
         val unread = "CliException: Review Lens couldn't read its list of accounts"
         assertEquals(listOf(unread, unread, unread), listOf(said { a.save("github.com", "work", Tokens("w", "r")) }, said { ownAccount("github.com", a) }, said { ReviewHosts.lastUse(repo(), "github.com", "octo", a) }))
-        file.toFile().setReadable(true)
+        file.toFile().takesReads(true)
         assertEquals("[octo] 1 entry", "${a.held("github.com")} ${vault.map.size} entry")
-        file.parent.toFile().setWritable(false)
+        file.parent.toFile().takesWrites(false)
         try {
             assertEquals("CliException: Review Lens couldn't save its list of accounts", said { a.save("github.com", "work", Tokens("w", "r")) })
             assertEquals("no token kept", 1, vault.map.size)
             vault.map.clear()
             assertEquals("octo null", ownAccount("github.com", a, "octo").let { "${it?.login} ${it?.tokens}" })
-        } finally { file.parent.toFile().setWritable(true) }
+        } finally { file.parent.toFile().takesWrites(true) }
     }
 
     @Test
@@ -220,11 +220,11 @@ class KeyRingTest {
 
     @Test
     fun `a repository's account that can't be read is said, never asked of gh nor written over`() {
-        val git = repo(); AccountFile(git).signOut("github.com", "octo"); val file = git.gitDir.resolve("review-lens/account.json").toFile(); file.setReadable(false)
+        val git = repo(); AccountFile(git).signOut("github.com", "octo"); val file = git.gitDir.resolve("review-lens/account.json").toFile(); file.takesReads(false)
         ReviewHosts.remember(git, "github.com", "alex", "gh"); ReviewHosts.signedInHere(git, "github.com", "octo")
         val p = ReviewHosts.pickAs(git, "alex")
         assertEquals("null Couldn't read this repository's account (.git/review-lens/account.json) true null", "${p.host} ${p.why} ${p.unanswered} ${p.signIn}")
-        file.setReadable(true)
+        file.takesReads(true)
         assertEquals("octo", AccountFile(git).signedOut("github.com"))
     }
 
@@ -241,8 +241,8 @@ class KeyRingTest {
 
     @Test
     fun `a Sign out never writes over a file it can't read`() {
-        val git = repo(); val f = AccountFile(git); f.remember("github.com", "octo", "gh"); val file = git.gitDir.resolve("review-lens/account.json").toFile(); file.setReadable(false)
-        val said = runCatching { f.signOut("github.com", "octo") }.exceptionOrNull()?.message; file.setReadable(true)
+        val git = repo(); val f = AccountFile(git); f.remember("github.com", "octo", "gh"); val file = git.gitDir.resolve("review-lens/account.json").toFile(); file.takesReads(false)
+        val said = runCatching { f.signOut("github.com", "octo") }.exceptionOrNull()?.message; file.takesReads(true)
         assertEquals("Couldn't read this repository's account (.git/review-lens/account.json) octo gh", "$said ${f.login("github.com")} ${f.via("github.com")}")
     }
 

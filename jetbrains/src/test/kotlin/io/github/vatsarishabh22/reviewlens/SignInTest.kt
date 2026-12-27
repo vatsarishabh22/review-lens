@@ -5,6 +5,7 @@ import com.intellij.credentialStore.CANNOT_UNLOCK_KEYCHAIN
 import com.intellij.credentialStore.CredentialAttributes
 import com.intellij.credentialStore.CredentialStore
 import com.intellij.credentialStore.Credentials
+import com.intellij.util.system.OS
 import com.sun.net.httpserver.HttpServer
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.signin.*
@@ -374,12 +375,12 @@ class SignInTest {
             return if (refuses?.let { it in attributes.serviceName } == true) refusal else held[attributes.serviceName]?.let { Credentials(null, it) } ?: missing
         }
         override fun set(attributes: CredentialAttributes, credentials: Credentials?) { credentials?.getPasswordAsString()?.let { held[attributes.serviceName] = it } ?: held.remove(attributes.serviceName) }
-        fun accounts(timeoutMs: Long = 2_000) = Accounts(BoundedVault(IdeVault({ this }, certain), timeoutMs) { Thread(it).start() })
+        fun accounts(timeoutMs: Long = 2_000) = Accounts(BoundedVault(IdeVault({ this }, if (certain) OS.macOS else OS.Linux), timeoutMs) { Thread(it).start() })
     }
     private val refusedWords = "Your Mac's keychain is locked, or access was denied, so Review Lens can't read your sign-in. Wait a minute, then refresh, and enter your Mac password if it asks"
 
     private val unanswered = "Your keychain hasn't answered. If a password window is open, enter your " +
-        (if (com.intellij.openapi.util.SystemInfo.isMac) "Mac password there and choose Always Allow if it's offered" else "password there") + ", then refresh"
+        (if (OS.CURRENT == OS.macOS) "Mac password there and choose Always Allow if it's offered" else "password there") + ", then refresh"
 
     @Test(timeout = 20_000)
     fun `a keychain that refuses a read is said, never read as signed out, and nothing it holds is lost`() {
@@ -452,7 +453,7 @@ class SignInTest {
     @Test(timeout = 10_000)
     fun `a refusal is kept a minute from the first one, not read again meanwhile, so no caller starts the IDE's own minute again`() {
         val store = RefusingStore(); var now = 0L; var read = 0
-        val vault = IdeVault({ read++; store }, true) { now }
+        val vault = IdeVault({ read++; store }, OS.macOS) { now }
         vault.set("account s.test", "octo"); vault.set("account other.test", "me"); read = 0
         fun ask(key: String = "account s.test") = "${runCatching { vault.get(key) }.getOrElse { if (it.message == refusedWords) "refused" else "$it" }} $read"
         store.refuses = "account s.test"
@@ -764,7 +765,7 @@ class SignInTest {
         @Synchronized override fun get(attributes: CredentialAttributes): Credentials? = key(attributes).let { k -> if (k in waiting) waiting[k] else held[k] }?.let { Credentials(null, it) }
         @Synchronized override fun set(attributes: CredentialAttributes, credentials: Credentials?) { key(attributes).let { waiting.remove(it); waiting[it] = credentials?.getPasswordAsString() } }
         @Synchronized fun land() { waiting.forEach { (k, v) -> if (!refuses(k)) { order += k; if (v == null) held.remove(k) else held[k] = v } }; waiting.clear() }
-        fun accounts() = Accounts(BoundedVault(IdeVault({ this }, true), 2_000) { Thread(it).start() })
+        fun accounts() = Accounts(BoundedVault(IdeVault({ this }, OS.macOS), 2_000) { Thread(it).start() })
     }
 
     @Test(timeout = 20_000)

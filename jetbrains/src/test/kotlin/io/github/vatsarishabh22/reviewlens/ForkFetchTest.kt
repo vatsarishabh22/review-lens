@@ -42,11 +42,11 @@ class ForkFetchTest {
         git(parent, "checkout", "-q", "-b", "feat2"); git(parent, "commit", "-q", "--allow-empty", "-m", "pr C") // PR 8, stacked on PR 7
         git(parent, "update-ref", "refs/pull/8/head", "HEAD"); git(parent, "checkout", "-q", "main")
         // ssh's last argument is the command, `git-upload-pack 'me/shop'`: run it on the local copy of that path
-        val ssh = root.resolve("ssh.sh")
-        Files.writeString(ssh, "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"\$last\" >> $root/ssh.log\nexec sh -c \"$(printf '%s' \"\$last\" | sed \"s#'#'$root/#\")\"\n")
+        val ssh = root.resolve("ssh.sh"); val at = root.toString().replace('\\', '/') // read by a shell, on Windows too
+        Files.writeString(ssh, "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"\$last\" >> $at/ssh.log\nexec sh -c \"$(printf '%s' \"\$last\" | sed \"s#'#'$at/#\")\"\n")
         ssh.toFile().setExecutable(true)
         val dir = Files.createDirectories(root.resolve("work"))
-        git(dir, "init", "-q"); git(dir, "config", "core.sshCommand", ssh.toString())
+        git(dir, "init", "-q"); git(dir, "config", "core.sshCommand", "$at/ssh.sh")
         git(dir, "remote", "add", "origin", "git@fakehost:me/shop"); git(dir, "fetch", "-q", "origin")
         GitClient(dir)
     }

@@ -1,5 +1,6 @@
 package io.github.vatsarishabh22.reviewlens
 
+import com.intellij.util.system.OS
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubKind
@@ -49,14 +50,14 @@ class SwitchTest {
     @Test
     fun `gh's config folder is found as gh finds it`() {
         val home = System.getProperty("user.home")
-        fun dir(vararg env: Pair<String, String>, windows: Boolean = false) = GitHubKind.ghConfigDir({ mapOf(*env)[it] }, windows).toString()
+        fun dir(vararg env: Pair<String, String>, os: OS = OS.macOS) = GitHubKind.ghConfigDir({ mapOf(*env)[it] }, os).toString()
         assertEquals(listOf(
-            "/cfg/gh-own", Paths.get("/xdg", "gh").toString(), Paths.get("/app", "GitHub CLI").toString(), Paths.get(home, ".config", "gh").toString(),
+            Paths.get("/cfg/gh-own").toString(), Paths.get("/xdg", "gh").toString(), Paths.get("/app", "GitHub CLI").toString(), Paths.get(home, ".config", "gh").toString(),
             Paths.get(home, ".config", "gh").toString(),
         ), listOf(
             dir("GH_CONFIG_DIR" to "/cfg/gh-own", "XDG_CONFIG_HOME" to "/xdg"),
-            dir("XDG_CONFIG_HOME" to "/xdg", "AppData" to "/app", windows = true),
-            dir("AppData" to "/app", windows = true),
+            dir("XDG_CONFIG_HOME" to "/xdg", "AppData" to "/app", os = OS.Windows),
+            dir("AppData" to "/app", os = OS.Windows),
             dir("AppData" to "/app"),
             dir("GH_CONFIG_DIR" to " "),
         ))

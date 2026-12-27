@@ -1037,9 +1037,9 @@ class LostRaceTest : BasePlatformTestCase() {
         val file = git.gitDir.resolve("review-lens/account.json").toFile()
         try {
             loadWorking(); AccountFile(git).signOut("github.com", "me"); tick(); assertTrue(waitUntil { service.lost != null && service.busy.ending == null }); pump(200)
-            file.setReadable(false)
+            file.takesReads(false)
             assertEquals("Keep reviewing. Nothing is sent until you sign in.", io.github.vatsarishabh22.reviewlens.ui.AccountRow.menuNote(ReviewHosts.reviewer(git, service.account, service.lost)!!, true, true))
-        } finally { file.setReadable(true); rows.write(emptyList()) }
+        } finally { file.takesReads(true); rows.write(emptyList()) }
     }
 
     /** me's review with a.kt viewed here and unticked on the host since, exited; what a switch to [login] through [via] then queues, says and writes. */
@@ -1319,23 +1319,23 @@ class LostRaceTest : BasePlatformTestCase() {
         rows.write(listOf(io.github.vatsarishabh22.reviewlens.host.signin.KeptAccount("t", "github.com", "me", folders = setOf(git.root.toString()))))
         fun call(name: String, vararg args: String) = panel.javaClass.getDeclaredMethod(name, *args.map { String::class.java }.toTypedArray()).apply { isAccessible = true }.invoke(panel, *args)
         try {
-            call("show", "detail"); notes.clear(); dir.toFile().setWritable(false)
+            call("show", "detail"); notes.clear(); dir.toFile().takesWrites(false)
             call("signOut", "github.com", "me"); assertTrue(waitUntil { notes.isNotEmpty() }); pump(300)
             assertEquals("list out=me [Signed out of this repository | Review Lens no longer uses me in acme/shop, but its sign-in is still in this IDE: Review Lens couldn't save its list of accounts.]",
                 "${panel.javaClass.getDeclaredField("card").apply { isAccessible = true }.get(panel)} out=${AccountFile(git).signedOut("github.com")} ${notes.map { "${it.title} | ${it.content}" }}")
-        } finally { dir.toFile().setWritable(true); rows.write(emptyList()); com.intellij.openapi.util.Disposer.dispose(panel) }
+        } finally { dir.toFile().takesWrites(true); rows.write(emptyList()); com.intellij.openapi.util.Disposer.dispose(panel) }
     }
 
     fun `test a repository's account that can't be saved says so, at the sign-in that is kept all the same and at the next click`() {
         loadWorking(); ReviewLifecycle(git).exit(); load(); ReviewHosts.signOutHere(git, "github.com", "me"); notes.clear(); listedAs = "me"
-        val dir = git.root.resolve(".git/review-lens").toFile(); dir.setWritable(false)
+        val dir = git.root.resolve(".git/review-lens").toFile(); dir.takesWrites(false)
         val why = "Couldn't save this repository's account (.git/review-lens/account.json)"
         try {
             assertEquals("Kept in your IDE's password store. $why.", io.github.vatsarishabh22.reviewlens.ui.ReviewPanel.signedInLine(false, false, 0, ReviewHosts.signedInHere(git, "github.com", "me")))
             var done = false
             assertTrue(io.github.vatsarishabh22.reviewlens.ui.switchAccount(project, git, "me", null, null, {}) { done = true }); assertTrue(waitUntil { done && service.busy.ending == null }); pump(100)
             assertEquals(listOf("Switching to me failed | $why"), notes.map { "${it.title} | ${it.content}" })
-        } finally { dir.setWritable(true) }
+        } finally { dir.takesWrites(true) }
         assertEquals("back once it can be", "null me", "${ReviewHosts.signedInHere(git, "github.com", "me")} ${AccountFile(git).login("github.com")}")
     }
 
@@ -2480,9 +2480,9 @@ class LostRaceTest : BasePlatformTestCase() {
         val left = try {
             Files.writeString(file, "{broken")
             val unread = inFinish { box, _ -> "'${box.text}' ${submitTwice()}" }
-            Files.writeString(file, good); dir.setWritable(false)
+            Files.writeString(file, good); dir.takesWrites(false)
             listOf(unread, submitTwice())
-        } finally { dir.setWritable(true); Files.writeString(file, good) }
+        } finally { dir.takesWrites(true); Files.writeString(file, good) }
         assertEquals("unreadable, then unwritable", listOf("'' posted=[] refused=2 open=true", "posted=[] refused=2 open=true"), left)
     }
 
@@ -2497,7 +2497,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     private val reviewFile get() = git.gitDir.resolve("review-lens/${target.key}.json")
     /** [body] while the review's own file can't be written, as on a full disk. */
-    private fun <T> unwritable(body: () -> T): T = reviewFile.parent.toFile().let { dir -> dir.setWritable(false); try { body() } finally { dir.setWritable(true) } }
+    private fun <T> unwritable(body: () -> T): T = reviewFile.parent.toFile().let { dir -> dir.takesWrites(false); try { body() } finally { dir.takesWrites(true) } }
     private fun drafts() = service.meta!!.drafts.orEmpty().map { it.body + if (it.posted) " posted" else "" }
     private fun saidNow() = notes.map { "${it.title}: ${it.content}${it.actions.map { a -> a.templateText }}" }.also { notes.clear() }
 
@@ -2567,8 +2567,8 @@ class LostRaceTest : BasePlatformTestCase() {
         assertFalse(second, "Posted on GitHub" in second)
         assertEquals("[one posted, two posted]", savedReview().drafts!!.map { it.body + if (it.posted) " posted" else "" }.toString())
         // the folder can't be written: Exit can't end the review either, which stays open knowing what went
-        startAgain(); start("three"); val dir = reviewFile.parent.toFile(); afterPost = { dir.setWritable(false) }
-        val stuck = try { finish() } finally { dir.setWritable(true); afterPost = {} }
+        startAgain(); start("three"); val dir = reviewFile.parent.toFile(); afterPost = { dir.takesWrites(false) }
+        val stuck = try { finish() } finally { dir.takesWrites(true); afterPost = {} }
         assertEquals("still on the review's branch", "review/${target.key}", runCli(git.root, "git", "branch", "--show-current"))
         assertTrue(stuck, stuck.startsWith("open=true") && "couldn't write this review's file. If these" in stuck)
         assertEquals("[one posted, two posted, three posted]", "${drafts()}")
@@ -3167,8 +3167,8 @@ class LostRaceTest : BasePlatformTestCase() {
             ReviewMeta.change(git, target.key) { it!!.copy(range = ScopeRange(git.revParse("main"), git.revParse("main"))) } // its file isn't in the scope
             service.onChanged(testRootDisposable) { after++ }
             // the load writes too, so the folder closes once it has: the redraw then finds the comment saved
-            val claim = hold(ReviewService.Ending.SWITCHING); service.reload(claim); dir.setWritable(false)
-            try { service.busy.release(claim); pump(300); "${boxField()} ${typed()} ${notes.count { "wasn't added" in it.title }}" } finally { dir.setWritable(true) }
+            val claim = hold(ReviewService.Ending.SWITCHING); service.reload(claim); dir.takesWrites(false)
+            try { service.busy.release(claim); pump(300); "${boxField()} ${typed()} ${notes.count { "wasn't added" in it.title }}" } finally { dir.takesWrites(true) }
         }
         assertEquals("null mine 0", seen); assertTrue("the listeners after it heard", after > 0)
     }

@@ -64,4 +64,17 @@ class LayersTest {
             code(file).flatMap { line -> Regex("""\b(?:com\.intellij|javax\.swing|java\.awt)\.[\w.]+""").findAll(line).map { it.value } }
                 .filter { name -> coreMayUse.none(name::startsWith) }.map { "${file.fileName}: $it" }
         })
+
+    /** Which system this is comes from IntelliJ's `OS` alone, and only as the default of an `os` parameter, so a test can ask for any (CONTRIBUTING.md). */
+    @Test
+    fun `the operating system is asked in one way, and passed in`() = assertEquals(emptyList<String>(),
+        (sources() + Files.walk(Path.of("src/test/kotlin")).use { s -> s.filter { it.toString().endsWith(".kt") && it.fileName.toString() != "LayersTest.kt" }.toList() }).flatMap { file ->
+            code(file).filter { line -> Regex("""os\.name|\bSystemInfo(Rt)?\b|File\.(separator|pathSeparator)""").containsMatchIn(line) || file.startsWith(root) && "OS.CURRENT" in line.replace("os: OS = OS.CURRENT", "") }
+                .map { "${file.fileName}: ${it.take(120)}" }
+        })
+
+    /** Keys are written as the user's own keymap and system have them (`keyHint`), never typed into a text. */
+    @Test
+    fun `no text names a Mac key`() = assertEquals(emptyList<String>(),
+        sources().flatMap { file -> code(file).map { it.substringBefore(" // ") }.filter { Regex("\"[^\"]*[⌥⌘⇧][^\"]*\"").containsMatchIn(it) }.map { "${file.fileName}: ${it.take(120)}" } })
 }

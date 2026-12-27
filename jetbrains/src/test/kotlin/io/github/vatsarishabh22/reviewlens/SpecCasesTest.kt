@@ -135,7 +135,7 @@ class SpecCasesTest(private val rule: String) {
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         fun rules(): List<String> = Files.walk(CASES).use { files ->
-            files.filter { it.toString().endsWith(".json") }.map { CASES.relativize(it).toString().removeSuffix(".json") }.sorted().toList()
+            files.filter { it.toString().endsWith(".json") }.map { CASES.relativize(it).toString().removeSuffix(".json").replace('\\', '/') }.sorted().toList()
         }
     }
 }

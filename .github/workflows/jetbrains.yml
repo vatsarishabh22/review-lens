@@ -73,7 +73,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew test --continue
         shell: bash
-      - if: failure()
+      - if: always() # a run that timed out is read from them too
         uses: actions/upload-artifact@v4
         with:
           name: windows-test-results
