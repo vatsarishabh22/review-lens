@@ -53,7 +53,7 @@ object GitHubKind : HostKind {
      * shell's: an IDE opened from the Dock lacks the profile's variables in its own).
      */
     internal fun ghConfigDir(on: Machine): Path {
-        fun folder(name: String) = on.variable(name)?.takeIf { it.isNotBlank() }?.let(on::path)
+        fun folder(name: String) = on.variable(name)?.takeIf { it.isNotBlank() }?.let(on.path)
         return folder("GH_CONFIG_DIR") ?: folder("XDG_CONFIG_HOME")?.resolve("gh")
             ?: folder("AppData")?.takeIf { on.os == OS.Windows }?.resolve("GitHub CLI") ?: on.path(on.home).resolve(".config/gh")
     }

@@ -38,7 +38,7 @@ object ReviewHosts {
         if (server == "gitlab.com") return null
         val url = git.originUrl() ?: return null
         urlUser(url)?.let { return GitAs(it, "the user in origin's URL") }
-        val ask = sshGreeting(url, git.machine.home, gitSsh(git.machine::variable) { runCatching { runCli(git.root, "git", "config", "core.sshCommand") }.getOrNull() }) ?: return null
+        val ask = sshGreeting(url, git.machine.home, gitSsh(git.machine.variable) { runCatching { runCli(git.root, "git", "config", "core.sshCommand") }.getOrNull() }) ?: return null
         val by = git.machine to ask
         return gitSays[by] ?: greeted(greet(git.root, ask))?.let { GitAs(it, "SSH key for ${remoteHost(url)?.name}") }?.also { gitSays[by] = it }
     }
@@ -55,7 +55,7 @@ object ReviewHosts {
      * counted from files alone. With one held, git is asked beside the list's own read, so the list waits less.
      */
     private fun firstOpen(git: GitClient, server: String): Lazy<FirstQuestion?>? {
-        val held = countable(server, held(git, server, null, null), git.machine::variable)
+        val held = countable(server, held(git, server, null, null), git.machine.variable)
         fun ask(says: GitAs?) = firstQuestion(server, held, says)
         if (held.isEmpty() || held.size == 1 && SignInApp.of(server) == null) return null // nothing to ask, whoever git is
         if (held.size > 1) return lazyOf(ask(gitAs(git, server)))

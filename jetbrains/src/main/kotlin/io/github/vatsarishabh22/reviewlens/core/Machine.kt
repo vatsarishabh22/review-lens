@@ -15,15 +15,11 @@ class Machine(
     val os: OS = OS.CURRENT,
     /** As its own commands write it: `/home/me` in WSL, where [path] says it as the IDE does. */
     val home: String = System.getProperty("user.home"),
-    private val environment: (String) -> String? = EnvironmentUtil::getValue,
-    private val here: (String) -> Path = Path::of,
+    /** An environment variable by its name, or null. */
+    val variable: (String) -> String? = EnvironmentUtil::getValue,
+    /** A folder or file as this computer names it, for the IDE to read. */
+    val path: (String) -> Path = Path::of,
 ) {
-    /** The environment variable [name], or null. */
-    fun variable(name: String): String? = environment(name)
-
-    /** A [folder] or file as this computer names it, for the IDE to read. */
-    fun path(folder: String): Path = here(folder)
-
     companion object {
         /** The IDE's own computer. */
         val LOCAL = Machine()

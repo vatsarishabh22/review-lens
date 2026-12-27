@@ -90,7 +90,7 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
    GitHub", with "Sign in again" (GitLab's page offers only Authorize, seen, so a GitLab code just runs out). The wait runs in the background and claims no review's busy state;
    only Cancel, a new sign-in on that card or the IDE closing stops it. A review starting, the list changing or the
    window closing leaves it going: once approved, the sign-in is kept, and said in a balloon when its window shows no card
-   for it (signed in, or "Couldn't sign in" whenever asking for the code or the token failed; a code that ran out or was cancelled on
+   for it (signed in, or "Couldn't sign in" whenever asking for the code or the token failed; a code that ran out, a sign-in you cancelled, or one cancelled on
    the host says nothing, nor does one that comes only after its card moved on: it was never shown, so nobody can approve it). A closed window's says nothing; its sign-in is heard by the other windows. The IDE closing is
    its final "can exit?" passed: an exit cancelled at its confirmation leaves the sign-in going.
 3. **The token.** Both hosts answer (GitHub every answer, refusals too, with a 200 and an `error`; GitLab with a 400; measured) with an access token and a refresh token: GitHub's lasts 8 h (`expires_in` 28800)
