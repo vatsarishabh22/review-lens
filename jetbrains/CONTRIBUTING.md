@@ -72,6 +72,11 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 
 Principles the code follows:
 - **One owner per concern.** A rule lives in one place, and everything else asks that owner.
+- **One way to ask the operating system.** IntelliJ's `OS`, only as a parameter's default (`os: OS = OS.CURRENT`), so a
+  test on any system can ask for another's answer. What the platform already does per system stays its own: running a
+  command (`runCli`), the login shell's environment (`EnvironmentUtil`), passwords (`PasswordSafe`), key names
+  (`keyHint`). A path of the IDE's meets git's in `GitClient.within` alone. `LayersTest` checks it; CI runs the tests on
+  Linux and Windows.
 - **An interface only where a second implementation is planned:** `ReviewHost`, `HostKind`, `HostDialect` (GitLab,
   0.2.0), `TokenSource` (gh's, glab's, Review Lens's own) and `ImpactLanguage` (one per language). Each layer
   imports only the layers below it, and only `ReviewHosts` imports a host's package; `LayersTest` fails otherwise.

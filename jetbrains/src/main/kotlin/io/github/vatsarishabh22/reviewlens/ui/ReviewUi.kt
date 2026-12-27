@@ -4,6 +4,7 @@ import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.fileTypes.PlainTextFileType
+import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.ui.AnimatedIcon
@@ -296,6 +297,12 @@ fun wrappingText(text: String, font: Font = JBFont.label()) = object : JBTextAre
     this.font = font
     alignmentX = Component.LEFT_ALIGNMENT
 }
+
+/** "⌥N" on a Mac, "Alt+N" elsewhere: the keys [action] has in the user's own keymap, as this system writes them; "" with none. */
+fun keysOf(action: String): String = KeymapUtil.getFirstKeyboardShortcutText(action)
+
+/** [keysOf] after a tooltip's words: " (⌥N)"; "" with none. */
+fun keyHint(action: String): String = keysOf(action).let { if (it.isEmpty()) "" else " ($it)" }
 
 fun vgap(height: Int): JComponent = Box.createVerticalStrut(JBUI.scale(height)) as JComponent
 

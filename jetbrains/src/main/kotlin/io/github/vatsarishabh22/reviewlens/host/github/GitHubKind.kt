@@ -2,6 +2,7 @@ package io.github.vatsarishabh22.reviewlens.host.github
 
 import com.google.gson.JsonObject
 import com.intellij.util.EnvironmentUtil
+import com.intellij.util.system.OS
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.signin.Lender
 import io.github.vatsarishabh22.reviewlens.host.signin.OwnAccount
@@ -53,10 +54,10 @@ object GitHubKind : HostKind {
      * `%AppData%/GitHub CLI` on Windows, else `~/.config/gh`, read from the environment gh itself is run with (the login
      * shell's: an IDE opened from the Dock lacks the profile's variables in its own).
      */
-    internal fun ghConfigDir(env: (String) -> String? = EnvironmentUtil::getValue, windows: Boolean = System.getProperty("os.name").startsWith("Windows")): Path {
+    internal fun ghConfigDir(env: (String) -> String? = EnvironmentUtil::getValue, os: OS = OS.CURRENT): Path {
         env("GH_CONFIG_DIR")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it) }
         env("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it, "gh") }
-        if (windows) env("AppData")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it, "GitHub CLI") }
+        if (os == OS.Windows) env("AppData")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it, "GitHub CLI") }
         return Paths.get(System.getProperty("user.home"), ".config", "gh")
     }
 

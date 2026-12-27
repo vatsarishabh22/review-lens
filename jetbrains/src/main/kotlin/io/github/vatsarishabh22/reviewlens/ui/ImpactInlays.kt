@@ -184,7 +184,7 @@ class ImpactInlays(private val project: Project) : Disposable {
         val head = JPanel(BorderLayout()).apply {
             isOpaque = true; background = ReviewColors.surface; border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(ReviewColors.line), JBUI.Borders.empty(5, 12))
             add(titleText("Outside this ${ReviewService.of(project).meta?.target?.called ?: ReviewUnit.PR.short}", " · ${list.count { it.key in ticked }} of ${list.size} checked", JBFont.small()).apply { isOpaque = false }, BorderLayout.WEST)
-            add(mutedLabel("⌥I next place"), BorderLayout.EAST)
+            add(mutedLabel("${keysOf("ReviewLens.NextPlace")} next place".trim()), BorderLayout.EAST)
         }
         val parts = mutableListOf<JComponent>(head)
         for ((label, group) in listOf("Code" to uses.code, "Tests" to uses.tests)) {

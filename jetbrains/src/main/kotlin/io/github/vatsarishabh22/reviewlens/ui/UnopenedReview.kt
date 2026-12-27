@@ -9,6 +9,7 @@ import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.services.*
 import java.nio.file.Path
 import javax.swing.JComponent
+import kotlin.io.path.invariantSeparatorsPathString
 
 /** A review the checkout is on that couldn't be opened (spec/README.md, Exit): its balloon, and what the panel shows until you exit it. */
 fun sayUnopened(project: Project, u: Unopened) {
@@ -36,4 +37,4 @@ private fun why(u: Unopened) = "${u.why}."
 private fun name(u: Unopened) = u.review.target.run { ref ?: label }
 
 /** [file] from the checkout's folder, whole when it is elsewhere (a worktree's). */
-private fun shown(git: GitClient, file: Path) = if (file.startsWith(git.root)) git.root.relativize(file) else file
+private fun shown(git: GitClient, file: Path) = git.within(file.invariantSeparatorsPathString) ?: file.toString()

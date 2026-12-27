@@ -10,7 +10,7 @@ import com.intellij.credentialStore.generateServiceName
 import com.intellij.ide.passwordSafe.PasswordSafe
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.util.SystemInfo
+import com.intellij.util.system.OS
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import io.github.vatsarishabh22.reviewlens.core.readIfThere
 import io.github.vatsarishabh22.reviewlens.core.writeWhole
@@ -34,7 +34,7 @@ interface Vault {
  * saves in the background, in order, and gives it back to the next read (measured; its password file the same).
  */
 class BoundedVault(
-    private val vault: Vault, private val timeoutMs: Long = 10_000,
+    private val vault: Vault, private val timeoutMs: Long = 10_000, private val os: OS = OS.CURRENT,
     private val run: (Runnable) -> Unit = { com.intellij.util.concurrency.AppExecutorUtil.getAppExecutorService().execute(it) },
 ) : Vault {
     private val calls = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<String?>>()
@@ -56,7 +56,7 @@ class BoundedVault(
         return try {
             (running ?: mine).get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (e: java.util.concurrent.TimeoutException) {
-            throw CliException("Your keychain hasn't answered. If a password window is open, enter your ${if (SystemInfo.isMac) "Mac password there and choose Always Allow if it's offered" else "password there"}, then refresh", timedOut = true)
+            throw CliException("Your keychain hasn't answered. If a password window is open, enter your ${if (os == OS.macOS) "Mac password there and choose Always Allow if it's offered" else "password there"}, then refresh", timedOut = true)
         } catch (e: java.util.concurrent.ExecutionException) {
             throw e.cause ?: e
         }
@@ -65,13 +65,13 @@ class BoundedVault(
 
 /**
  * The IDE's password store (the OS keychain, or the IDE's own encrypted file, as the user set it); [store] is a fake in a test.
- * [certain]: an entry with no password, which is never stored here, is the keychain refusing (Deny, or left locked). Only on a
- * Mac: on Linux the IDE answers a lookup that found nothing, slowly, the same way; Windows has no keychain to refuse.
+ * On a Mac ([os]) an entry with no password, which is never stored here, is the keychain refusing (Deny, or left locked). Only
+ * there: on Linux the IDE answers a lookup that found nothing, slowly, the same way; Windows has no keychain to refuse.
  * A refusal is kept here just over a minute from the first one and not read again meanwhile: the IDE keeps its own a minute
  * from the last read (measured), so a list refreshed or files ticked more often would never be asked again.
  */
 class IdeVault(
-    private val store: () -> CredentialStore = { PasswordSafe.instance }, private val certain: Boolean = SystemInfo.isMac,
+    private val store: () -> CredentialStore = { PasswordSafe.instance }, private val os: OS = OS.CURRENT,
     private val now: () -> Long = System::nanoTime,
 ) : Vault {
     private val refusedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -80,7 +80,7 @@ class IdeVault(
         if (refusedAt[key]?.let { now() - it < 61_000_000_000 } != true) {
             val entry = store().get(at(key)) ?: return null
             entry.getPasswordAsString()?.let { return it }
-            if (!certain) return null
+            if (os != OS.macOS) return null
             refusedAt[key] = now()
         }
         throw CliException("Your Mac's keychain is locked, or access was denied, so Review Lens can't read your sign-in. Wait a minute, then refresh, and enter your Mac password if it asks")

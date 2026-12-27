@@ -388,8 +388,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     }
 
     fun relativePath(file: VirtualFile): String? {
-        val base = git?.root?.toString() ?: return null
-        return file.path.takeIf { it.startsWith("$base/") }?.removePrefix("$base/")
+        return git?.within(file.path)
     }
 
     fun changeFor(file: VirtualFile): FileChange? = relativePath(file)?.let { path -> changes.find { it.path == path } }
