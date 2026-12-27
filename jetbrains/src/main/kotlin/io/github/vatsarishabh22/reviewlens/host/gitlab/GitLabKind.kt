@@ -42,10 +42,14 @@ object GitLabKind : HostKind {
      * Review Lens's own account on [server] (gitlab.com), else glab's, on origin's project; no token: the branch list, with
      * the sign-in card where Review Lens signs in itself, else glab's words.
      */
-    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?): Pick =
+    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick =
         // a list compares glab's account itself, with its words, so only a review's pick checks the first token; a token
         // renewed after a 401 is checked for every pick, a list's included, as a review goes on with the list's pick
-        listPick(connect(git, server, remembered, { ownAccount(server, remembered = remembered) }, cliFor(server, remembered, list), cliFor(server, remembered, false)), list)
+        clis(server, remembered, list).let { (cli, checked) -> listPick(connect(git, server, remembered, { ownAccount(server, remembered = remembered) }, cli, checked, via), list) }
+
+    /** glab's token as a pick asks it, and checked: one and the same for a review, so it is asked once and never taken unchecked. */
+    internal fun clis(server: String, remembered: String?, list: Boolean): Pair<(String?) -> GlabToken, (String?) -> GlabToken> =
+        cliFor(server, remembered, false).let { checked -> (if (list) cliFor(server, remembered, true) else checked) to checked }
 
     /** glab's token by the login asked: one standing in for an ended own account (not remembered) is checked first, as no list read compares it. */
     internal fun cliFor(server: String, remembered: String?, list: Boolean): (String?) -> GlabToken = { login -> glab(server, login, list && login == remembered) }
@@ -60,8 +64,8 @@ object GitLabKind : HostKind {
      * [connect] as the account [chooseAccount] picks from Review Lens's own ([ownRead]) and glab's ([cli]): glab holds one,
      * so whose it is the list's read says, except with our own store unread ([checked]: another's would show as signed out).
      */
-    internal fun connect(git: GitClient, server: String, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource, checked: (String?) -> TokenSource = cli): Pick =
-        chooseAccount(server, remembered, ownRead, Lender("glab", cli, checked, ::noTokenWhy, "Sign in to GitLab with glab auth login")) { token, tokens, found ->
+    internal fun connect(git: GitClient, server: String, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource, checked: (String?) -> TokenSource = cli, via: String? = null): Pick =
+        chooseAccount(server, remembered, ownRead, Lender("glab", cli, checked, ::noTokenWhy, "Sign in to GitLab with glab auth login"), via) { token, tokens, found ->
             val project = git.originUrl()?.let(::remotePath) ?: return@chooseAccount Pick(null)
             found.copy(host = GitLabClient(GitLabApi(server, token, tokens = tokens), project))
         }

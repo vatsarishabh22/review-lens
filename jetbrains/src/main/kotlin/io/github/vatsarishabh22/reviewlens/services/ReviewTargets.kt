@@ -17,6 +17,8 @@ data class Listing(
     val stacks: List<List<ListedTarget>> = emptyList(), val stackKeys: Map<Int, String> = emptyMap(),
     /** Why the host listed nothing, when the user can act on it ("Update gh …"). */
     val why: String? = null,
+    /** Said once above the card ([Pick.notice]). */
+    val notice: String? = null,
     /** What the header's switch offers, and [listed], the repository shown (spec/README.md, Forks). */
     val switch: Switch = Switch(), val listed: String? = null,
     /** The host that listed these PRs: what follows from the list (counts, changed since) asks it, never a newer pick. */
@@ -33,6 +35,8 @@ data class Listing(
     val held: List<HeldAccount> = emptyList(),
     /** Who "Reviewing as" names, decided where the read's outcome is known ([Pick.inUse]); null hides the row. */
     val inUse: InUse? = null,
+    /** Whom you signed out as in this repository: the card says so and offers the way back (spec/gitlab.md, step 5). */
+    val signedOut: String? = null,
 ) {
     /**
      * The row above the list: none while the card offers a sign-in (the prototype's list draws one or the other), nor with
@@ -40,27 +44,24 @@ data class Listing(
      */
     val row: InUse? get() = inUse.takeIf { signIn == null && host != null }
 
-    /** Whether the card offers signing in as [login]: the repository's account isn't signed in (after a Sign out, it is forgotten here). */
-    fun cardFor(login: String): Boolean = signIn != null && (account ?: remembered).equals(login, ignoreCase = true)
-
     /** Whether this list knows [login] works here: listed as it (true), or its card shows (false); null when it can't say. */
-    fun worksAs(login: String): Boolean? = if (cardFor(login)) false else true.takeIf { row?.let { it.signedIn && it.login.equals(login, ignoreCase = true) } == true }
-
-    /** The tool whose own sign-in of [login] this list was read through, so it goes on after Review Lens's Sign out; null otherwise. */
-    fun goesOnAs(login: String): String? = row?.takeIf { it.signedIn && it.cli != null && it.login.equals(login, ignoreCase = true) }?.cli
+    fun worksAs(login: String): Boolean? = if (signIn != null && inUse?.login.equals(login, ignoreCase = true)) false else true.takeIf { row?.let { it.signedIn && it.login.equals(login, ignoreCase = true) } == true }
 
     /**
      * Why this list, read as [login] for the switch (spec/gitlab.md, Signing in, step 7), can't make [login] the
-     * checkout's account, in the host's own words where it gave some; null when it listed the repository as [login].
+     * checkout's account, in the host's own words where it gave some, through a tool's [via] naming the tool; null when it listed the repository as [login].
      */
-    fun refusal(login: String): String? = when {
-        host == null -> why ?: "$login isn't signed in to ${signIn ?: hostName}"
+    fun refusal(login: String, via: String? = null): String? = when {
+        host == null -> why ?: tool(via, login) ?: notice ?: "$login isn't signed in to ${signIn ?: hostName}"
         // read as another account (glab holds one): named, also where the card stands in for the words
         branchesOnly -> why ?: viewer?.takeUnless { it.equals(login, ignoreCase = true) }?.let { "$hostName read ${listed ?: "this repository"} as $it, not $login" }
-            ?: "$hostName didn't list ${repository ?: listed ?: "this repository"} as $login"
+            ?: tool(via, login) ?: "$hostName didn't list ${repository ?: listed ?: "this repository"} as $login"
         !viewer.equals(login, ignoreCase = true) -> "$hostName read $listed as ${viewer ?: "no account"}, not $login"
         else -> null
     }
+
+    /** A tool's sign-in of [login], picked by name in the menu ([via]), that gave no token the host takes: the card would show. */
+    private fun tool(via: String?, login: String): String? = via?.takeIf { signIn != null && it != HeldAccount.OWN }?.let { "$it has no working sign-in for $login" }
 
     /** Each listed review's head on the host now, by its key: the switch's carry reads them ([ReviewMeta.carryAll]). */
     val heads: Map<String, String> get() = targets.mapNotNull { t -> t.pr?.let { t.target.key to it.headSha } }.toMap()
@@ -71,23 +72,23 @@ class ReviewTargets(
     private val git: GitClient,
     /** The list's pick, whole ([ReviewHosts.forList]). */
     private val pick: () -> Pick = { ReviewHosts.forList(git) },
-    /** Remembers the server and account a list was first read as ([ReviewHosts.remember]). */
-    private val remember: (String, String) -> Unit = { server, login -> ReviewHosts.remember(git, server, login) },
+    /** Remembers the server, the account a list was first read as, and through which sign-in ([ReviewHosts.remember]). */
+    private val remember: (String, String, String) -> Unit = { server, login, via -> ReviewHosts.remember(git, server, login, via) },
     /** The accounts a server can be reviewed as ([ReviewHosts.held]). */
     private val held: (String, String?, String?) -> List<HeldAccount> = ReviewHosts::held,
 ) {
 
     /**
-     * Lists from one pick, so the host, fork and reason shown are one load's. A list refused on Review Lens's own account is
-     * loaded once more from a new pick, which knows whether the pair is gone (the card names the account), was renewed
+     * Lists from one pick, so the host, fork and reason shown are one load's. A list refused on Review Lens's own account, or
+     * on a tool's sign-in of one Review Lens holds too, is loaded once more from a new pick, which knows whether the pair is gone (the card names the account), was renewed
      * meanwhile (it lists), or is kept and still refused (the reason, no card); the listing is the second load's whole.
      */
     fun list(): Listing {
         val first = load(pick())
-        return if (first.refusedOwn) load(pick()).listing else first.listing
+        return if (first.again) load(pick()).listing else first.listing
     }
 
-    private class Load(val listing: Listing, val refusedOwn: Boolean)
+    private class Load(val listing: Listing, val again: Boolean)
 
     private fun load(picked: Pick): Load {
         // picked again on every load, so signing in or out shows; no host signed in for origin, or no answer: branches stand in
@@ -101,13 +102,15 @@ class ReviewTargets(
             val card = signInOffered(picked, failure)
             // no answer says nothing of the account: the row names the one the pick took, through its tool
             val all = (host?.server ?: card)?.let { held(it, null, null) }.orEmpty()
-            // the card says why branches stand in; a reason it doesn't carry (a pick's own, an old gh) still shows
-            return Load(Listing(branches(), branchesOnly = true, host?.name ?: ReviewHosts.nameOf(null), why = picked.why ?: failure?.message.takeIf { card == null },
+            // the card says why branches stand in; a reason it doesn't carry still shows: the host's own, else the pick's (an
+            // old gh, a keychain that didn't answer: why no other sign-in took over from a refused token)
+            val said = failure?.message.takeIf { card == null }
+            return Load(Listing(branches(), branchesOnly = true, host?.name ?: ReviewHosts.nameOf(null), why = said?.takeUnless { failure?.refused == true } ?: picked.why ?: said, notice = picked.notice.takeIf { card != null },
                 switch = picked.switch, listed = host?.repository, host = host, unit = picked.unit, signIn = card, account = picked.account, remembered = picked.remembered,
                 repository = host?.repository ?: git.originUrl()?.let(::remotePath), held = all,
                 // a refused token (401) is signed out, as the card says; no answer says nothing of the account
-                inUse = picked.inUse(all, signedIn = failure?.refused != true)),
-                refusedOwn = failure?.refused == true && picked.account != null)
+                inUse = picked.inUse(all, signedIn = failure?.refused != true), signedOut = picked.signedOut),
+                again = failure?.refused == true && (picked.account != null || all.any { it.login.equals(picked.remembered, ignoreCase = true) && HeldAccount.OWN in it.from }))
         }
         // a list read as another account than the remembered one (glab holds one) lists nothing as it; one naming nobody is said
         val remembered = picked.remembered
@@ -120,11 +123,11 @@ class ReviewTargets(
                 else -> null
             }
             return Load(Listing(branches(), branchesOnly = true, host.name, why = why, switch = picked.switch, listed = host.repository, host = host, unit = picked.unit,
-                signIn = card, account = picked.account, viewer = read.viewer, cli = picked.cli, remembered = remembered, repository = host.repository, held = all,
+                signIn = card, account = picked.account, viewer = read.viewer, cli = picked.cli, remembered = remembered, repository = host.repository, held = all, notice = picked.notice.takeIf { card != null },
                 // the remembered account isn't signed in where the read named another; a read naming nobody says nothing of it
-                inUse = picked.inUse(all, signedIn = read.viewer == null)), refusedOwn = false)
+                inUse = picked.inUse(all, signedIn = read.viewer == null)), again = false)
         }
-        if (remembered == null) read.viewer?.let { remember(host.server, it) }
+        read.viewer?.let { remember(host.server, it, picked.via) }
         // what this list sees is written down, so a parent pushed to before the next list is said to have moved, not guessed
         val parents = StackStore(git).observe(prs, host.repository)
         val repo = listedRepo(git.originUrl(), host.repository)
@@ -135,7 +138,7 @@ class ReviewTargets(
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }
         val all = held(host.server, read.viewer, picked.cli)
         return Load(Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host, unit = picked.unit, account = picked.account,
-            viewer = read.viewer, cli = picked.cli, remembered = remembered, held = all, inUse = picked.inUse(all, viewer = read.viewer)), refusedOwn = false)
+            viewer = read.viewer, cli = picked.cli, remembered = remembered, held = all, inUse = picked.inUse(all, viewer = read.viewer)), again = false)
     }
 
     /**

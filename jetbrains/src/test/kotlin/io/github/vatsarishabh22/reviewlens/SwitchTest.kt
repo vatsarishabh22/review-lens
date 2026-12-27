@@ -67,63 +67,69 @@ class SwitchTest {
         val gh = listOf(HeldAccount("Example-Login", listOf("gh")), HeldAccount("other", listOf("gh")))
         assertEquals(listOf(
             HeldAccount("example-login", listOf("Review Lens", "gh")), HeldAccount("other", listOf("gh")),
-        ), ReviewHosts.heldOf("example-login", gh, "other", "gh"))
-        assertEquals(listOf(HeldAccount("glabber", listOf("glab"))), ReviewHosts.heldOf(null, emptyList(), "glabber", "glab"))
-        assertEquals("a viewer read through Review Lens's own adds no row of its own", listOf(HeldAccount("me", listOf("Review Lens"))), ReviewHosts.heldOf("me", emptyList(), "me", null))
-        assertEquals(emptyList<HeldAccount>(), ReviewHosts.heldOf(null, emptyList(), null, null))
+        ), ReviewHosts.heldOf(listOf("example-login"), gh, "other", "gh"))
+        assertEquals(listOf(HeldAccount("glabber", listOf("glab"))), ReviewHosts.heldOf(emptyList(), emptyList(), "glabber", "glab"))
+        assertEquals("a viewer read through Review Lens's own adds no row of its own", listOf(HeldAccount("me", listOf("Review Lens"))), ReviewHosts.heldOf(listOf("me"), emptyList(), "me", null))
+        assertEquals("two of Review Lens's own", listOf("alex", "octo"), ReviewHosts.heldOf(listOf("alex", "octo"), emptyList(), null, null).map { it.login })
+        assertEquals(emptyList<HeldAccount>(), ReviewHosts.heldOf(emptyList(), emptyList(), null, null))
     }
 
     @Test
-    fun `the menu's rows are one line each, the account in use ticked first, then the sign-out line`() {
+    fun `the menu's rows are one line each, one per sign-in, the one in use ticked first, then Sign out`() {
         fun rows(now: InUse) = AccountRow.menuItems(now).map { "${it.text}${if (it.enabled) "" else " [off]"}" }
         val held = listOf(HeldAccount("other", listOf("gh")), HeldAccount("me", listOf("Review Lens", "gh")))
         assertEquals(listOf(
-            "<html>✓&nbsp;<b>me</b>&nbsp;&nbsp;<small>from Review Lens and gh</small></html>",
+            "<html>✓&nbsp;<b>me</b>&nbsp;&nbsp;<small>from Review Lens</small></html>",
             "<html>&nbsp;&nbsp;&nbsp;<b>other</b>&nbsp;&nbsp;<small>from gh</small></html>",
-            "Sign out of Review Lens as me · in every repository; gh's me stays",
+            "<html>&nbsp;&nbsp;&nbsp;<b>me</b>&nbsp;&nbsp;<small>from gh</small></html>",
+            "Sign out of this repository",
         ), rows(InUse("github.com", "me", null, held)))
         assertEquals("the account in use is listed even when nothing else held it", listOf(
             "<html>✓&nbsp;<b>glabber</b>&nbsp;&nbsp;<small>from glab</small></html>",
-            "glabber is glab's sign-in: sign out with glab auth logout [off]",
+            "Sign out of this repository",
         ), rows(InUse("gitlab.com", "glabber", "glab", emptyList())))
+        // a pick says the account and which sign-in of it
+        assertEquals(listOf("me Review Lens", "other gh", "me gh"), AccountRow.menuItems(InUse("github.com", "me", null, held)).filter { it.use != null }.map { "${it.use} ${it.via}" })
     }
 
     @Test
-    fun `an account in use not signed in is signed out only where the review lost it, with the way out, and no sign-out line but its own, in every combination`() {
+    fun `an account in use not signed in is signed out only where the review lost it, with the way out in Sign out's place, in every combination`() {
         // the review lost it: signing in is for the list, so the menu exits; anywhere else it is only said
         val z = HeldAccount("z", listOf("gh")); fun own(login: String) = HeldAccount(login, listOf("Review Lens"))
         fun lost(vararg held: HeldAccount) = InUse("gitlab.com", "x", null, held.toList(), false).let { u -> AccountRow.menuItems(u, lost = true, signOutWaits = "exit this review first").joinToString(" / ") { MenuText.plain(it.text) + (if (it.enabled) "" else " [off]") + if (it.exit) " [exit]" else "" } + " | " + AccountRow.menuNote(u, true, true) }
         assertEquals(listOf("✓ x · signed out [off] / Exit and sign in as x [exit] | Keep reviewing. Nothing is sent until you sign in.",
             "✓ x · signed out [off] / z from gh / Exit and sign in as x [exit] | Switching keeps this review: files viewed at today's version go with the new account, and drafts post as it",
-            "✓ x · signed out in this review [off] / Exit and continue as x [exit] / Sign out of Review Lens as x · exit this review first [off] | x is signed in again, but this review started before that. Exit to continue.",
+            "✓ x · signed out in this review [off] / Exit and continue as x [exit] | x is signed in again, but this review started before that. Exit to continue.",
             "✓ x · signed out [off] / Exit and sign in as x [exit] | Keep reviewing. Nothing is sent until you sign in.").joinToString("\n"),
             listOf(lost(), lost(z), lost(own("X")), lost(HeldAccount("x", listOf("gh")))).joinToString("\n"))
+        assertEquals("the sign-in that couldn't be asked is one line, the account's other one still offered", listOf("✓ x couldn't check / x from Review Lens / Sign out of this repository", "✓ x couldn't check / x from gh / Sign out of this repository"),
+            listOf("gh", null).map { cli -> AccountRow.menuItems(InUse("github.com", "x", cli, listOf(HeldAccount("x", listOf("Review Lens", "gh"))), false, unanswered = true)).joinToString(" / ") { MenuText.plain(it.text) } })
         assertEquals("no note outside a review", null, AccountRow.menuNote(InUse("gitlab.com", "x", null, emptyList()), false, false))
         val table = listOf(true, false).flatMap { signedIn -> listOf(true, false).flatMap { holds -> listOf(null, "gh", "glab").map { cli ->
             val held = (if (holds) listOf(HeldAccount("x", listOf("gh"))) else emptyList()) + HeldAccount("z", listOf("glab"))
             "signedIn=$signedIn holds=$holds cli=$cli | " + AccountRow.menuItems(InUse("gitlab.com", "x", cli, held, signedIn)).joinToString(" / ") { MenuText.plain(it.text) + if (it.enabled) "" else " [off]" }
         } } }
         assertEquals(listOf(
-            "signedIn=true holds=true cli=null | ✓ x from gh / z from glab / Sign out of Review Lens as x · in every repository; gh's x stays",
-            "signedIn=true holds=true cli=gh | ✓ x from gh / z from glab / x is gh's sign-in: sign out with gh auth logout [off]",
-            "signedIn=true holds=true cli=glab | ✓ x from gh / z from glab / x is glab's sign-in: sign out with glab auth logout [off]",
-            "signedIn=true holds=false cli=null | ✓ x from Review Lens / z from glab / Sign out of Review Lens as x · in every repository",
-            "signedIn=true holds=false cli=gh | ✓ x from gh / z from glab / x is gh's sign-in: sign out with gh auth logout [off]",
-            "signedIn=true holds=false cli=glab | ✓ x from glab / z from glab / x is glab's sign-in: sign out with glab auth logout [off]",
-            "signedIn=false holds=true cli=null | ✓ x not signed in / z from glab",
-            "signedIn=false holds=true cli=gh | ✓ x not signed in / z from glab",
-            "signedIn=false holds=true cli=glab | ✓ x not signed in / z from glab",
-            "signedIn=false holds=false cli=null | ✓ x not signed in / z from glab",
-            "signedIn=false holds=false cli=gh | ✓ x not signed in / z from glab",
-            "signedIn=false holds=false cli=glab | ✓ x not signed in / z from glab",
+            "signedIn=true holds=true cli=null | ✓ x from Review Lens / x from gh / z from glab / Sign out of this repository",
+            "signedIn=true holds=true cli=gh | ✓ x from gh / z from glab / Sign out of this repository",
+            "signedIn=true holds=true cli=glab | ✓ x from glab / x from gh / z from glab / Sign out of this repository",
+            "signedIn=true holds=false cli=null | ✓ x from Review Lens / z from glab / Sign out of this repository",
+            "signedIn=true holds=false cli=gh | ✓ x from gh / z from glab / Sign out of this repository",
+            "signedIn=true holds=false cli=glab | ✓ x from glab / z from glab / Sign out of this repository",
+            "signedIn=false holds=true cli=null | ✓ x not signed in / x from gh / z from glab / Sign out of this repository",
+            "signedIn=false holds=true cli=gh | ✓ x not signed in / z from glab / Sign out of this repository",
+            "signedIn=false holds=true cli=glab | ✓ x not signed in / x from gh / z from glab / Sign out of this repository",
+            "signedIn=false holds=false cli=null | ✓ x not signed in / z from glab / Sign out of this repository",
+            "signedIn=false holds=false cli=gh | ✓ x not signed in / z from glab / Sign out of this repository",
+            "signedIn=false holds=false cli=glab | ✓ x not signed in / z from glab / Sign out of this repository",
         ).joinToString("\n"), table.joinToString("\n"))
     }
 
     @Test
     fun `a sign-in that came back as another account is still told as that account's, while the card asks about the one wanted`() {
         val heard = mutableListOf<String>()
-        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, l, _ -> heard += "signed in $l" }, { _, _ -> }, {}, { s, l -> heard += "stored $s $l" }, onFailed = { _, _ -> })
-        card.offer("github.com", null, ReviewUnit.PR, remembered = "alice", repository = "you/shop")
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, l, _ -> heard += "signed in $l" }, {}, { s, l -> heard += "stored $s $l" }, onFailed = { _, _ -> })
+        card.offer("github.com", "alice", ReviewUnit.PR, repository = "you/shop")
         val end = SignInEnd.SignedIn("bob")
         card.javaClass.getDeclaredMethod("signedIn", end.javaClass).apply { isAccessible = true }.invoke(card, end)
         // bob's pair was stored: the other windows' reviews going as bob hear it; this card stays on "You signed in as bob, not alice"
@@ -132,23 +138,23 @@ class SwitchTest {
 
     @Test
     fun `the lost-account card names the repository listed now, without starting over`() {
-        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, onFailed = { _, _ -> })
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, {}, { _, _ -> }, onFailed = { _, _ -> })
         fun words(c: java.awt.Component): List<String> = when (c) {
             is javax.swing.text.JTextComponent -> listOf(c.text)
             is javax.swing.JLabel -> listOf(c.text)
             is java.awt.Container -> c.components.flatMap(::words)
             else -> emptyList()
         }
-        card.offer("github.com", null, ReviewUnit.PR, remembered = "alice", repository = "you/shop")
+        card.offer("github.com", "alice", ReviewUnit.PR, repository = "you/shop")
         assertEquals(true, words(card).any { "you/shop" in it })
-        card.offer("github.com", null, ReviewUnit.PR, remembered = "alice", repository = "acme/shop")
+        card.offer("github.com", "alice", ReviewUnit.PR, repository = "acme/shop")
         assertEquals(listOf(true, false), listOf(words(card).any { "acme/shop" in it }, words(card).any { "you/shop" in it }))
     }
 
     @Test
     fun `a card's two buttons share a line where they fit, and wrap whole where they don't`() {
         fun button() = javax.swing.JButton("b").apply { preferredSize = java.awt.Dimension(150, 28) }
-        val row = io.github.vatsarishabh22.reviewlens.ui.SignInCard.buttons(button(), null, button())
+        val row = io.github.vatsarishabh22.reviewlens.ui.SignInCard.buttons(button(), button())
         val card = javax.swing.JPanel(java.awt.BorderLayout()).apply { add(row, java.awt.BorderLayout.NORTH) }
         fun layAll(c: java.awt.Container) { c.doLayout(); c.components.filterIsInstance<java.awt.Container>().forEach(::layAll) }
         // the panel dragged narrower, then wide again: the second line is given its height, so no button is cut
@@ -162,7 +168,7 @@ class SwitchTest {
 
     @Test
     fun `the row names the account in use, says when it switches, and hides with none`() {
-        val row = AccountRow({ _, _ -> }, {}, {}, { false }, { _, _ -> null }) { false }
+        val row = AccountRow({ _, _ -> }, { _, _ -> }, {}, { false }, { null }) { false }
         row.show(InUse("github.com", "me", null, emptyList()))
         assertEquals(listOf(true, "Reviewing as me"), listOf(row.isVisible, row.accessibleContext.accessibleName))
         assertEquals("me", row.login)
@@ -210,7 +216,7 @@ class SwitchTest {
     }
 
     /** The switch's list read as [login], from [pick] (made as [login]): writes and remembers nothing. */
-    private fun listedAs(pick: Pick, git: GitClient = checkout()) = ReviewTargets(git, { pick }, remember = { _, _ -> error("a switch's list never remembers") }, held = { _, _, _ -> emptyList() }).list()
+    private fun listedAs(pick: Pick, git: GitClient = checkout()) = ReviewTargets(git, { pick }, remember = { _, _, _ -> }, held = { _, _, _ -> emptyList() }).list()
 
     @Test
     fun `an account takes over only when the list read as it lists the repository as it, else the host's words say why`() {
@@ -239,11 +245,11 @@ class SwitchTest {
     }
 
     @Test
-    fun `the row names who the list's outcome says, and offers Sign out only for Review Lens's own, in every combination`() {
+    fun `the row names who the list's outcome says, and offers Sign out whatever the sign-in, in every combination`() {
         val git = checkout()
         // the real merge of who holds what: gh holds alice on this server (hosts.yml); glab's account is the one its read named
-        fun listed(pick: Pick, read: ReviewHost) = ReviewTargets(git, { pick.copy(host = read) }, remember = { _, _ -> },
-            held = { _, viewer, cli -> ReviewHosts.heldOf(pick.account, if (pick.cli == "gh") listOf(HeldAccount("alice", listOf("gh"))) else emptyList(), viewer, cli) }).list()
+        fun listed(pick: Pick, read: ReviewHost) = ReviewTargets(git, { pick.copy(host = read) }, remember = { _, _, _ -> },
+            held = { _, viewer, cli -> ReviewHosts.heldOf(listOfNotNull(pick.account), if (pick.cli == "gh") listOf(HeldAccount("alice", listOf("gh"))) else emptyList(), viewer, cli) }).list()
         val picks = listOf(
             "own me" to Pick(null, account = "me", remembered = "me"),
             "gh, none remembered" to Pick(null, cli = "gh"),
@@ -258,22 +264,22 @@ class SwitchTest {
             "$p, $r -> $row"
         } }
         assertEquals(listOf(
-            "own me, read as itself -> me | ✓ me from Review Lens / Sign out of Review Lens as me · in every repository",
-            "own me, read as bob -> me (not signed in) | ✓ me not signed in / Sign out of Review Lens as me · in every repository",
-            "own me, read names nobody -> me | ✓ me from Review Lens / Sign out of Review Lens as me · in every repository",
-            "own me, offline -> me | ✓ me from Review Lens / Sign out of Review Lens as me · in every repository",
-            "gh, none remembered, read as itself -> alice | ✓ alice from gh / alice is gh's sign-in: sign out with gh auth logout [off]",
-            "gh, none remembered, read as bob -> bob | ✓ bob from gh / alice from gh / bob is gh's sign-in: sign out with gh auth logout [off]",
+            "own me, read as itself -> me | ✓ me from Review Lens / Sign out of this repository",
+            "own me, read as bob -> me (not signed in) | ✓ me not signed in / Sign out of this repository",
+            "own me, read names nobody -> me | ✓ me from Review Lens / Sign out of this repository",
+            "own me, offline -> me | ✓ me from Review Lens / Sign out of this repository",
+            "gh, none remembered, read as itself -> alice | ✓ alice from gh / Sign out of this repository",
+            "gh, none remembered, read as bob -> bob | ✓ bob from gh / alice from gh / Sign out of this repository",
             "gh, none remembered, read names nobody -> no row",
             "gh, none remembered, offline -> no row",
-            "gh as alice, read as itself -> alice | ✓ alice from gh / alice is gh's sign-in: sign out with gh auth logout [off]",
-            "gh as alice, read as bob -> alice (not signed in) | ✓ alice not signed in / bob from gh",
-            "gh as alice, read names nobody -> alice | ✓ alice from gh / alice is gh's sign-in: sign out with gh auth logout [off]",
-            "gh as alice, offline -> alice | ✓ alice from gh / alice is gh's sign-in: sign out with gh auth logout [off]",
-            "glab as alice, unchecked, read as itself -> alice | ✓ alice from glab / alice is glab's sign-in: sign out with glab auth logout [off]",
-            "glab as alice, unchecked, read as bob -> alice (not signed in) | ✓ alice not signed in / bob from glab",
-            "glab as alice, unchecked, read names nobody -> alice | ✓ alice from glab / alice is glab's sign-in: sign out with glab auth logout [off]",
-            "glab as alice, unchecked, offline -> alice | ✓ alice from glab / alice is glab's sign-in: sign out with glab auth logout [off]",
+            "gh as alice, read as itself -> alice | ✓ alice from gh / Sign out of this repository",
+            "gh as alice, read as bob -> alice (not signed in) | ✓ alice not signed in / bob from gh / Sign out of this repository",
+            "gh as alice, read names nobody -> alice | ✓ alice from gh / Sign out of this repository",
+            "gh as alice, offline -> alice | ✓ alice from gh / Sign out of this repository",
+            "glab as alice, unchecked, read as itself -> alice | ✓ alice from glab / Sign out of this repository",
+            "glab as alice, unchecked, read as bob -> alice (not signed in) | ✓ alice not signed in / bob from glab / Sign out of this repository",
+            "glab as alice, unchecked, read names nobody -> alice | ✓ alice from glab / Sign out of this repository",
+            "glab as alice, unchecked, offline -> alice | ✓ alice from glab / Sign out of this repository",
         ).joinToString("\n"), table.joinToString("\n"))
     }
 
@@ -443,10 +449,10 @@ class SwitchTest {
         val dir = Files.createTempDirectory("review-lens-switch")
         check(ProcessBuilder("git", "init", "-q").directory(dir.toFile()).start().waitFor() == 0)
         val file = AccountFile(GitClient(dir))
-        file.rememberIfNone("github.com", "first")
-        file.rememberIfNone("github.com", "second")
+        file.rememberIfNone("github.com", "first", null)
+        file.rememberIfNone("github.com", "second", null)
         assertEquals("first", file.login("github.com"))
-        file.remember("github.com", "picked")
+        file.remember("github.com", "picked", "gh")
         assertEquals("picked", file.login("github.com"))
     }
 
@@ -499,7 +505,7 @@ class SwitchTest {
         }
         val got = mutableListOf<String>(); val want = mutableListOf<String>()
         for ((answer, read) in answers) for (signsIn in listOf(true, false)) for (remembered in listOf(null, "octo")) {
-            val gh = GitHubKind.connect(git, if (signsIn) "github.com" else "example.invalid", emptyList(), true, remembered, { null }) { source(read) }
+            val gh = GitHubKind.connect(git, if (signsIn) "github.com" else "example.invalid", emptyList(), true, remembered, { null }, { source(read) })
             val gl = GitLabKind.connect(git, if (signsIn) "gitlab.com" else "gitlab.example.invalid", remembered, { null }, { source(read) })
             val cell = "$answer, ${if (signsIn) "signs in" else "can't"}, ${remembered ?: "none"}"
             got += "$cell: gh ${shown(gh)} | glab ${shown(gl)}"

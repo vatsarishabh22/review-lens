@@ -144,6 +144,12 @@ fun syncViewed(meta: ReviewMeta, github: Map<String, ViewedState>, changes: List
     return meta.copy(reviewed = mergeViewed(meta.reviewed, github, changes, queued), unsent = queued.ifEmpty { null })
 }
 
+/** [file]'s text, "" when it isn't text; null when there is none. One there that can't be read throws, saying [what]: never taken as missing. */
+fun readIfThere(file: Path, what: () -> String): String? = try { Files.readString(file) }
+    catch (_: java.nio.file.NoSuchFileException) { null }
+    catch (_: java.nio.charset.CharacterCodingException) { "" }
+    catch (e: java.io.IOException) { com.intellij.openapi.diagnostic.logger<ReviewMeta>().info("${file.fileName} not read", e); throw CliException(what()) }
+
 /** Replaces [file] whole (written beside it, then moved over it), so a reader never sees it half written. */
 fun writeWhole(file: Path, text: String) {
     Files.createDirectories(file.parent)

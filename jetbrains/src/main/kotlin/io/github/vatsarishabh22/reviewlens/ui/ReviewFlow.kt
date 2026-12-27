@@ -125,13 +125,15 @@ fun viewedFromFile(project: Project, change: FileChange, file: VirtualFile?) {
 }
 
 /**
- * "Reviewing as" → [login] (spec/gitlab.md, Signing in, step 7): the list is read as [login] (one pick), and nothing
+ * "Reviewing as" → [login] through [via] (null: any sign-in of it; spec/gitlab.md, Signing in, step 7): the list is read as [login] (one pick), and nothing
  * moves unless it lists the repository as [login], and an open review's own repository too when it is another (a fork's
  * parent: [seesReview]), said in the host's words, still as before; then the ticks
  * are queued for it, the account written with that pick and an open review loaded again as it, under one claim. [done]
- * hears on EDT the list read as [login] once it switched (the panel shows it, no second read), else null.
+ * hears on EDT the list read as [login] once it switched (the panel shows it, no second read), else null. [noSignIn] runs, with
+ * that list, in place of the refusal's balloon when no sign-in of [login] works and Review Lens can make one. The account it
+ * goes as already, through its other sign-in: nothing is queued, as the host knows what that account viewed.
  */
-fun switchAccount(project: Project, git: GitClient, login: String, from: String?, done: (Listing?) -> Unit): Boolean {
+fun switchAccount(project: Project, git: GitClient, login: String, via: String?, from: String?, noSignIn: ((Listing) -> Unit)? = null, done: (Listing?) -> Unit): Boolean {
     val service = ReviewService.of(project)
     // saved reviews are written and an open one loaded again as the new account: Start, Finish and Exit wait, and the
     // switch waits for them, from the list too
@@ -139,27 +141,40 @@ fun switchAccount(project: Project, git: GitClient, login: String, from: String?
     val claim = claimed(project, ReviewService.Ending.ACCOUNT, "\"Reviewing as\"") ?: return false
     val reviewing = service.isActive
     var reloaded: Throwable? = null
+    var changed = false // the account's other sign-in, picked in the menu
     background(project, "Switching to $login", {
         var pick: Pick? = null
         var listing: Listing? = null
         val since = ReviewHosts.forgetCount()
         val refused = switchSteps(
             // picked on each load: a 401 on Review Lens's own token loads once more on a fresh pick, which tells gone from renewed
-            { ReviewTargets(git, { ReviewHosts.pickAs(git, login).also { pick = it } }, remember = { _, _ -> }).list().also { listing = it }.refusal(login)
+            { ReviewTargets(git, { ReviewHosts.pickAs(git, login, via).also { pick = it } }, remember = { _, _, _ -> }).list().also { listing = it }.let { it.refusal(login, via) ?: otherSignIn(pick, login, via) }
                 ?: service.meta?.takeIf { reviewing }?.let { meta -> pick?.host?.let { seesReview(git, it, meta.target, listing?.listed, login) } } },
-            { service.carry(claim, git, listing!!.heads) },
-            { ReviewHosts.switchTo(git, pick!!, since); if (reviewing) service.switched() },
+            {
+                val server = pick!!.host!!.server
+                val same = ReviewHosts.goesAs(git, server, login) && (service.account == null || service.goesAs(server, login))
+                changed = same && via != null && ReviewHosts.viaInUse(git, server, login, service.account) != via
+                service.carry(claim, git, listing!!.heads, same)
+            },
+            { ReviewHosts.switchTo(git, pick!!, since, via); if (reviewing) service.switched() },
             // switched once written: a load that fails after it is said on its own, the review going on as the new account
             { if (reviewing) runCatching { service.reload(claim) }.onFailure { reloaded = it } })
         refused to listing
     }, current = { true }, failed = { service.busy.release(claim); done(null) }, inReview = reviewing) { (refused, listing) -> // in a review, said as its refusals are
         service.busy.release(claim)
-        refused?.let { notifyInReview(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.takeIf { service.lost == null }?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
+        if (refused != null && noSignIn != null && listing?.signIn != null) noSignIn(listing)
+        else refused?.let { notifyInReview(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.takeIf { service.lost == null }?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
+        // picked in the menu: the row names only the account, so nothing else shows what changed
+        if (refused == null && changed) notify(project, "$login now goes through $via here", "Remembered for this repository. Nothing else changes.")
         reloaded?.let { notifyInReview(project, "Reviewing as $login", "The review couldn't be loaded again: ${it.message.orEmpty().trimEnd('.')}. Exit and resume it to load it as $login.", NotificationType.WARNING) }
         done(listing.takeIf { refused == null })
     }
     return true
 }
+
+/** Why [pick], made as [login] through [via], isn't it, the account's other sign-in standing in: the one picked couldn't be asked, in its own words, or gave no token. */
+internal fun otherSignIn(pick: Pick?, login: String, via: String?): String? =
+    if (via != null && pick?.host != null && pick.via != via) pick.why ?: "$via has no working sign-in for $login" else null
 
 /**
  * The switch's steps in their one order: nothing after a [refusal]; the ticks queued ([carry]) before the account is

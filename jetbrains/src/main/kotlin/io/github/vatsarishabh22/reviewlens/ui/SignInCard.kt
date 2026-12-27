@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.Timer
 
 /**
  * The card a list shows when Review Lens can sign in to origin's server itself (spec/gitlab.md, Signing in; the prototype's
@@ -33,8 +34,6 @@ class SignInCard(
     private val gone: () -> Boolean,
     /** Signed in on a server as an account, and the balloon's title ("Signed in to GitHub as me"). */
     private val onSignedIn: (server: String, login: String, title: String) -> Unit,
-    /** Sign out of an account whose sign-in ended, so gh's or glab's account is used again. */
-    private val onSignOut: (String, String) -> Unit,
     /** "Use <other> here": the switch to another account (spec/gitlab.md, Signing in, step 7). */
     private val onUse: (String) -> Unit,
     /** Signed in as another account than asked (the mismatch card): stored, so the other windows' reviews going as it hear it; this card stays. */
@@ -42,15 +41,17 @@ class SignInCard(
     /** The server's own sign-in, if Review Lens has one there. */
     private val signIn: (String) -> SignIn? = ReviewHosts::signIn,
     /** A sign-in stored after the project closed: the other windows' reviews hear it, as the panel would have told them. */
-    private val heard: (server: String, login: String) -> Unit = { s, l -> ReviewPanel.signInChanged(s, l) },
+    private val heard: (server: String, login: String) -> Unit = { s, l -> ReviewPanel.signInChanged(s, l, null) },
+    /** "Sign in as <whom you signed out as>": the switch back, or the code given when no sign-in of it works. */
+    private val onBack: (login: String, code: () -> Unit) -> Unit = { l, _ -> onUse(l) },
     /** A sign-in no card shows any more whose ask for the code or the token failed: the balloon's title and its words. */
     private val onFailed: (title: String, text: String) -> Unit,
 ) : JPanel(BorderLayout()) {
     private var server: String? = null
     private var account: String? = null
-    private var remembered: String? = null
     private var repository: String? = null
-    private var other: String? = null
+    private var others: List<String> = emptyList()
+    private var signedOut: String? = null
     private var unit = ReviewUnit.PR
     /** Whether the card shows the offer, not a code or how a sign-in ended: only the offer names the repository. */
     private var atOffer = false
@@ -68,38 +69,41 @@ class SignInCard(
     init { isOpaque = false; border = JBUI.Borders.empty(8, 10, 4, 10); isVisible = false }
 
     /**
-     * Shows the offer for [server] (null hides the card); [account], Review Lens's own whose sign-in ended; [remembered],
-     * the repository's account, and [other], one held beside it to switch to.
+     * Shows the offer for [server] (null hides the card); [account], the one it asks for, as the row would name it
+     * ([InUse]), or [signedOut], whom you signed out as here; and [others], held beside that one, to switch to.
      */
-    fun offer(server: String?, account: String?, unit: ReviewUnit, remembered: String? = null, repository: String? = null, other: String? = null) {
+    fun offer(server: String?, account: String?, unit: ReviewUnit, repository: String? = null, others: List<String> = emptyList(), signedOut: String? = null) {
         // a reload with the same offer keeps what the card shows (the code, "The code ran out", "Couldn't sign in"); a new
         // repository name only redraws the offer itself, never a wait in flight
-        if (server != null && server == this.server && account == this.account && remembered == this.remembered && other == this.other && isVisible) {
+        if (server != null && server == this.server && account == this.account && others == this.others && signedOut == this.signedOut && isVisible) {
             if (repository != this.repository) { this.repository = repository; if (atOffer) showOffer() }
             return
         }
         waiting.set(null) // stops showing a sign-in, never ends it
-        this.server = server; this.account = account; this.unit = unit; this.remembered = remembered; this.repository = repository; this.other = other
+        this.server = server; this.account = account; this.unit = unit; this.repository = repository; this.others = others; this.signedOut = signedOut
         isVisible = server != null
         if (server != null) showOffer()
     }
 
     private val flow get() = server?.let(signIn)
     private val hostName get() = flow?.hostName ?: "the host"
+    /** The account this card asks for; null when any will do. */
+    private val asked get() = account ?: signedOut
 
     private fun showOffer() {
         atOffer = true
         val below = "Without signing in, the panel lists this repository's branches to review."
-        // one card for an account with no sign-in, wherever it shows (prototype: lostCard): Review Lens's own whose pair is
-        // gone offers Sign out, which forgets the token, not the repository's account; the repository's account
-        // with no sign-in offers another held beside it. A sign-in as another leaves it; only a switch moves on
-        val ended = account
-        val login = ended ?: remembered
+        val use = others.map { o -> JButton("Use $o here").apply { isOpaque = false; addActionListener { onUse(o) } } }.toTypedArray()
+        // you signed out here (prototype: "You're signed out here"): back at once through a sign-in that still works; else a
+        // code, or where Review Lens can't sign in itself the switch's reason
+        signedOut?.let { left -> return show(card(bold("You're signed out here"),
+            fine("Review Lens uses no account in ${repository ?: "this repository"}. Sign in to see its ${unit.noun}s."),
+            vgap(5), buttons(primary("Sign in as $left") { onBack(left) { if (atOffer && signedOut == left) begin() } }, *use)), below) }
+        // one card for an account with no sign-in, wherever it shows (prototype: lostCard). A sign-in as another leaves it; only a switch moves on
+        val login = asked
         if (login != null) return show(card(bold("$login is signed out"),
             fine("You review ${repository ?: "this repository"} as $login. Sign in again to see its ${unit.noun}s."),
-            vgap(5), buttons(primary("Sign in again as $login") { begin() },
-                if (ended != null) JButton("Sign out of $ended").apply { isOpaque = false; addActionListener { onSignOut(server!!, ended) } }
-                else other?.let { o -> JButton("Use $o here").apply { isOpaque = false; addActionListener { onUse(o) } } })), below)
+            vgap(5), buttons(primary("Sign in again as $login") { begin() }, *use)), below)
         val why = "This repository's origin is on $server. Signed in, Review Lens lists the ${unit.short}s waiting on you and posts your review as you${if (unit.viewedOnHost) ", and syncs Viewed" else ""}."
         show(card(bold("Sign in to $hostName to see ${unit.noun}s"), fine(why), vgap(8), row(primary("Sign in with $hostName") { begin() })), below)
     }
@@ -121,7 +125,7 @@ class SignInCard(
 
     private fun showCode(flow: SignIn, code: DeviceCode, asking: Any) {
         val at = server ?: return
-        val mine = Wait(at, flow, account ?: remembered).also { latest = it }
+        val mine = Wait(at, flow, asked).also { latest = it }
         waiting.compareAndSet(asking, mine)
         CopyPasteManager.getInstance().setContents(StringSelection(code.userCode))
         val wait = line("The code is copied. It works for ${minutes(code)} minutes.")
@@ -130,7 +134,10 @@ class SignInCard(
             wait.icon = AnimatedIcon.Default(); wait.text = "Waiting for you to approve in the browser…"
         }
         val codeLine = JBLabel(code.userCode).apply { font = JBFont.create(Font(Font.MONOSPACED, Font.BOLD, 20)) }
-        val copy = JButton("Copy").apply { isOpaque = false; addActionListener { CopyPasteManager.getInstance().setContents(StringSelection(code.userCode)) } }
+        // as wide as its longest word, so the row never jumps
+        val copy = JButton("Copy again").apply { isOpaque = false; preferredSize = preferredSize; text = "Copy" }
+        val again = Timer(COPIED_MS) { copy.text = "Copy again" }.apply { isRepeats = false }
+        copy.addActionListener { CopyPasteManager.getInstance().setContents(StringSelection(code.userCode)); copy.text = "Copied"; again.restart() }
         val cancel = cancelButton()
         show(card(bold("Enter this code on $hostName"), vgap(6), row(codeLine, copy), vgap(8), row(open, cancel), vgap(6), wait),
             below = "Review Lens asks for the ${if (flow.hostName == "GitLab") "api" else "repo"} scope: to list ${unit.short}s and post your review${if (unit.viewedOnHost) " and sync Viewed" else ""}. The token is kept in your IDE's password store.")
@@ -169,13 +176,13 @@ class SignInCard(
     private fun signedIn(end: SignInEnd.SignedIn) {
         val at = server ?: return
         // the browser approved as another account: kept, but the card asks (prototype: the mismatch card), nothing moves
-        mismatched(account ?: remembered, end.login)?.let { onStoredAs(at, end.login); return mismatch(it, end.login) }
+        mismatched(asked, end.login)?.let { onStoredAs(at, end.login); return mismatch(it, end.login) }
         val title = title(hostName, end.login, null) // before the card forgets its server, which names the host
         offer(null, null, unit)
         onSignedIn(at, end.login, title)
     }
 
-    private fun title(host: String, login: String, asked: String?) = "Signed in to $host as $login" + (asked?.takeIf { !it.equals(login, ignoreCase = true) }?.let { ", not $it" } ?: "")
+    private fun title(host: String, login: String, asked: String?) = "Signed in to $host as $login" + (mismatched(asked, login)?.let { ", not $it" }.orEmpty())
 
     /** "You signed in as <got>, not <wanted>": sign in again as [wanted], or use [got] on purpose (the switch). */
     private fun mismatch(wanted: String, got: String) = show(card(bold("You signed in as $got, not $wanted"),
@@ -215,11 +222,14 @@ class SignInCard(
     companion object {
         @Volatile internal var closing = false
 
+        /** How long Copy says "Copied". */
+        internal const val COPIED_MS = 2_000
+
         /** Buttons side by side, the next line taking what the panel is too narrow for (prototype: .btns): two naming accounts often don't fit. */
-        internal fun buttons(vararg all: JButton?) = JPanel(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
+        internal fun buttons(vararg all: JButton) = JPanel(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
             isOpaque = false
             // the gaps are each button's own: the layout's would indent the first from the card's text
-            all.filterNotNull().forEach { b -> add(JPanel(BorderLayout()).apply { isOpaque = false; border = JBUI.Borders.empty(3, 0, 3, 8); add(b) }) }
+            all.forEach { b -> add(JPanel(BorderLayout()).apply { isOpaque = false; border = JBUI.Borders.empty(3, 0, 3, 8); add(b) }) }
         }
 
         /** The account the card asked for when the browser approved [got] instead (case aside); null when it asked for none or got it. */

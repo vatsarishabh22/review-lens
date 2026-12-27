@@ -413,6 +413,7 @@ class GitHubApiTest {
         serve(401 to bad, 401 to bad, 200 to """{"data":{"x":1}}""")
         val root = "http://127.0.0.1:${server.address.port}"
         val git = io.github.vatsarishabh22.reviewlens.core.GitClient(java.nio.file.Files.createTempDirectory("review-lens-lost"))
+        check(ProcessBuilder("git", "init", "-q").directory(git.root.toFile()).start().waitFor() == 0)
         fun picked(renewal: String?): Pair<Boolean, Boolean> {
             val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), tokens = gh { _ -> renewal })
             io.github.vatsarishabh22.reviewlens.host.ReviewHosts.picked[git.root] = io.github.vatsarishabh22.reviewlens.core.Pick(GitHubClient(api, GitHubRepo("acme", "shop")))

@@ -29,12 +29,12 @@ object GitHubKind : HostKind {
     override fun claims(server: String) = true
 
     /** The [remembered] account on [server] (else gh's), on gh's repository; for a [list], on the repository it lists, with origin's fork. */
-    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?): Pick =
-        connect(git, server, remotes, list, remembered, { ownAccount(server, remembered = remembered) }) { login -> GhToken(git, server, login) }
+    override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick =
+        connect(git, server, remotes, list, remembered, { ownAccount(server, remembered = remembered) }, { login -> GhToken(git, server, login) }, via)
 
     /** [connect] as the account [chooseAccount] picks from Review Lens's own ([ownRead]) and gh's by the login given ([cli]). */
-    internal fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource): Pick =
-        chooseAccount(server, remembered, ownRead, Lender("gh", cli, why = { noTokenWhy(it) ?: noAccount(remembered) }, noAccount = noAccount(remembered))) { token, tokens, found ->
+    internal fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource, via: String? = null): Pick =
+        chooseAccount(server, remembered, ownRead, Lender("gh", cli, why = { noTokenWhy(it) ?: noAccount(remembered) }, noAccount = noAccount(remembered)), via) { token, tokens, found ->
             val gh = ghDefaultRepo(remotes) ?: return@chooseAccount Pick(null) // no remote names a repository: the branches, no card
             val api = GitHubApi(server, token, tokens = tokens)
             if (!list) return@chooseAccount found.copy(host = GitHubClient(api, gh))

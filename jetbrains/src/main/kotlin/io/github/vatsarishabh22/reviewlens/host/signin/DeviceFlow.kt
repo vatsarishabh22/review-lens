@@ -14,11 +14,13 @@ import java.time.Duration
 enum class SignInApp(
     val server: String, val hostName: String, val site: String, val api: String,
     val codePath: String, val tokenPath: String, val clientId: String, val scope: String, val loginField: String,
+    /** Where you revoke what you approved: only the host can end it everywhere. */
+    val accessPage: String,
 ) {
     GITHUB("github.com", "GitHub", "https://github.com", "https://api.github.com", "/login/device/code", "/login/oauth/access_token",
-        "Ov23liJhGEuX2IddUX2Y", "repo read:org", "login"),
+        "Ov23liJhGEuX2IddUX2Y", "repo read:org", "login", "https://github.com/settings/applications"),
     GITLAB("gitlab.com", "GitLab", "https://gitlab.com", "https://gitlab.com/api/v4", "/oauth/authorize_device", "/oauth/token",
-        "b6b70d7c0d4360015f8e14d73c2c3acb3f7507411a36f4848f55ecf697042922", "api", "username");
+        "b6b70d7c0d4360015f8e14d73c2c3acb3f7507411a36f4848f55ecf697042922", "api", "username", "https://gitlab.com/-/user_settings/applications");
 
     companion object {
         fun of(server: String) = entries.firstOrNull { it.server == server }

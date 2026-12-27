@@ -1,6 +1,8 @@
 package io.github.vatsarishabh22.reviewlens.ui
 
+import com.intellij.ide.BrowserUtil
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.DumbAware
@@ -36,9 +38,10 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     private val service = ReviewService.of(project)
     private val cards = JPanel(CardLayout())
-    private val accountRow = AccountRow(::signOut, ::use, { exitReview(project) }, { service.isActive },
-        { server, login -> ReviewService.signOutWaits(project, server, login)?.let { waitLine(it.opening, it.elsewhere()) } }) { service.lost != null }
-    private val listCard = SignInCard({ project.isDisposed }, ::signedIn, ::signOut, ::use, ::storedAs, onFailed = { t, w -> signInFailed(project, t, w) })
+    private val accountRow = AccountRow(::signOut, { login, via -> use(login, via) }, { exitReview(project) }, { service.isActive },
+        { ReviewService.signOutWaits(project)?.let(::waitLine) }) { service.lost != null }
+    private val listCard = SignInCard({ project.isDisposed }, ::signedIn, { use(it, null) }, ::storedAs, heard = { s, l -> signInChanged(s, l, git) },
+        onBack = { login, code -> use(login, null) { read -> sayNotice(read); code() } }, onFailed = { t, w -> signInFailed(project, t, w) })
     private val list = PrListView(::openDetail, ::loadList, ::listFrom, listCard)
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
@@ -89,7 +92,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         val read = ++reviewerReads
         // the newest read only: an older one (made before a switch) landing late would name the old account; a failed read hides
         // the row, never a balloon, as it only names who reviews
-        background(project, "Reading who reviews", { runCatching { ReviewHosts.inUse(service.account) }.getOrNull() }, current = { service.isActive && read == reviewerReads }) { inUse ->
+        background(project, "Reading who reviews", { runCatching { ReviewHosts.reviewer(service.git, service.account, service.lost) }.getOrNull() }, current = { service.isActive && read == reviewerReads }) { inUse ->
             accountRow.show(inUse)
             sayHandover(inUse)
         }
@@ -107,11 +110,11 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** How many reads of who reviews were started (EDT only): [showReviewer] keeps the newest's answer. */
     private var reviewerReads = 0
 
-    /** The switch to [login] (spec/gitlab.md, Signing in, step 7), then the list or the review's row as it. */
-    private fun use(login: String) {
+    /** The switch to [login] through [via], null any sign-in of it (spec/gitlab.md, Signing in, step 7), then the list or the review's row as it; [noSignIn] when none of it works. */
+    private fun use(login: String, via: String?, noSignIn: ((Listing) -> Unit)? = null) {
         val git = gitHere() ?: return
         // the row says "Switching to…" only once the switch holds the busy state: a refused one leaves it as the step under way left it
-        val started = switchAccount(project, git, login, accountRow.login) { listing ->
+        val started = switchAccount(project, git, login, via, accountRow.login, noSignIn) { listing ->
             // only the switch ends "Switching to…", naming whom its own read was made as: answers landing meanwhile waited (AccountRow.show)
             accountRow.switched(listing?.row)
             when {
@@ -125,6 +128,13 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         if (started) accountRow.switching(login)
     }
 
+    /** What [read] found the keychain didn't keep, above the card, and said by that: never under a review's files. */
+    private fun sayNotice(read: Listing) {
+        val said = read.notice ?: return
+        list.note(said)
+        ReviewHosts.said(read.signIn ?: return, read.inUse?.login ?: return)
+    }
+
     /** The checkout: the last listing's, else the review's (a review restored at startup has no listing); never found here, as that runs git. */
     private fun gitHere(): GitClient? = git ?: service.git
 
@@ -134,58 +144,38 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
      */
     private fun signedIn(server: String, login: String, title: String) {
         // what the load found, never what the click assumed: a Finish may have ended the review while it waited
-        background(project, "Signing in to $server", { signInChanged(server, login) { p, lost, waited -> if (p == project) notify(project, title, signedInLine(ReviewService.of(p).isActive, lost, waited)) } },
-            current = { true }) { reviews ->
+        val git = gitHere()
+        background(project, "Signing in to $server", {
+            signInChanged(server, login, git) { p, lost, waited, left -> if (p == project) notify(project, title, signedInLine(ReviewService.of(p).isActive, lost, waited, left)) }
+        },
+            current = { true }) { (reviews, left) ->
             if (project in reviews) return@background
-            notify(project, title, signedInLine(reviewing = false, lost = false, waited = 0))
+            notify(project, title, signedInLine(reviewing = false, lost = false, waited = 0, left))
             if (!service.isActive) listAgain()
         }
     }
 
     /** The mismatch card's: [login] stored though another was asked for; the other windows' reviews hear it, off EDT. */
-    private fun storedAs(server: String, login: String) = background(project, "Signing in to $server", { signInChanged(server, login) }, current = { true })
+    private fun storedAs(server: String, login: String) = background(project, "Signing in to $server", { signInChanged(server, login, gitHere()) }, current = { true })
 
     /**
-     * Forgets [login] on [server] off EDT (the password store may ask the keychain), in every repository, unless a review
-     * holds it, said with the reason (one may have begun since the menu opened); this repository forgets it only once the
-     * list read after shows its card (spec/gitlab.md, steps 5 and 7).
+     * Signs this repository out, leaving [login] on [server] (spec/gitlab.md, Signing in, step 5), off EDT (it reads the
+     * account's other repositories), unless a review holds it, one maybe begun since the menu opened; then its list.
      */
     private fun signOut(server: String, login: String) {
-        val git = gitHere()
-        background(project, "Signing out of $server", {
-            ReviewService.signedOut(project, server, login) { ReviewHosts.signOut(server, login) }
-        }, current = { true }, failed = { if (!service.isActive) listAgain() }) { (held, waits) ->
-            waits?.let { notify(project, "Sign out of $login waits", waitText(it.opening, it.elsewhere())); return@background }
-            // the account changed meanwhile: the list shows who is signed in now; a review's pick is its own, never the hidden list's
-            if (!held) { notify(project, "$login was no longer signed in", "The account changed meanwhile; the list shows who is signed in now."); if (!service.isActive) listAgain(); return@background }
-            when {
-                // a review opened meanwhile says itself what it lost
-                service.isActive -> notify(project, "Signed out of Review Lens as $login", "In every repository.")
-                // outside a review, the list read again says: another tool's same login works, the card names it (forgotten
-                // here), or neither (a list that failed, a CLI that didn't answer), which forgets nothing
-                else -> listAgain { ok ->
-                    val read = listing.takeIf { ok }
-                    val goesOn = read?.goesOnAs(login)
-                    when {
-                        goesOn != null -> signedOutWords(login, goesOn)
-                        read?.cardFor(login) == true -> {
-                            // said once it's so: a review opened or opening meanwhile keeps its account, and says itself that it's lost
-                            git?.let { g -> background(project, "Forgetting $login here", { service.forgetOutsideReview(g, server, login) }, current = { true }) { forgot ->
-                                if (forgot) { signedOutWords(login, null); listAgain() } else notify(project, "Signed out of Review Lens as $login", "In every repository.")
-                            } }
-                        }
-                        else -> notify(project, "Signed out of Review Lens as $login", "In every repository.")
-                    }
-                }
-            }
+        val git = gitHere() ?: return
+        background(project, "Signing out", { ReviewService.signedOut(project, git, server, login) to git.originUrl()?.let(::remotePath) },
+            current = { true }, failed = { if (!service.isActive) listAgain() }) { (done, repository) ->
+            done.waits?.let { notify(project, "Sign out waits", waitText(it)); return@background }
+            val page = if (done.last) ReviewHosts.accessPage(server) else null
+            val open = page?.let { NotificationAction.createSimple("Open $hostName settings") { BrowserUtil.browse(it) } }
+            notify(project, "Signed out of this repository", signedOutText(login, repository, hostName, done), actions = listOfNotNull(open).toTypedArray())
+            // to the list, its card the way back: a pull request's page would still offer Start as nobody
+            if (!service.isActive) { show(LIST); listAgain() }
         }
     }
 
-    /** The other window's project a Sign out waits for, or null when it is this one's review. */
-    private fun ReviewService.Companion.SignOutWait.elsewhere(): String? = window.takeIf { it != project }?.name
-
-    /** "Signed out of Review Lens as <login>" (prototype: said()), or [tool]'s same login going on for it. */
-    private fun signedOutWords(login: String, tool: String?) = signedOutLines(login, tool).let { (t, b) -> notify(project, t, b) }
+    private val hostName get() = ReviewHosts.nameOf(git)
 
     /**
      * The fork header's switch: [row]'s repository remembered for this checkout (`listed.json`), or the pick forgotten for
@@ -203,7 +193,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
      * Lists again after a pick a load on its way may have read before: as soon as that load is in, never joining it nor
      * waiting on its "changed since" checks.
      */
-    private fun listAgain(then: (Boolean) -> Unit = {}) { if (waiting.busy) waiting.add { whenListed(then = then) } else whenListed(then = then) }
+    private fun listAgain() { if (waiting.busy) waiting.add { loadList() } else loadList() }
 
     /**
      * Runs [then] (on EDT) once a listing started now, or the one already in flight, came in (true) or failed; [listed], a
@@ -229,7 +219,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             // read pills still waiting on theirs (a link to a PR only rebased); per-listing answers if that ever shows
             val counts = Waiters().also { counted = it }
             try {
-                list.show(listing, progress)
+                list.show(listing, progress); if (!service.isActive) sayNotice(listing)
                 if (!service.isActive) { accountRow.show(listing.row); sayHandover(listing.inUse) }
                 show(card) // the header's words follow the host just picked
                 fillStackCounts(git, listing)
@@ -307,42 +297,43 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
         /**
          * [login] on [server] signed in, from any card, its window open or closed: gh's stand-in for it may be said again after
-         * its next end ([Handover]), and the open reviews hear it ([ReviewService.signInChanged]); one of another account whose
-         * pair it ended, going on by gh or glab, says so in its own window. Writes account.json: off EDT.
+         * its next end ([Handover]), [git], the card's repository, back on it when it was signed out of it, and the open reviews
+         * going as it hear it ([ReviewService.signInChanged]). Those, and why the repository stayed signed out. Off EDT.
          */
-        fun signInChanged(server: String, login: String, then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
+        fun signInChanged(server: String, login: String, git: GitClient?, then: (Project, lost: Boolean, waited: Int, left: String?) -> Unit = { _, _, _, _ -> }): Pair<List<Project>, String?> {
             Handover.ide.clear(server, login)
-            return ReviewService.signInChanged(server, login, { p, out, tool -> if (Handover.ide.once(server, out)) signedOutLines(out, tool).let { (t, b) -> notify(p, t, b) } }, then)
+            // written before any pick is made again
+            val left = git?.let { ReviewHosts.signedInHere(it, server, login) }
+            return ReviewService.signInChanged(server, login) { p, lost, waited -> then(p, lost, waited, left) } to left
         }
 
         /** The project's Review panel, once its tool window was opened. */
         fun of(project: Project): ReviewPanel? =
             ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.contentManager?.contents?.firstNotNullOfOrNull { it.component as? ReviewPanel }
 
-        /** Sign out's notice ([signedOutWords]): [tool]'s same login going on, else the repository. */
-        internal fun signedOutLines(login: String, tool: String?): Pair<String, String> = when {
-            tool != null -> "Review Lens's sign-in for $login is gone" to "$tool is signed in as $login too, so nothing else changes."
-            else -> "Signed out of Review Lens as $login" to "In every repository. This one picks its account again."
+        /** What Sign out [did]: this [repository] only, or the last one using [login], whose sign-in then left the IDE too, or why it stayed. */
+        internal fun signedOutText(login: String, repository: String?, host: String, did: ReviewService.Companion.SignedOut): String {
+            val here = "Review Lens no longer uses $login in ${repository ?: "this repository"}"
+            return when {
+                did.unread != null -> "$here. Nothing else changed: ${did.unread.trimEnd('.')}."
+                did.kept != null -> "$here, but its sign-in is still in this IDE: ${did.kept.trimEnd('.')}."
+                did.last -> "No other repository uses Review Lens's sign-in for $login, so it is removed from this IDE too. To end Review Lens's access on $host, revoke it there."
+                else -> "$here. Your other repositories aren't affected."
+            }
         }
 
-        /** Why the menu's Sign out waits: a review in [window] (null: this one), or one still [opening] there. */
-        internal fun waitLine(opening: Boolean, window: String?): String = when {
-            opening -> "a review is opening ${window?.let { "in $it" } ?: "here"}"
-            else -> window?.let { "exit the review in $it first" } ?: "exit this review first"
-        }
+        /** Why the menu's Sign out waits: this window's review, or one still [opening]. */
+        internal fun waitLine(opening: Boolean): String = if (opening) "a review is opening here" else "exit this review first"
 
-        /** [waitLine] for a click that came after the review: the way out too, as an Exit can fail. */
-        internal fun waitText(opening: Boolean, window: String?): String = when {
-            opening -> "A review is opening in ${window ?: "this window"}. Try again in a moment."
-            else -> window?.let { "Exit the review in $it first, or switch it to another account in \"Reviewing as\"." } ?: "Exit this review first."
-        }
+        /** [waitLine] for a click that came after the review. */
+        internal fun waitText(opening: Boolean): String = if (opening) "A review is opening here. Try again in a moment." else "Exit this review first."
 
-        /** Signing in's second line, from what the load found: the review going on (and its waited ticks sent), else kept. */
-        internal fun signedInLine(reviewing: Boolean, lost: Boolean, waited: Int): String = when {
+        /** Signing in's second line, from what the load found: the review going on (and its waited ticks sent), else kept; and why the repository was [left] signed out. */
+        internal fun signedInLine(reviewing: Boolean, lost: Boolean, waited: Int, left: String? = null): String = when {
             !reviewing || lost -> "Kept in your IDE's password store."
             waited == 0 -> "The review goes on."
             else -> "The review goes on: $waited ${if (waited == 1) "tick that waited is" else "ticks that waited are"} being sent."
-        }
+        } + left?.let { " $it." }.orEmpty()
 
         /**
          * "gh stands in for Review Lens's ended sign-in" said once per server and account in this IDE, and again only after that

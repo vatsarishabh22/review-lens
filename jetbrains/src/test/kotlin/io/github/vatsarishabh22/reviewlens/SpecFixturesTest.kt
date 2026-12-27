@@ -50,7 +50,7 @@ class SpecFixturesTest {
     @Test
     fun `the repository's remembered account loads through its reader`() {
         install("account.json")
-        assertEquals(listOf("octo-reviewer", null), listOf(AccountFile(git).login("github.com"), AccountFile(git).login("gitlab.com")))
+        assertEquals(listOf("octo-reviewer", "Review Lens", null, null), AccountFile(git).let { listOf(it.login("github.com"), it.via("github.com"), it.signedOut("github.com"), it.login("gitlab.com")) })
     }
 
     @Test

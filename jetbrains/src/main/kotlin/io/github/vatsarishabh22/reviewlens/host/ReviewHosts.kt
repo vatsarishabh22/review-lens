@@ -5,6 +5,7 @@ import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.github.*
 import io.github.vatsarishabh22.reviewlens.host.gitlab.*
 import io.github.vatsarishabh22.reviewlens.host.signin.*
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -45,7 +46,9 @@ object ReviewHosts {
     fun usable(git: GitClient, p: Pick): Boolean {
         if (p.unchecked || p.host?.refused == true) return false
         val server = p.host?.server ?: return true
-        return p.remembered.equals(AccountFile(git).login(server), ignoreCase = true)
+        val file = AccountFile(git)
+        // one that can't be read now: picked again, which says so
+        return runCatching { file.signedOut(server) == null && p.remembered.equals(file.login(server), ignoreCase = true) }.getOrDefault(false)
     }
 
     /**
@@ -71,7 +74,7 @@ object ReviewHosts {
     fun forReview(git: GitClient, target: ReviewTarget): ReviewHost = onRepositoryOf(git, required(git), target)
 
     /** [forReview] on the review's own [pick] (its load's), picking nothing; no host is the call's failure. */
-    fun forReview(git: GitClient, pick: Pick?, target: ReviewTarget): ReviewHost = onRepositoryOf(git, pick?.host ?: throw noHost(pick?.why), target)
+    fun forReview(git: GitClient, pick: Pick?, target: ReviewTarget): ReviewHost = onRepositoryOf(git, pick?.host ?: throw noHost(pick?.said), target)
 
     /**
      * [host] naming [target]'s repository: its own, else origin's. Origin naming none (removed, renamed or a local path
@@ -91,46 +94,81 @@ object ReviewHosts {
     /** Review Lens's own sign-in to [server] (github.com, gitlab.com); null where it can't sign in itself. */
     fun signIn(server: String): SignIn? = SignInApp.of(server)?.let { DeviceFlow(it) }
 
-    /** Forgets [login] on [server] and its token, only while it is still the server's account (the password store: off EDT). */
+    /** The host's page where access given to Review Lens is revoked; null where it can't sign in itself. */
+    fun accessPage(server: String): String? = SignInApp.of(server)?.accessPage
+
+    /** Takes [login] on [server] out of this IDE, its token too: once the last repository using it signed out ([lastUse]). */
     fun signOut(server: String, login: String): Boolean = Accounts.ide.signOut(server, login)
 
-    /** No host for [git]: the reason the last pick found (an old `gh`), else sign in. */
-    fun notSignedIn(git: GitClient) = noHost(picked[git.root]?.why)
+    /**
+     * Your Sign out of [git]'s repository (spec/gitlab.md, Signing in, step 5): written down, its cached pick dropped, and
+     * one under way made again ([keep]), as it may have read the account before; no other repository's account ended.
+     */
+    fun signOutHere(git: GitClient, server: String, login: String) {
+        AccountFile(git).signOut(server, login)
+        synchronized(picked) { forgets += { false }; picked[git.root]?.let { picked[git.root] = kindOnly(it) } }
+    }
 
     /**
-     * Remembers [login], the one [git]'s first list was read as on [server], while none is (spec/gitlab.md, Signing in, step 7).
+     * [login] signed in from [git]'s own card: a repository signed out of that account is back on it, through Review Lens. Why
+     * it isn't, when its file can't be read or written: said, never thrown, as the sign-in itself is stored.
+     */
+    fun signedInHere(git: GitClient, server: String, login: String): String? =
+        runCatching { AccountFile(git).let { if (it.signedOut(server).equals(login, ignoreCase = true)) it.remember(server, login, HeldAccount.OWN) } }.exceptionOrNull()?.message
+
+    /**
+     * Whether [git]'s repository, just signed out, was the last to use Review Lens's own sign-in of [login] on [server]: its
+     * calls went through it ([Accounts.usedBy]), and those of no other folder whose own file still names the account do. Runs
+     * git in each: off EDT. Throws when the list of accounts can't be read: not told, so its sign-in stays, and it is said.
+     */
+    fun lastUse(git: GitClient, server: String, login: String, accounts: Accounts = Accounts.ide): Boolean {
+        val folders = accounts.row(server, login)?.folders ?: return false
+        return git.root.toString() in folders && folders.none { names(Path.of(it), server, login) }
+    }
+
+    /**
+     * Whether [folder]'s own file names [login], true when that can't be told: its drive isn't there, or a read failed.
+     * ponytail: gone is a folder missing where its parent is there, so one moved with its parent keeps the sign-in, and a
+     * repository at the top of a drive loses it with the drive; the volume's own list would tell them apart.
+     */
+    private fun names(folder: Path, server: String, login: String): Boolean =
+        if (Files.notExists(folder.resolve(".git"))) Files.notExists(folder) && folder.parent?.let(Files::notExists) == true
+        else runCatching { AccountFile(GitClient(folder)).login(server).equals(login, ignoreCase = true) }.getOrDefault(true)
+
+    /** No host for [git]: the reason the last pick found (an old `gh`), else sign in. */
+    fun notSignedIn(git: GitClient) = noHost(picked[git.root]?.said)
+
+    /**
+     * Remembers [login] through [via], the one [git]'s first list was read as on [server], while none is (spec/gitlab.md, Signing in, step 7).
      * The cached pick was made before the file existed, so the next call picks again ([current]), as [login], by name.
      * A file that can't be written is logged, never the list's failure: the list was read, and the next one tries again.
      */
-    fun remember(git: GitClient, server: String, login: String) {
-        runCatching { AccountFile(git).rememberIfNone(server, login) }.onFailure { logger<ReviewHosts>().info("account.json not written", it) }
+    fun remember(git: GitClient, server: String, login: String, via: String?) {
+        runCatching { AccountFile(git).rememberIfNone(server, login, via) }.onFailure { logger<ReviewHosts>().info("account.json not written", it) }
     }
 
     /**
      * Every account [server] can be reviewed as, known without the network (the switch's menu, spec/gitlab.md, Signing in,
      * step 7): Review Lens's own, its kind's CLI's ([HostKind.held]), and [viewer], whom the list was read as through
-     * [cli]; one row per login, in any case. Reads the password store: off EDT.
+     * [cli]; one row per login, in any case, naming each sign-in holding it. Reads files: off EDT.
      */
     fun held(server: String, viewer: String?, cli: String?): List<HeldAccount> =
-        // the store only where Review Lens signs in: elsewhere it holds no account, and a stuck keychain would only wait;
-        // an account whose pair is gone holds no token, so it is no account to switch to ("Use <other> here", step 7)
-        heldOf(SignInApp.of(server)?.let { runCatching { ownHeld(Accounts.ide, server) }.getOrNull() }, kinds.firstOrNull { it.claims(server) }?.held(server).orEmpty(), viewer, cli)
-
-    /** Review Lens's own account on [server] while it holds a pair; null when none, or its pair is gone. */
-    internal fun ownHeld(accounts: Accounts, server: String): String? = accounts.account(server)?.takeIf { accounts.tokens(server, it) != null }
+        // Review Lens's own from its list, never the keychain, which may wait on a prompt; one whose sign-in ended is no
+        // account to switch to ("Use <other> here", step 7)
+        heldOf(if (SignInApp.of(server) == null) emptyList() else runCatching { Accounts.ide.held(server) }.getOrDefault(emptyList()), kinds.firstOrNull { it.claims(server) }?.held(server).orEmpty(), viewer, cli)
 
     /** [held] from what it read: [own], Review Lens's; [tool], the kind's CLI's; [viewer] through [cli]. Own first, one row per login. */
-    internal fun heldOf(own: String?, tool: List<HeldAccount>, viewer: String?, cli: String?): List<HeldAccount> {
+    internal fun heldOf(own: List<String>, tool: List<HeldAccount>, viewer: String?, cli: String?): List<HeldAccount> {
         val read = viewer?.let { v -> cli?.let { HeldAccount(v, listOf(it)) } }
-        val all = listOfNotNull(own?.let { HeldAccount(it, listOf(HeldAccount.OWN)) }) + tool + listOfNotNull(read)
+        val all = own.map { HeldAccount(it, listOf(HeldAccount.OWN)) } + tool + listOfNotNull(read)
         return all.groupBy { it.login.lowercase() }.values.map { same -> HeldAccount(same.first().login, same.flatMap { it.from }.distinct()) }
     }
 
     /**
-     * A list's pick made as [login], whatever is remembered: the switch's (step 7), whose list read is its check. Writes
+     * A list's pick made as [login] through [via] (null: the one it had when you signed out here, else any), whatever is remembered or signed out: the switch's (step 7), whose list read is its check. Writes
      * nothing and keeps nothing; [switchTo] keeps it. Resolves origin and asks the CLI: off EDT.
      */
-    fun pickAs(git: GitClient, login: String): Pick = pick(git, list = true, remembered = login)
+    fun pickAs(git: GitClient, login: String, via: String? = null): Pick = pick(git, list = true, login = login, via = via)
 
     /**
      * Who a review's [pick] goes as, for "Reviewing as" in a review (no list read): Review Lens's own when in use, else the
@@ -139,6 +177,17 @@ object ReviewHosts {
     fun inUse(pick: Pick?): InUse? {
         val server = (pick ?: return null).host?.server ?: pick.server ?: return null
         return pick.inUse(held(server, null, null))
+    }
+
+    /**
+     * [inUse] of [git]'s review's [pick], else whom it [lost], with the accounts to switch to. While the repository is signed
+     * out, by another IDE too, the IDE may still hold the account you left: that sign-in is no way back, so it isn't listed as
+     * one, nor while the file can't be read. Read from the file now, as a lost review keeps its pick. Reads files: off EDT.
+     */
+    fun reviewer(git: GitClient?, pick: Pick?, lost: InUse?): InUse? {
+        val now = inUse(pick) ?: lost?.let { it.copy(held = held(it.server, null, null)) } ?: return null
+        val left = git?.takeUnless { now.signedIn }?.let { runCatching { AccountFile(it).signedOut(now.server) }.getOrDefault(now.login) } ?: return now
+        return now.copy(held = now.held.map { a -> if (a.login.equals(left, ignoreCase = true)) a.copy(from = a.from - HeldAccount.OWN) else a }.filter { it.from.isNotEmpty() })
     }
 
     /** The pick [git]'s calls go with now, picked again when the cached one has no host or was refused. Picks: off EDT. */
@@ -168,14 +217,29 @@ object ReviewHosts {
         while (true) {
             val since = forgetCount()
             val p = make()
-            synchronized(picked) { if (forgets.size == since) { picked[git.root] = p; return p } }
+            if (synchronized(picked) { (forgets.size == since).also { if (it) picked[git.root] = p } }) return p.also { if (picked[git.root] === it) used(git, it) }
         }
+    }
+
+    /**
+     * Which of this IDE's accounts [git]'s calls go through now, from a pick kept for it, never one a switch only tried: a Sign
+     * out elsewhere asks before the token goes ([lastUse]). A tool standing in for Review Lens's own changes nothing, as
+     * the repository goes back to it, nor does a pick of an account switched from meanwhile. ponytail: a switch to the
+     * account's other sign-in written between this read and this write may leave the folder counted, or not, until its next
+     * list; one lock over both files if that ever matters.
+     */
+    private fun used(git: GitClient, p: Pick) {
+        val server = p.host?.server ?: return
+        val (login, via) = runCatching { AccountFile(git).let { it.login(server) to it.via(server) } }.getOrElse { return }
+        if (if (p.account != null) login != null && !login.equals(p.account, ignoreCase = true) else p.standsIn != null || via == HeldAccount.OWN) return
+        runCatching { Accounts.ide.usedBy(server, p.account, git.root.toString()) }.onFailure { logger<ReviewHosts>().info("accounts.json not written", it) }
     }
 
     /**
      * [pick]'s account when its review lost its sign-in (spec/gitlab.md, step 7): picked again (a refused token is never
      * reused), no host, and one Review Lens can sign in to bring it back; null while a host answers, or when no host is
-     * for another reason (a CLI that didn't answer is said, never read as signed out). Pure: the caller picks ([now]).
+     * for another reason (a CLI that didn't answer is said, never read as signed out). In a repository signed out, by another
+     * IDE too, whom you left. Pure: the caller picks ([now]).
      */
     fun lostOf(pick: Pick): InUse? = pick.takeIf { it.host == null && it.signIn != null && !it.unanswered }?.inUse(emptyList())
 
@@ -186,21 +250,14 @@ object ReviewHosts {
      */
     fun forgetPicksNaming(server: String, login: String): Set<Path> = forget { names(it, server, login) }
 
-    /**
-     * Forgets every pick on Review Lens's own token on [server] of another account than [login]: signing in as [login]
-     * forgot that account's pair (spec/gitlab.md, step 5), so a checkout with no review on it picks again too.
-     */
-    fun forgetReplacedBy(server: String, login: String) = forget { replacedBy(it, server, login) != null }
-
     /** Forgets the picks [which] takes, keeping only the kind's words; the checkouts that had one. */
     private fun forget(which: (Pick) -> Boolean): Set<Path> = synchronized(picked) {
         forgets += which
-        picked.filterValues(which).onEach { (root, p) -> picked[root] = Pick(null, unit = p.unit, name = p.name) }.keys
+        picked.filterValues(which).onEach { (root, p) -> picked[root] = kindOnly(p) }.keys
     }
 
-    /** The account [pick] goes as on Review Lens's own token on [server] (only that names one), when another than [login]. */
-    internal fun replacedBy(pick: Pick, server: String, login: String): String? =
-        pick.account?.takeIf { pick.host?.server == server && !it.equals(login, ignoreCase = true) }
+    /** What stays of a forgotten pick: the kind's words and the server, so a review switched meanwhile still says whose it is. */
+    private fun kindOnly(p: Pick) = Pick(null, unit = p.unit, name = p.name, server = p.host?.server ?: p.server)
 
     /** Whether [pick] goes as [login] on [server], as the row names it ([Pick.inUse]). */
     internal fun names(pick: Pick, server: String, login: String): Boolean =
@@ -209,15 +266,33 @@ object ReviewHosts {
     /**
      * Makes [pick]'s account (made by [pickAs], its list read checked) [git]'s whatever was, on the server that pick
      * resolved, and keeps the pick: nothing is resolved again, unless picks were forgotten [since] it was made (a sign-in
-     * change meanwhile): then the next call picks again, as the account written. Throws when the pick has no host, so a
-     * switch never reports done without a write.
+     * change meanwhile): then the next call picks again, as the account written. A list begun before it is made again
+     * ([keep]). Remembered through [via], the sign-in you picked; with none, the one it had when you signed out here, though
+     * another stands in for it now, as the first is used again once it works. Throws when the pick has no host, so a switch never reports done without a write.
      */
-    fun switchTo(git: GitClient, pick: Pick, since: Int = forgetCount()) {
+    fun switchTo(git: GitClient, pick: Pick, since: Int = forgetCount(), via: String? = null) {
         val server = pick.host?.server ?: throw CliException("No host to switch on")
-        AccountFile(git).remember(server, pick.remembered ?: throw CliException("No account to switch to"))
+        val login = pick.remembered ?: throw CliException("No account to switch to")
+        AccountFile(git).let { it.remember(server, login, via ?: it.leftVia(server, login) ?: pick.via) }
         // its list read named the account: checked
-        synchronized(picked) { picked[git.root] = if (forgets.size == since) pick.copy(unchecked = false) else Pick(null, unit = pick.unit, name = pick.name) }
+        val kept = pick.copy(unchecked = false)
+        synchronized(picked) { picked[git.root] = if (forgets.size == since) kept else kindOnly(pick); forgets += { false } }
+        used(git, kept)
     }
+
+    /** Whether [git]'s repository goes as [login] on [server] already, or did until you signed out here: picking it changes only its sign-in. */
+    fun goesAs(git: GitClient, server: String, login: String): Boolean = AccountFile(git).let { it.login(server) ?: it.signedOut(server) }.equals(login, ignoreCase = true)
+
+    /**
+     * Which sign-in of [login] on [server] [git]'s calls go through now: the review's [pick]'s, else its last list's (glab's
+     * unchecked one too), one standing in included; with none made as [login], the one remembered, or left at a Sign out.
+     */
+    fun viaInUse(git: GitClient, server: String, login: String, pick: Pick? = null): String? =
+        (pick ?: picked[git.root])?.takeIf { it.host != null && names(it, server, login) }?.via
+            ?: AccountFile(git).let { f -> f.via(server)?.takeIf { f.login(server).equals(login, ignoreCase = true) } ?: f.leftVia(server, login) }
+
+    /** The list showed that the keychain didn't keep [login]'s sign-in on [server] ([Pick.notice]): not said again. */
+    fun said(server: String, login: String) = Accounts.ide.said(server, login)
 
     /** A list load's pick, whole: the host naming the repository to list, origin's fork and why there is no host. */
     fun forList(git: GitClient): Pick = keep(git) { pick(git, list = true) }
@@ -238,10 +313,13 @@ object ReviewHosts {
     }
 
     /** The host and account for [git], from the kind that claims origin's host; for a [list], on the repository it lists. */
-    private fun pick(git: GitClient, list: Boolean, remembered: String? = null): Pick {
+    private fun pick(git: GitClient, list: Boolean, login: String? = null, via: String? = null): Pick {
         val (server, remotes) = originsHost(git) ?: return Pick(null)
-        val login = remembered ?: AccountFile(git).login(server)
-        return connect(kinds, server) { it.connect(git, server, remotes, list, login) }
+        val file = AccountFile(git)
+        // signed out here: nobody is asked, gh and glab included; the card offers the way back
+        val left = try { file.signedOut(server) } catch (e: CliException) { return connect(kinds, server) { Pick(null, e.message, unanswered = true) } }
+        if (login == null && left != null) return connect(kinds, server) { Pick(null, signIn = server, signedOut = left) }
+        return connect(kinds, server) { it.connect(git, server, remotes, list, login ?: file.login(server), if (login != null) via ?: file.leftVia(server, login) else file.via(server)) }
     }
 
     /** The first of [kinds] claiming [server] connects; the pick carries that kind's [HostKind.unit] and name, whatever the kind put in it. */
