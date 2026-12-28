@@ -1,0 +1,19 @@
+{
+  "target": {
+    "key": "mr-6-949015d5",
+    "label": "!6 Sign webhook payloads",
+    "prNumber": 6,
+    "head": "feat/webhook-signature",
+    "base": "upstream/main",
+    "origin": "acme/webhooks",
+    "remote": "upstream",
+    "server": "gitlab.com"
+  },
+  "range": {
+    "from": "9c1e7a3b5d2f4e6a8b0c1d3e5f7a9b2c4d6e8f0a",
+    "to": "4d6e8f0a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e"
+  },
+  "scopeLabel": "All commits (1)",
+  "reviewed": {},
+  "seenHead": "4d6e8f0a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e"
+}

@@ -34,12 +34,22 @@ enum class ReviewUnit(
  */
 data class ReviewTarget(val key: String, val label: String, val prNumber: Int?, val head: String, val base: String, val repo: String? = null,
                         /** For a PR of origin's own (no [repo]): origin's repository when it was listed, so a review never follows origin moved. */
-                        val origin: String? = null) {
+                        val origin: String? = null,
+                        /** The project's own remote when it was listed, unless that is `origin`: say [ownRemote]. */
+                        val remote: String? = null,
+                        /** For a PR: the server it was listed on (`gitlab.com`), so a mirror with the same path never gets its calls; null when saved before 0.2.0. */
+                        val server: String? = null) {
+    /** The remote this review is fetched from when it is in the project's own repository (no [repo]). */
+    val ownRemote get() = remote ?: GitClient.REMOTE
+
     /** The base branch's name on its repository (`main`). */
-    val baseBranch get() = if (repo == null) base.removePrefix("${GitClient.REMOTE}/") else base
+    val baseBranch get() = if (repo == null) base.removePrefix("$ownRemote/") else base
+
+    /** The reviewed branch's name, without the project's own remote (`feat/export`). */
+    val headBranch get() = head.removePrefix("$ownRemote/")
 
     /** This target on base [branch], kept on the repository it is in. */
-    fun onBase(branch: String) = copy(base = baseOn(branch, repo))
+    fun onBase(branch: String) = copy(base = baseOn(branch, repo, ownRemote))
 
     /** The host's kind of review, read from its key, so a saved review is named right with no host signed in; a branch has none and falls back to [ReviewUnit.PR]: say [called]. */
     val unit get() = ReviewUnit.entries.firstOrNull { key.startsWith("${it.prefix}-") } ?: ReviewUnit.PR
@@ -53,12 +63,15 @@ data class ReviewTarget(val key: String, val label: String, val prNumber: Int?, 
     /** How the host names this review in text (`#7`, `!5`), or null for a branch. */
     val ref get() = prNumber?.let { unit.ref(it) }
 
+    /** The key of review [number] in this one's repository, its stack parent's. */
+    fun keyOf(number: Int) = key.replaceFirst("${unit.prefix}-$prNumber", "${unit.prefix}-$number")
+
     /** A review on the host: Finish posts to it and Viewed syncs with it; a branch has neither. */
     val reviewable get() = prNumber != null
 
     companion object {
         /**
-         * Review [number]'s key: `pr-7` (`mr-7` for [unit] MR) in origin's repository, `pr-7-<code>` in [repo] on [server]
+         * Review [number]'s key: `pr-7` (`mr-7` for [unit] MR) in the repository of the remote called `origin`, `pr-7-<code>` in [repo] on [server]
          * (spec/README.md, The state), so a review of another repository never shares a saved review with origin's of the same number.
          */
         fun keyOf(number: Int, repo: String? = null, server: String? = null, unit: ReviewUnit): String {
@@ -69,14 +82,18 @@ data class ReviewTarget(val key: String, val label: String, val prNumber: Int?, 
 
         // [key] names the state file `.git/review-lens/<key>.json`: the pr- and branch- prefixes keep a branch named
         // "active" or "pr-7" from overwriting the review in progress or another PR's state.
-        fun forPr(number: Int, title: String, head: String, base: String, repo: String? = null, server: String? = null, origin: String? = null, unit: ReviewUnit) =
-            ReviewTarget(keyOf(number, repo, server, unit), "${unit.ref(number)} $title", number, head, base, repo, origin.takeIf { repo == null })
+        fun forPr(number: Int, title: String, head: String, base: String, repo: String? = null, server: String? = null, origin: String? = null, remote: String = GitClient.REMOTE, unit: ReviewUnit) =
+            // a remote of another name: with the code, as `origin` may be added later for another repository (your fork)
+            ReviewTarget(keyOf(number, repo ?: origin.takeIf { remote != GitClient.REMOTE }, server, unit), "${unit.ref(number)} $title", number, head, base, repo, origin.takeIf { repo == null },
+                remote.takeIf { repo == null && it != GitClient.REMOTE }, server)
 
-        /** [ReviewTarget.base] for [branch]: `origin/<branch>`, or the bare name in another repository ([repo]). */
-        fun baseOn(branch: String, repo: String?) = if (repo == null) "${GitClient.REMOTE}/$branch" else branch
+        /** [ReviewTarget.base] for [branch]: `origin/<branch>` on the project's own [remote], or the bare name in another repository ([repo]). */
+        fun baseOn(branch: String, repo: String?, remote: String = GitClient.REMOTE) = if (repo == null) "$remote/$branch" else branch
 
-        fun forBranch(remoteBranch: String, base: String) = ReviewTarget(
-            "branch-" + remoteBranch.removePrefix("${GitClient.REMOTE}/").replace(Regex("[^A-Za-z0-9._-]"), "_"), remoteBranch, null, remoteBranch, base)
+        fun forBranch(remoteBranch: String, base: String, remote: String = GitClient.REMOTE) = ReviewTarget(
+            // another remote's name stays in the key, so `origin` added later keeps its own branch of that name apart
+            "branch-" + remoteBranch.removePrefix("${GitClient.REMOTE}/").replace(Regex("[^A-Za-z0-9._-]"), "_"), remoteBranch, null, remoteBranch, base,
+            remote = remote.takeIf { it != GitClient.REMOTE })
     }
 }
 

@@ -9,6 +9,16 @@ fun parseRemotes(urls: String): List<Remote> =
     urls.lines().mapNotNull { Regex("^(\\S+)\t(.+) \\(fetch\\)(?: \\[[^]]*])?$").find(it) }
         .map { Remote(it.groupValues[1], it.groupValues[2]) }.sortedBy { it.name }
 
+/**
+ * The project's own remote among [remotes] (spec/gitlab.md, Setting up a project), whose repository is listed and reviewed:
+ * [GitClient.REMOTE] when there is one, else of those naming a repository on a server `upstream`, else the first by name
+ * (a deploy remote sorts before it); else the first.
+ */
+fun ownRemote(remotes: List<Remote>): Remote? {
+    val onServer = remotes.filter { remotePath(it.url) != null }
+    return remotes.firstOrNull { it.name == GitClient.REMOTE } ?: onServer.firstOrNull { it.name == "upstream" } ?: onServer.firstOrNull() ?: remotes.firstOrNull()
+}
+
 /** The repository path in a remote URL (`acme/shop` from `git@github.com:acme/shop.git`), or null for a local path. */
 fun remotePath(url: String): String? {
     val path = Regex("^[a-z+]+://[^/]+/(.+)$").find(url)?.groupValues?.get(1)

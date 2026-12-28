@@ -140,8 +140,9 @@ class ReviewTargets(
         // what this list sees is written down, so a parent pushed to before the next list is said to have moved, not guessed
         val parents = StackStore(git).observe(prs, host.repository)
         val repo = listedRepo(git.originUrl(), host.repository)
+        val remote = git.ownRemoteName()
         val targets = prs.map { pr ->
-            ListedTarget(ReviewTarget.forPr(pr.number, pr.title, pr.head, ReviewTarget.baseOn(pr.base, repo), repo, host.server, host.repository, picked.unit), pr.title, pr, parents[pr.number])
+            ListedTarget(ReviewTarget.forPr(pr.number, pr.title, pr.head, ReviewTarget.baseOn(pr.base, repo, remote), repo, host.server, host.repository, remote, picked.unit), pr.title, pr, parents[pr.number])
         }
         val byNumber = targets.associateBy { it.pr!!.number }
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }
@@ -180,9 +181,10 @@ class ReviewTargets(
     }
 
     private fun branches(): List<ListedTarget> {
-        val base = git.defaultBase()
+        val remote = git.ownRemoteName()
+        val base = git.defaultBase(remote)
         return git.remoteBranches().filter { it != base }.map {
-            ListedTarget(ReviewTarget.forBranch(it, base), it.removePrefix("${GitClient.REMOTE}/"), null)
+            ReviewTarget.forBranch(it, base, remote).let { t -> ListedTarget(t, t.headBranch, null) }
         }
     }
 }

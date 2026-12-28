@@ -113,7 +113,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         }
         target.pr?.let { pr ->
             checksLabel.text = ""
-            background(project, "Loading checks for ${unit.ref(pr.number)}", { ReviewHosts.of(git)?.let { ReviewHosts.onRepositoryOf(git, it, target.target) }?.checks?.checks(pr.number) ?: Checks(ChecksState.NONE) }, current = { opened == opening }) { checks ->
+            background(project, "Loading checks for ${unit.ref(pr.number)}", { ReviewHosts.of(git, target.target)?.let { ReviewHosts.onRepositoryOf(git, it, target.target) }?.checks?.checks(pr.number) ?: Checks(ChecksState.NONE) }, current = { opened == opening }) { checks ->
                 checksLabel.text = checks.text
                 checksLabel.foreground = when (checks.state) {
                     ChecksState.FAILING -> ReviewColors.del
@@ -162,7 +162,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
                 .apply { foreground = ReviewColors.muted; font = JBFont.small() }, mutedLabel("wants to merge"), gap = 4))
             content.add(vgap(4))
         }
-        content.add(row(Pill(target.target.head.removePrefix("${GitClient.REMOTE}/"), ReviewColors.chip, ReviewColors.text, mono = true),
+        content.add(row(Pill(target.target.headBranch, ReviewColors.chip, ReviewColors.text, mono = true),
             mutedLabel("into"), Pill(base, ReviewColors.chip, ReviewColors.text, mono = true), onTop, gap = 6))
         content.add(stackSlot)
         pr?.let { markdownHtml(it.body, it.files) }?.let { content.add(vgap(10)); content.add(PrDescription(it)) }

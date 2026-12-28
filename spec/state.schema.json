@@ -38,6 +38,14 @@
           "type": "string",
           "description": "A PR of origin's own (no repo): origin's full path when it was listed; while origin names another the review's calls are refused (spec/README.md, Forks)"
         },
+        "remote": {
+          "type": "string",
+          "description": "The project's own git remote when this was listed, only when it isn't called origin (spec/gitlab.md, Setting up a project); base, and a branch's head, then start with it. Never set together with repo"
+        },
+        "server": {
+          "type": "string",
+          "description": "A PR's or MR's server when it was listed (gitlab.com), an SSH alias resolved; its calls go to no other, as a mirror there has the same path. Absent when saved before 0.2.0"
+        },
         "base": {
           "type": "string"
         }

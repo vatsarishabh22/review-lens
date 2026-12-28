@@ -317,8 +317,8 @@ class SwitchTest {
         val head = git("rev-parse", "HEAD")
         val blob = git("rev-parse", "HEAD:a.kt")
         val client = GitClient(dir)
-        fun save(key: String, to: String = head, from: String = base, origin: String? = "acme/shop", viewed: String = blob) = ReviewMeta.change(client, key) {
-            ReviewMeta(ReviewTarget(key, key, 1, "h", "origin/main", origin = origin), ScopeRange(from, to), "All", mapOf("a.kt" to viewed))
+        fun save(key: String, to: String = head, from: String = base, origin: String? = "acme/shop", viewed: String = blob, remote: String? = null) = ReviewMeta.change(client, key) {
+            ReviewMeta(ReviewTarget(key, key, 1, "h", "origin/main", origin = origin, remote = remote), ScopeRange(from, to), "All", mapOf("a.kt" to viewed))
         }
         save("pr-1")                                  // at the head: carried
         save("pr-2", to = mid, viewed = midBlob)      // a.kt viewed at mid, changed since (a pick, or a push): not
@@ -328,8 +328,9 @@ class SwitchTest {
         Files.writeString(client.gitDir.resolve("review-lens/pr-6.json"), "{ broken")  // unreadable: skipped, the rest go on
         save("pr-7", from = "0000000000000000000000000000000000000000")             // a range git no longer has: skipped
         save("pr-8", origin = null)                   // saved before reviews named their origin: origin's, carried
-        val heads = mapOf("pr-1" to head, "pr-2" to head, "mr-4" to head, "pr-5" to head, "pr-6" to head, "pr-7" to head, "pr-8" to head)
-        assertEquals(listOf("pr-1", "pr-8"), ReviewMeta.carryAll(client, heads, "acme/shop"))
+        save("pr-9-0a1b2c3d", origin = "acme/lib", remote = "upstream") // on a remote of another name: its key says the repository, carried whatever origin is now
+        val heads = mapOf("pr-9-0a1b2c3d" to head, "pr-1" to head, "pr-2" to head, "mr-4" to head, "pr-5" to head, "pr-6" to head, "pr-7" to head, "pr-8" to head)
+        assertEquals(listOf("pr-1", "pr-8", "pr-9-0a1b2c3d"), ReviewMeta.carryAll(client, heads, "acme/shop"))
         assertEquals(mapOf("a.kt" to true), ReviewMeta.load(client, "pr-1")!!.unsent)
         assertEquals(null, ReviewMeta.load(client, "pr-2")!!.unsent)
         assertEquals("run again, nothing new is queued", emptyList<String>(), ReviewMeta.carryAll(client, heads, "acme/shop"))

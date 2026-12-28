@@ -819,6 +819,32 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("lost as me", "me", service.lost?.login)
     }
 
+    fun `test a review goes on its own server again, neither its held sign-in nor the cached one of a mirror's used`() {
+        val mirror = object : ReviewHost by host(0) { override val server = "mirror.test" }
+        ReviewHosts.picked[git.root] = Pick(mirror) // made while a mirror was the project's own remote
+        loadWorking()
+        assertEquals("one saved before servers were goes on as it did", "mirror.test", service.account?.host?.server)
+        ReviewMeta.change(git, target.key) { it!!.copy(target = target.copy(server = "github.com")) }
+        ReviewHosts.picked[git.root] = service.account!! // the list's too, as the account its load remembered
+        load()
+        assertEquals("github.com", service.account?.host?.server)
+        assertEquals("github.com", service.callHost().server)
+    }
+
+    fun `test a review on another server than the project now says so, lost as nobody and nobody remembered there`() {
+        loadWorking()
+        ReviewMeta.change(git, target.key) { it!!.copy(target = target.copy(server = "gitlab.example")) }
+        Files.delete(git.gitDir.resolve("review-lens/account.json")); working = false // the mirror's sign-in has ended
+        load()
+        assertEquals("nobody lost, nobody held", "null null", "${service.lost?.login} ${service.account?.host}")
+        working = true
+        load(); val loads = service.loads
+        assertEquals("This review is on gitlab.example, but `origin` is on github.com: remove `origin` or point it back to gitlab.example, or exit the review",
+            runCatching { service.callHost() }.exceptionOrNull()?.message)
+        pump(500)
+        assertEquals("nobody remembered there, no load for it", "null 0", "${AccountFile(git).login("github.com")} ${service.loads - loads}")
+    }
+
     /** Nothing remembered for the checkout, its cached pick left. */
     private fun noAccount() { Files.deleteIfExists(git.gitDir.resolve("review-lens/account.json")) }
 

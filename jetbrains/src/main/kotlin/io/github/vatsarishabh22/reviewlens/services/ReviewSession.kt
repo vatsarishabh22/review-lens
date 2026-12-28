@@ -20,14 +20,14 @@ class ReviewSession(val git: GitClient, private val host: (ReviewTarget) -> Revi
 
     /** Fetches [target] (and its stack [parent]'s head with it, when the PR is compared from it) and lists what it adds. */
     fun load(target: ReviewTarget, parent: StackParent? = null): LoadedTarget {
-        val n = target.prNumber ?: return git.fetchAll().let { local(target, git.revParse(target.head)) }
+        val n = target.prNumber ?: return git.fetchAll(target.ownRemote).let { local(target, git.revParse(git.remoteRef(target.head))) }
         val host = host(target)
         val from = parent?.takeUnless { it.moved || it.onBranch }
         // a PR in another repository is fetched from it, the way origin is reached (spec/README.md, Forks)
         val source = target.repo?.let { repo -> ReviewHosts.fetchSource(git, repo) ?: throw CliException("Can't reach $repo: origin names no repository") }
-        val parentKey = from?.let { ReviewTarget.keyOf(it.number, target.repo, host.server, target.unit) }
+        val parentKey = from?.let { target.keyOf(it.number) }
         val head = git.revParse(git.fetchReview(host.headRef(n), target.key, target.baseBranch,
-            from?.let { host.headRef(it.number) to parentKey!! }, source, target.repo?.let { baseInto(target) }))
+            from?.let { host.headRef(it.number) to parentKey!! }, source, target.repo?.let { baseInto(target) }, target.ownRemote))
         return loaded(target, head, parent, parentKey?.let { git.revParse(git.reviewRef(it)) })
     }
 
@@ -61,8 +61,8 @@ class ReviewSession(val git: GitClient, private val host: (ReviewTarget) -> Revi
     /** Where a PR in another repository keeps its base, fetched from there, as no `origin/` ref holds it (spec/README.md, Forks). */
     private fun baseInto(target: ReviewTarget) = git.reviewRef("${target.key}-into")
 
-    /** What the merge base is read from: [baseInto] for another repository's PR, else [ReviewTarget.base] as git resolves it (`origin/main`). */
-    private fun baseRef(target: ReviewTarget) = if (target.repo == null) target.base else baseInto(target)
+    /** What the merge base is read from: [baseInto] for another repository's PR, else [ReviewTarget.base] on its remote (`origin/main`). */
+    private fun baseRef(target: ReviewTarget) = if (target.repo == null) git.remoteRef(target.base) else baseInto(target)
 
     /**
      * Where a stacked PR's own changes start (spec/README.md, Stacks): its parent's head, or that merged with the newer

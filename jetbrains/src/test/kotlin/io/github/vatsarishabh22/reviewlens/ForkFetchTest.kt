@@ -173,6 +173,114 @@ class ForkFetchTest {
         assertEquals("a review naming its own repository still reaches it", "acme/shop", ReviewHosts.onRepositoryOf(work, listing("me/shop"), target).repository)
     }
 
+    /** The project as cloned with its one remote called [name], on acme/shop itself. */
+    private fun ownRemoteCalled(name: String) {
+        git(work.root, "remote", "set-url", "origin", "git@fakehost:acme/shop"); git(work.root, "remote", "rename", "origin", name); git(work.root, "fetch", "-q", name)
+    }
+
+    /** What the list of acme/shop with its PR 7 gives. */
+    private fun listed(): ReviewTarget {
+        val one = object : ReviewHost by host { override fun openPullRequests() = OpenReviews(listOf(PullRequest(7, "t", "feat", "abc", "main", Person("a", "A")))) }
+        return ReviewTargets(work, { Pick(one) }, held = { _, _, _ -> emptyList() }).list().targets.single().target
+    }
+
+    @Test
+    fun `a project whose only remote isn't called origin is listed, fetched and refused by that remote`() {
+        ownRemoteCalled("team/up") // git allows a slash
+        val mine = listed()
+        assertEquals(listOf("pr-7-fe4abaed", null, "acme/shop", "team/up", "team/up/main", "main", "github.com"), mine.run { listOf(key, repo, origin, remote, base, baseBranch, server) })
+        assertEquals(own, session.load(mine).commits.map { it.subject })
+        assertEquals("a base the host moved keeps the remote", "team/up/release", mine.onBase("release").base)
+        git(work.root, "remote", "set-url", "team/up", "git@fakehost:me/shop")
+        assertEquals("This review is on acme/shop, but `team/up` now names me/shop: point `team/up` back to acme/shop, or exit the review",
+            assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, host, mine) }.message)
+    }
+
+    @Test
+    fun `a review stays on its own remote when origin appears later, and one saved without a name is on origin`() {
+        ownRemoteCalled("upstream")
+        val mine = listed().copy(server = "fakehost")
+        git(work.root, "remote", "add", "origin", "git@fakehost:me/shop")
+        assertEquals("the project's own is origin again", "git@fakehost:me/shop", work.originUrl())
+        fun on(server: String) = object : ReviewHost by listing("me/shop") { override val server = server }
+        assertEquals("acme/shop", ReviewHosts.onRepositoryOf(work, on("fakehost"), mine).repository)
+        assertEquals(own, ReviewSession(work) { ReviewHosts.onRepositoryOf(work, on("fakehost"), it) }.load(mine).commits.map { it.subject })
+        git(work.root, "remote", "set-url", "origin", "https://github.com/acme/shop") // a mirror on another server, the same path
+        val e = assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, on("github.com"), mine) }
+        assertEquals("This review is on fakehost, but `origin` is on github.com: remove `origin` or point it back to fakehost, or exit the review", e.message)
+        val parents = ReviewTarget.forPr(7, "t", "feat", "main", "acme/shop", "fakehost", unit = ReviewUnit.PR)
+        assertEquals("a parent's review too", e.message, assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, on("github.com"), parents) }.message)
+        assertEquals("one saved before servers were goes on as it did", "acme/shop", ReviewHosts.onRepositoryOf(work, on("github.com"), mine.copy(server = null)).repository)
+        git(work.root, "remote", "set-url", "origin", "git@fakehost:me/shop")
+        assertEquals("acme/shop", ReviewHosts.repositoryOf(work, mine.copy(origin = null)))
+        assertEquals("me/shop", ReviewHosts.repositoryOf(work, ReviewTarget.forPr(7, "t", "feat", "origin/main", unit = ReviewUnit.PR)))
+        assertEquals("origin is never written, so a review saved before reads the same", null, ReviewTarget.forPr(7, "t", "feat", "origin/main", remote = "origin", unit = ReviewUnit.PR).remote)
+        assertEquals("a parent's PR is on no remote of the project", null, ReviewTarget.forPr(7, "t", "feat", "main", "acme/shop", "github.com", remote = "upstream", unit = ReviewUnit.PR).remote)
+    }
+
+    @Test
+    fun `a sign-in kept for a mirror's server is never used for the review, whatever remotes are left`() {
+        val mirror = Pick(host) // on github.com
+        val mine = target.copy(server = "gitlab.com")
+        assertEquals("the list may", true, ReviewHosts.usable(work, mirror))
+        assertEquals(false, ReviewHosts.usable(work, mirror, mine))
+        assertEquals(true, ReviewHosts.usable(work, mirror, target))
+        assertEquals("one saved before servers were", true, ReviewHosts.usable(work, mirror, mine.copy(server = null)))
+        ReviewHosts.picked[work.root] = mirror
+        val kinds = ReviewHosts.kinds; ReviewHosts.kinds = emptyList() // no real gh is asked
+        try {
+            assertSame(host, ReviewHosts.of(work, target))
+            // a call picks again, and nobody is signed in to fakehost: the mirror's isn't taken
+            assertEquals("Sign in to this repository's host", assertThrows(CliException::class.java) { ReviewHosts.forReview(work, mine) }.message)
+        } finally { ReviewHosts.kinds = kinds; ReviewHosts.picked.remove(work.root) }
+    }
+
+    @Test
+    fun `drafts on a remote not called origin stay with their PR when your fork becomes origin`() {
+        ownRemoteCalled("upstream")
+        val before = listed()
+        assertEquals("its stack parent is in the same repository", "pr-77-fe4abaed", before.keyOf(77))
+        git(work.root, "remote", "add", "origin", "git@fakehost:me/shop")
+        assertEquals("the same PR, now of the fork's parent", before.key to "acme/shop", listed().run { key to repo })
+        assertEquals("the fork's own #7 is another", "pr-7", ReviewTarget.forPr(7, "t", "feat", "origin/main", null, "github.com", "me/shop", unit = ReviewUnit.PR).key)
+    }
+
+    @Test
+    fun `a local branch called as a remote's branch is never read for it`() {
+        ownRemoteCalled("upstream")
+        git(work.root, "remote", "set-head", "upstream", "main")
+        val first = git(work.root, "rev-list", "--max-parents=0", "upstream/main")
+        git(work.root, "branch", "upstream/main", first); git(work.root, "branch", "upstream/feat", first)
+        assertEquals("the base", own, session.load(listed()).commits.map { it.subject })
+        val feat = ReviewTargets(work, { Pick(null) }, held = { _, _, _ -> emptyList() }).list().targets.also { all -> assertFalse(all.any { it.title == "main" }) }.single { it.title == "feat" }
+        assertEquals("a branch's head", own, session.load(feat.target).commits.map { it.subject })
+    }
+
+    @Test
+    fun `without a host, the branches of a remote not called origin are listed by their own names and reviewed`() {
+        ownRemoteCalled("upstream")
+        val branches = ReviewTargets(work, { Pick(null) }, held = { _, _, _ -> emptyList() }).list().targets
+        val feat = branches.single { it.title == "feat" }.target
+        assertEquals(listOf("branch-upstream_feat", "upstream/feat", "upstream/main", "upstream"), feat.run { listOf(key, head, base, remote) })
+        assertEquals("the same review once origin is the project's own", feat.key, ReviewTarget.forBranch("upstream/feat", "origin/main").key)
+        assertEquals("origin's own branch is another", "branch-feat", ReviewTarget.forBranch("origin/feat", "origin/main").key)
+        assertEquals("the base itself isn't offered", emptyList<String>(), branches.map { it.title }.filter { it == "main" })
+        assertEquals(own, session.load(feat).commits.map { it.subject })
+    }
+
+    @Test
+    fun `the project's own remote is origin, else upstream, else the first by name on a server`() {
+        fun own(vararg r: Pair<String, String>) = ownRemote(parseRemotes(r.joinToString("\n") { (n, u) -> "$n\t$u (fetch)\n$n\t$u (push)" }))?.name
+        assertEquals("origin", own("gitlab" to "git@gitlab.com:a/b.git", "origin" to "git@github.com:a/b.git"))
+        assertEquals("a local origin stays the project's own", "origin", own("gitlab" to "git@gitlab.com:a/b.git", "origin" to "/srv/b.git"))
+        assertEquals("a deploy remote sorts first", "upstream", own("heroku" to "https://git.heroku.com/app.git", "upstream" to "git@github.com:a/b.git"))
+        assertEquals("gitlab", own("work" to "git@github.com:a/b.git", "gitlab" to "https://gitlab.com/a/b.git"))
+        assertEquals("an upstream on a disk names no repository", "gitlab", own("upstream" to "/srv/b.git", "gitlab" to "https://gitlab.com/a/b.git"))
+        assertEquals("a backup on a disk is passed over", "gitlab", own("backup" to "/Volumes/usb/b.git", "gitlab" to "https://gitlab.com/a/b.git"))
+        assertEquals("backup", own("backup" to "/Volumes/usb/b.git"))
+        assertEquals(null, own())
+    }
+
     @Test
     fun `a host's list names its reviews its own way, keys and words`() {
         val gitlab = object : ReviewHost by listing("me/shop") {

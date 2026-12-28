@@ -24,7 +24,7 @@ flowchart LR
 
 What git already knows comes first; the host is asked only when git can't say.
 
-1. Read `origin`'s URL and take its host, an SSH alias resolved to its `HostName` (as for GitHub). No remote, or remotes
+1. Read the URL of the project's own remote (`origin` below; [Setting up a project](#setting-up-a-project) says which one when none has that name) and take its host, an SSH alias resolved to its `HostName` (as for GitHub). No remote, or remotes
    on two hosts: [Setting up a project](#setting-up-a-project) asks. Not a Git repository: the panel says so, with no
    button (a repository made now has nothing to review).
 2. **Over SSH, the greeting names both the host's kind and the account git connects as** (whose key it is, not what it may do): `ssh -T git@<host or alias>`, the same key
@@ -71,7 +71,7 @@ Self-managed GitLab works the same way: the host is whatever `origin` points at.
 
 ## Setting up a project
 
-Not built yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
+The rule for remotes on one host is built, the rest isn't yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
 reviews for <project>", that asks in this order and skips what is already known: **Where is the code? Who are you there?
 Which repository is it?** (only when the project has no remote) and then the list. No text says "remote" or "origin".
 Afterwards the list has one line on top, "Repository: <repository> on <host>", plain text; it is a menu only when there is
@@ -79,7 +79,8 @@ something to choose (two hosts, or a fork), greyed during a review. In a fork it
 README's [Forks](README.md#forks), with that line's menu as it is. The page also takes the place of the sign-in card above the branches ([Signing in](#signing-in)):
 the card is its second step, and "Review a branch instead" shows the branches.
 
-- **One remote**, whatever its name: it is the project's. **Several on one host**: `origin`, else the first by name.
+- **One remote**, whatever its name: it is the project's. **Several on one host**: `origin`, else of
+  those whose URL names a repository on a server (a backup on a disk is passed over) `upstream`, else the first by name. Until the question for two hosts is built, the same rule picks there.
 - **Remotes on GitHub and on GitLab**: asked once, "Which one do you review on?", remembered for this checkout,
   changeable in the line's menu. Every read, fetch and account then follows that remote, not the name `origin`.
 - **A company's server**: its kind as in step 4 of [Picking the host](#picking-the-host), then a pasted token. A button opens the server's own

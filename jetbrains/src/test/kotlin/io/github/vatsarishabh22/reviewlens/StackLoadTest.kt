@@ -15,7 +15,7 @@ class StackLoadTest {
     private val repo: Path = Files.createTempDirectory("review-lens-stack")
     private val git = GitClient(repo)
     private val session = ReviewSession(git)
-    private val child = ReviewTarget("pr-2", "#2 child", 2, "child", "main")
+    private val child = ReviewTarget("pr-2", "#2 child", 2, "child", "origin/main")
 
     private fun sh(vararg args: String): String {
         val p = ProcessBuilder("git", "-c", "user.name=t", "-c", "user.email=t@t", *args).directory(repo.toFile()).redirectErrorStream(true).start()
@@ -23,6 +23,8 @@ class StackLoadTest {
         check(p.waitFor() == 0) { "git ${args.joinToString(" ")}: $out" }
         return out.trim()
     }
+    /** A repository whose remote's branches are always where its own are. */
+    private fun init() { sh("init", "-q", "-b", "main"); for (b in listOf("main", "parent")) sh("symbolic-ref", "refs/remotes/origin/$b", "refs/heads/$b") }
     private fun commit(file: String, text: String): String {
         Files.writeString(repo.resolve(file), text); sh("add", "."); sh("commit", "-qm", file); return sh("rev-parse", "HEAD")
     }
@@ -30,7 +32,7 @@ class StackLoadTest {
 
     /** main: base.txt. parent (#1): p.py. child (#2) on top of it: c.py. Returns the parent's head. */
     private fun stack(): String {
-        sh("init", "-q", "-b", "main"); commit("base.txt", "b\n")
+        init(); commit("base.txt", "b\n")
         sh("checkout", "-qb", "parent"); val parent = commit("p.py", "p\n")
         sh("checkout", "-qb", "child"); commit("c.py", "c\n")
         return parent
@@ -59,7 +61,7 @@ class StackLoadTest {
 
     @Test
     fun `a newer main that conflicts with the parent compares with main and says so`() {
-        sh("init", "-q", "-b", "main"); commit("x.txt", "base\n")
+        init(); commit("x.txt", "base\n")
         sh("checkout", "-qb", "parent"); val parent = commit("x.txt", "parent\n")
         sh("checkout", "-qb", "child"); commit("c.py", "c\n")
         sh("checkout", "-q", "main"); commit("x.txt", "main\n")
@@ -127,11 +129,11 @@ class StackLoadTest {
 
     @Test
     fun `stacked the host's way, the PR compares from its parent's branch as any PR does, and never warns`() {
-        sh("init", "-q", "-b", "main"); commit("base.txt", "b\n")
+        init(); commit("base.txt", "b\n")
         sh("checkout", "-qb", "parent"); commit("p.py", "p\n")
         sh("checkout", "-qb", "child"); commit("c.py", "c\n")
         sh("checkout", "-q", "parent"); commit("p2.py", "later\n") // the parent is pushed to; the PR's base is its branch
-        val onBranch = ReviewTarget("pr-2", "#2 child", 2, "child", "parent")
+        val onBranch = ReviewTarget("pr-2", "#2 child", 2, "child", "origin/parent")
         val loaded = session.loaded(onBranch, sh("rev-parse", "child"), StackParent(1, onBranch = true), null)
         assertEquals(listOf("c.py"), paths(loaded))
         assertEquals(1 to null, loaded.parent to loaded.note)

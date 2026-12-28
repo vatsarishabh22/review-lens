@@ -258,10 +258,10 @@ class ReviewLifecycleTest {
     fun `starting a review remembers the head it started on, for the next since-your-last-review`() {
         val head = setUp()
         val session = ReviewSession(GitClient(repo))
-        val local = target.copy(base = "main") // the fixture repo has no remote
-        val loaded = session.local(local, head)
+        git("update-ref", "refs/remotes/origin/main", "main")
+        val loaded = session.local(target, head)
         session.begin(loaded, resolveScope(loaded.start, loaded.commits, emptyList()), "All commits (1)")
-        assertEquals(head, ReviewMeta.load(GitClient(repo), local.key)!!.seenHead)
+        assertEquals(head, ReviewMeta.load(GitClient(repo), target.key)!!.seenHead)
     }
 
     @Test
@@ -269,13 +269,13 @@ class ReviewLifecycleTest {
         val head = setUp()
         val git = GitClient(repo)
         val session = ReviewSession(git)
-        val local = target.copy(base = "main")
-        val loaded = session.local(local, head)
+        git("update-ref", "refs/remotes/origin/main", "main")
+        val loaded = session.local(target, head)
         val range = resolveScope(loaded.start, loaded.commits, emptyList())
         session.begin(loaded, range, "All commits (1)")
-        saved(git, ReviewMeta.load(git, local.key)!!.copy(reviewed = mapOf("app.py" to "b"), unsent = mapOf("app.py" to true)))
+        saved(git, ReviewMeta.load(git, target.key)!!.copy(reviewed = mapOf("app.py" to "b"), unsent = mapOf("app.py" to true)))
         session.begin(loaded, range, "Commit abc1234")
-        val meta = ReviewMeta.load(git, local.key)!!
+        val meta = ReviewMeta.load(git, target.key)!!
         assertEquals("Commit abc1234" to mapOf("app.py" to "b"), meta.scopeLabel to meta.reviewed)
         assertEquals(mapOf("app.py" to true), meta.unsent)
     }

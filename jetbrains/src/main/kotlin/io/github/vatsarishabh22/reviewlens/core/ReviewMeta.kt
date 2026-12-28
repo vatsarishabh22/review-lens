@@ -112,7 +112,7 @@ data class ReviewMeta(
         fun carryAll(git: GitClient, heads: Map<String, String>, origin: String?): List<String> = heads.keys.sorted().filter { key ->
             runCatching {
                 val saved = load(git, key) ?: return@runCatching false
-                val elsewhere = saved.target.origin?.let { !it.equals(origin, ignoreCase = true) } == true
+                val elsewhere = saved.target.takeIf { it.remote == null }?.origin?.let { !it.equals(origin, ignoreCase = true) } == true // on another remote, the key names its repository
                 if (elsewhere || saved.range.to != heads[key]) return@runCatching false
                 val changes = git.changes(saved.range)
                 change(git, key) { (it ?: saved).carried(changes) }.unsent != saved.unsent

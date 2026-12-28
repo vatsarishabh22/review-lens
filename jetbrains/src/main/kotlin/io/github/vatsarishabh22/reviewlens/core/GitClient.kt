@@ -20,17 +20,26 @@ class GitClient(val root: Path) {
     /**
      * Fetches a review's [head] (the host's refspec source) into [reviewRef], plus its [base] branch, and a stack [parent]'s
      * head (its refspec source and state key) in the same call, from [url] with the base [into] a private ref, or else
-     * from `origin` with the base in `origin/`; returns the review's ref.
+     * from [remote] with the base in its own refs (`origin/`); returns the review's ref.
      */
-    fun fetchReview(head: String, key: String, base: String, parent: Pair<String, String>? = null, url: String? = null, into: String? = null): String {
+    fun fetchReview(head: String, key: String, base: String, parent: Pair<String, String>? = null, url: String? = null, into: String? = null, remote: String = REMOTE): String {
         val ref = reviewRef(key)
-        git("fetch", "--no-tags", url ?: REMOTE, "+$head:$ref", "+refs/heads/$base:${into ?: "refs/remotes/$REMOTE/$base"}",
+        git("fetch", "--no-tags", url ?: remote, "+$head:$ref", "+refs/heads/$base:${into ?: "refs/remotes/$remote/$base"}",
             *listOfNotNull(parent?.let { (source, parentKey) -> "+$source:${reviewRef(parentKey)}" }).toTypedArray())
         return ref
     }
 
-    /** `origin`'s URL, or null when there is no `origin`. */
-    fun originUrl(): String? = runCatching { git("remote", "get-url", REMOTE) }.getOrNull()?.ifBlank { null }
+    /** The project's own remote, usually `origin`; null without remotes. */
+    fun ownRemote(): Remote? = ownRemote(parseRemotes(remoteUrls()))
+
+    /** [ownRemote]'s URL: "origin" in this code's words is the project's own remote, whatever its name. */
+    fun originUrl(): String? = ownRemote()?.url
+
+    /** [ownRemote]'s name; `origin` without remotes. */
+    fun ownRemoteName(): String = ownRemote()?.name ?: REMOTE
+
+    /** The URL of the remote named [name]; null when there is none. */
+    fun remoteUrl(name: String): String? = runCatching { git("remote", "get-url", name) }.getOrNull()?.ifBlank { null }
 
     /** Every remote's fetch URL as git uses it (`url.<base>.insteadOf` applied, as gh reads it), `git remote -v` lines; empty without remotes. */
     fun remoteUrls(): String = runCatching { git("remote", "-v") }.getOrDefault("")
@@ -38,14 +47,18 @@ class GitClient(val root: Path) {
     /** Every remote's own [setting] as `remote.<name>.<setting> <value>` lines; empty without one. */
     fun remoteSettings(setting: String): String = runCatching { git("config", "--get-regexp", "^remote\\..*\\.$setting$") }.getOrDefault("")
 
-    fun fetchAll() = git("fetch", "--no-tags", REMOTE)
+    fun fetchAll(remote: String) = git("fetch", "--no-tags", remote)
 
     fun remoteBranches(): List<String> =
         // lstrip, not short: git shortens refs/remotes/origin/HEAD to a bare "origin", which slipped past the HEAD filter
         git("branch", "-r", "--format=%(refname:lstrip=2)").lines().filter { it.isNotBlank() && !it.endsWith("/HEAD") }
 
-    fun defaultBase(): String =
-        runCatching { git("symbolic-ref", "--short", "refs/remotes/$REMOTE/HEAD") }.getOrDefault("$REMOTE/main")
+    fun defaultBase(remote: String): String =
+        // not --short: beside a local branch of the same name git answers `remotes/upstream/main`
+        runCatching { git("symbolic-ref", "refs/remotes/$remote/HEAD").removePrefix("refs/remotes/") }.getOrDefault("$remote/main")
+
+    /** The ref of [remoteBranch] (`upstream/main`) by its full name: a local branch may have the short one, and git reads that first. */
+    fun remoteRef(remoteBranch: String) = "refs/remotes/$remoteBranch"
 
     fun mergeBase(a: String, b: String): String = git("merge-base", a, b)
 
@@ -151,7 +164,7 @@ class GitClient(val root: Path) {
     private fun git(vararg args: String) = runCli(root, "git", *args)
 
     companion object {
-        // ponytail: assumes the GitHub remote is "origin"; make it a setting when a fork-based repo needs another.
+        /** The usual name of the project's own remote, and the one a review saved without a name is on. */
         const val REMOTE = "origin"
         // The IDE's settings folder. Only its untracked files are left out of a park; an ignored `.idea` (the plugin
         // template's shape) lists none, so no exclude ever names an ignored path, which git add would refuse.
