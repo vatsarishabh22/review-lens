@@ -1572,7 +1572,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
         // none of them: the branches, and a way back
         click("Something else"); assertTrue(waitUntil { "This website isn't supported yet" in words() }); pump(200)
-        assertTrue("${words()}", words().containsAll(listOf("Review Lens works with GitLab and GitHub today. git.acme.test's branches are below.", "feat/x", "[Back]")) && "Where is the code?" !in words())
+        assertTrue("${words()}", words().containsAll(listOf("Review Lens works with GitLab and GitHub today. Requests help decide what comes next. Your branches are below.", "feat/x", "[Request your website]", "[Back]")) && "Where is the code?" !in words())
         assertEquals("Repository: acme/shop on git.acme.test", line(panel))
         click("Back"); assertEquals("asked again, the branches away", "${head + listOf("What does git.acme.test run?", "Your team's review page shows it.") + asks} null", "${words()} ${line(panel)}")
         relist(); assertEquals("a list read again leaves the question, no line above it", "true null", "${"What does git.acme.test run?" in words()} ${line(panel)}")
@@ -1601,6 +1601,27 @@ class LostRaceTest : BasePlatformTestCase() {
             token = null; relist(); assertTrue("${words()}", "asha is signed out" in words()); click("Sign in again as asha")
             assertTrue("${words()}", words().containsAll(listOf("Connect to git.acme.test as asha", "[Cancel]"))); click("Cancel"); assertTrue("asha is signed out" in words())
         } finally { io.github.vatsarishabh22.reviewlens.host.signin.Accounts.ide.signOut("git.acme.test", "asha"); assertEquals(store, ideRows.read()) }
+    }
+
+    fun `test a website known not to be supported is said at once over its branches, and asked for from the browser`() {
+        loadWorking(); exit(); pump(200)
+        sh("remote", "set-url", "origin", "https://bitbucket.org/acme/shop.git"); sh("update-ref", "refs/remotes/origin/feat/x", "HEAD")
+        serverSays = { fail("bitbucket.org was asked what it runs"); null }
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        fun shown(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) shown(it) else emptyList() }
+        fun words(c: java.awt.Container) = shown(c).mapNotNull { when (it) { is javax.swing.text.JTextComponent -> it.text; is javax.swing.JLabel -> it.text; is javax.swing.AbstractButton -> "[${it.text}]"; else -> null }?.ifEmpty { null } }
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        assertTrue("${words(list)}", waitUntil { "Bitbucket isn't supported yet" in words(list) && "feat/x" in words(list) })
+        assertEquals("nothing to go back to, no other question", listOf(true, false, false), listOf("[Request Bitbucket]", "[Back]", "Where is the code?").map { it in words(list) })
+        assertEquals("Repository: acme/shop on bitbucket.org", line(panel))
+
+        val sent = "Your browser opened the request. Nothing is sent until you submit it there."; val pages = mutableListOf<String>(); var back = 0
+        for ((runs, button) in listOf(ServerRuns("bitbucket.org", emptyList(), other = true, website = "Bitbucket") to "Request Bitbucket", ServerRuns("git.acme.test", emptyList(), other = true) to "Request your website")) {
+            val card = io.github.vatsarishabh22.reviewlens.ui.UnsupportedCard(runs, { pages += it }) { back++ }
+            assertFalse(sent in words(card)); shown(card).filterIsInstance<javax.swing.JButton>().single { it.text == button }.doClick(); assertTrue(sent in words(card))
+            shown(card).filterIsInstance<javax.swing.JButton>().filter { it.text == "Back" }.forEach { it.doClick() }
+        }
+        assertEquals("a company server's name is in no request", listOf("Bitbucket", null).map(io.github.vatsarishabh22.reviewlens.host.UnsupportedWebsites::requestPage) to 1, pages to back)
     }
 
     /** Lets what a click just started reach its end, from a thread that isn't the EDT. */

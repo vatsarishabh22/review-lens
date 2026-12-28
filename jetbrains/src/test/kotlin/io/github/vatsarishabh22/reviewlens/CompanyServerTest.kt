@@ -3,6 +3,7 @@ package io.github.vatsarishabh22.reviewlens
 import com.sun.net.httpserver.HttpServer
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
+import io.github.vatsarishabh22.reviewlens.host.UnsupportedWebsites
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubApi
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubKind
 import io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabApi
@@ -100,6 +101,27 @@ class CompanyServerTest {
         assertEquals("the whole page while it is asked, never once it isn't", listOf(true, true, false), listOf<(Listing) -> Boolean>({ it.settingUp }).flatMap { up ->
             fun list(kind: String?, other: Boolean = false) = ReviewTargets(git, { Pick(null, server = "git.acme.test", signIn = "git.acme.test".takeIf { kind != null }, runs = ServerRuns("git.acme.test", emptyList(), kind, other = other)) }).list()
             listOf(up(list(null)), up(list("GitLab")), up(list(null, other = true))) })
+    }
+
+    @Test
+    fun `a website known by its name to be none of them is never asked about, nor you, whatever was kept`() {
+        val names = listOf("bitbucket.org", "altssh.bitbucket.org", "dev.azure.com", "ssh.dev.azure.com", "acme.visualstudio.com", "vs-ssh.visualstudio.com", "codeberg.org", "gitea.com", "git.acme.test", "bitbucket.org.acme.test", "acme.visualstudio.com.test")
+        assertEquals(listOf("Bitbucket", "Bitbucket", "Azure DevOps", "Azure DevOps", "Azure DevOps", "Azure DevOps", "Codeberg", "Gitea", null, null, null), names.map(UnsupportedWebsites::nameOf))
+        remote("origin", "git@ssh.dev.azure.com:v3/acme/shop/shop")
+        answer = { says(401, "{\"message\":\"401 Unauthorized\"}") }
+        assertEquals("null false true null Azure DevOps [] false", ReviewHosts.forList(git).let { "${it.said()} ${it.runs?.website} $asked ${Files.exists(file)}" })
+        ReviewHosts.serverKinds.say("ssh.dev.azure.com", "GitLab") // an answer kept before its name was known
+        val (gl, gh) = ReviewHosts.kinds; ReviewHosts.kinds = listOf(object : HostKind by gl { override fun claims(server: String, on: Machine) = true }, gh)
+        assertEquals("null false true null", ReviewHosts.forList(git).said())
+        assertEquals("not supported by your word: no name to give", "true null", ReviewHosts.let { h -> h.kinds = listOf(gl, gh); remote("own", "https://git.acme.test/a/b.git"); WebsiteChoice(git).choose("own"); h.serverRuns(git, "git.acme.test", null); h.forList(git).runs.let { "${it?.other} ${it?.website}" } })
+        remote("hub", "https://github.com/acme/shop.git"); WebsiteChoice(git).choose("hub")
+        assertEquals("a website that is supported is a click away, and back", listOf("github.com", "ssh.dev.azure.com"), ReviewHosts.forList(git).websites?.all?.map { it.server })
+    }
+
+    @Test
+    fun `a request names a website known by its name, or none, and nothing else`() {
+        assertEquals("https://github.com/vatsarishabh22/review-lens/issues/new?title=Support%20Azure%20DevOps&body=I%20review%20on%20Azure%20DevOps%20and%20would%20like%20Review%20Lens%20to%20work%20with%20it.", UnsupportedWebsites.requestPage("Azure DevOps"))
+        assertEquals("https://github.com/vatsarishabh22/review-lens/issues/new?title=Support%20another%20website&body=Which%20website%20is%20it%3F%20This%20page%20is%20public%2C%20so%20leave%20out%20your%20company%27s%20address.", UnsupportedWebsites.requestPage(null))
     }
 
     @Test

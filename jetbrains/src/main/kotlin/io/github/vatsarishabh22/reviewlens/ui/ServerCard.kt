@@ -1,8 +1,10 @@
 package io.github.vatsarishabh22.reviewlens.ui
 
+import com.intellij.ide.BrowserUtil
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import io.github.vatsarishabh22.reviewlens.core.ServerRuns
+import io.github.vatsarishabh22.reviewlens.host.UnsupportedWebsites
 import java.awt.BorderLayout
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -21,13 +23,19 @@ internal class ServerCard(runs: ServerRuns, again: Boolean, onAnswer: (String?) 
     }
 }
 
-/** A server no kind here is (the prototype's "isn't supported yet"), above the branches; [onBack] asks again what it runs. */
-internal class UnsupportedCard(runs: ServerRuns, onBack: () -> Unit) : JPanel(BorderLayout()) {
+/**
+ * A server no kind here is (the prototype's "isn't supported yet"), above the branches, with a request for it to send from the browser.
+ * [onBack] asks again what it runs, where you said so: a website known by its name has nothing to ask.
+ */
+internal class UnsupportedCard(runs: ServerRuns, browse: (String) -> Unit = { BrowserUtil.browse(it) }, onBack: () -> Unit) : JPanel(BorderLayout()) {
     init {
         isOpaque = false; border = JBUI.Borders.empty(8, 10, 4, 10)
-        add(SignInCard.framed(wrappingText("This website isn't supported yet", JBFont.label().asBold()),
-            fine("Review Lens works with ${runs.choices.joinToString(" and ") { it.name }} today. ${runs.server}'s branches are below."),
-            vgap(5), SignInCard.buttons(JButton("Back").apply { isOpaque = false; addActionListener { onBack() } }), plain = true))
+        val opened = fine("Your browser opened the request. Nothing is sent until you submit it there.").apply { isVisible = false }
+        val request = SignInCard.primary("Request ${runs.website ?: "your website"}") { browse(UnsupportedWebsites.requestPage(runs.website)); opened.isVisible = true }
+        val back = JButton("Back").apply { isOpaque = false; addActionListener { onBack() } }.takeIf { runs.website == null }
+        add(SignInCard.framed(wrappingText("${runs.website ?: "This website"} isn't supported yet", JBFont.label().asBold()),
+            fine("Review Lens works with ${runs.choices.joinToString(" and ") { it.name }} today. Requests help decide what comes next. Your branches are below."),
+            vgap(5), SignInCard.buttons(*listOfNotNull(request, back).toTypedArray()), opened, plain = true))
     }
 }
 

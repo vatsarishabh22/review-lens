@@ -51,7 +51,7 @@ class SetupPage(private val project: String, private val card: SignInCard, priva
     private fun show(now: Shown?) {
         if (now == shown) return // the card stays where it is, with the button in focus
         shown = now; card.border = margin.takeIf { now == null }
-        removeAll(); add(if (now == null) card else if (now.unsupported) UnsupportedCard(now.runs!!) { reask(now) } else steps(now))
+        removeAll(); add(if (now == null) card else if (now.unsupported) UnsupportedCard(now.runs!!, onBack = { reask(now) }) else steps(now))
         revalidate(); repaint()
     }
 

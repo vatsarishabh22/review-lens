@@ -39,7 +39,9 @@ What git already knows comes first; the host is asked only when git can't say.
 3. **Over HTTPS, the account is a user written in the URL** (`https://<user>@github.com/…`) or `credential.<url>.username`.
    Git's saved sign-in is never read: `git credential fill` returns its password with the username (on this machine no
    `credential.*.username` is set, so an HTTPS remote names no account).
-4. The kind, when git didn't say: `github.com` is GitHub and `gitlab.com` is GitLab, by name. Any other host is, in this
+4. The kind, when git didn't say: `github.com` is GitHub and `gitlab.com` is GitLab, by name. These are known by name too, as websites
+   Review Lens doesn't work with yet: Bitbucket (`bitbucket.org`), Azure DevOps (`dev.azure.com`, `*.visualstudio.com`), Codeberg (`codeberg.org`) and
+   Gitea (`gitea.com`), with the names they answer SSH under. They are never asked what they run, nor are you, and nothing is kept for them. Any other host is, in this
    order: what was kept for it; GitLab when `glab` holds a token for it, GitHub when `gh` holds an account there; else what it answers, signed out. Only
    the project's own server is asked, when its list is read: never one of its other remotes, and never for a review, whose own words say its kind.
    - `GET https://<host>/api/v4/version` answering **401 or 200** with JSON that has a `message` or a `version` at its top is GitLab
@@ -113,9 +115,11 @@ and "Review a branch instead" shows or hides the branches under it. A reason for
     by default) and the card asks for a new one; else it refused the call alone, and the token, which no page shows again, stays.
   - "Something else": says it isn't supported yet and lists the branches; "Back" asks again.
   - Not yet: a server on another HTTPS port, under a path, or without HTTPS. "Connect a new account…" isn't in the menu there.
-- **A host that is neither**: says it isn't supported yet, lists the branches, and offers "Request <host>": a new issue
+- **A host that is neither**: says it isn't supported yet, lists the branches, and offers "Request <website>": a new issue
   on Review Lens's own GitHub page, opened in the browser with the website's name filled in and nothing of the project;
-  you submit it there. A company server's name is never put in it.
+  you submit it there. Signed out, GitHub asks you to sign in first and keeps what is filled in (measured).
+  - Only a website known by name (step 4 of [Picking the host](#picking-the-host)) is named, "Bitbucket isn't supported yet", with no "Back": there is nothing to ask again.
+  - After "Something else" the button is "Request your website" and the issue says "another website": a company server's name is never put in it.
 - **No remote**: you pick the website, sign in, then pick one of your repositories there; one with the project's folder
   name comes selected. "Connect" adds it as `origin` and uploads nothing. "Paste an address" takes any other.
   A repository that holds other code (it isn't empty and shares no commit with the project) is not connected, and the page says why.

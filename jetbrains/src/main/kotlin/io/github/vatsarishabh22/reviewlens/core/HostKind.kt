@@ -35,7 +35,7 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
                 val question: Lazy<FirstQuestion?>? = null,
                 /** For a list, the websites there are to choose from; null with one. Not answered: asked before any account was used. */
                 val websites: Websites? = null,
-                /** On a company's own server, what it runs, known or to be asked; null on a public one. */
+                /** On a company's own server, what it runs, known or to be asked, or the public website it is that no kind works with; null on a public one of theirs. */
                 val runs: ServerRuns? = null) {
     /** Why a call finds no host, in the words the list would use. */
     val said: String? get() = why ?: notice

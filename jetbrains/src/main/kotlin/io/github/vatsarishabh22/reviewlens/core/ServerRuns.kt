@@ -5,9 +5,9 @@ data class KindName(val name: String, val words: String)
 
 /**
  * What a company's own [server] runs (spec/gitlab.md, Picking the host, step 4), for the setup page to ask or change, one of
- * [choices]: the [kind] once known, and how it takes a [token]; [other] when you said none of them; else [why] it couldn't be asked, when it couldn't.
+ * [choices]: the [kind] once known, and how it takes a [token]; [other] when it is none of them, as you said or as the public [website] it is known to be; else [why] it couldn't be asked, when it couldn't.
  */
-data class ServerRuns(val server: String, val choices: List<KindName>, val kind: String? = null, val token: PastedToken? = null, val other: Boolean = false, val why: String? = null) {
+data class ServerRuns(val server: String, val choices: List<KindName>, val kind: String? = null, val token: PastedToken? = null, val other: Boolean = false, val website: String? = null, val why: String? = null) {
     /** Whether you are still to say what it runs. */
     val asks get() = kind == null && !other
 }

@@ -493,20 +493,21 @@ object ReviewHosts {
 
     /**
      * Which of [kinds] [server] is (spec/gitlab.md, Picking the host, step 4): by its name, else as it or you said, else the first a
-     * CLI knows it as; null when nobody knows. May ask a CLI, never the server ([asked]): off EDT.
+     * CLI knows it as; null when nobody knows, or its name says none. May ask a CLI, never the server ([asked]): off EDT.
      */
     private fun kindOf(server: String, on: Machine, kinds: List<HostKind> = this.kinds): HostKind? {
         kinds.firstOrNull { it.appOn(server) != null }?.let { return it }
+        if (UnsupportedWebsites.nameOf(server) != null) return null
         val said = serverKinds.of(server) ?: return kinds.firstOrNull { it.claims(server, on) }
         return kinds.firstOrNull { it.name == said }
     }
 
     /**
-     * What [server] itself says it runs, signed out, and kept; null when its answers show no one kind, or you said it is none.
+     * What [server] itself says it runs, signed out, and kept; null when its answers show no one kind, or you or its name said it is none.
      * Throws when it can't be reached, which keeps nothing. Uses the network: off EDT.
      */
     private fun asked(server: String): HostKind? {
-        if (serverKinds.of(server) != null) return null
+        if (UnsupportedWebsites.nameOf(server) != null || serverKinds.of(server) != null) return null
         for (path in kinds.mapNotNull { it.sign?.path }) {
             val answer = askServer(server, path) ?: continue
             val kind = kinds.filter { it.sign?.shows?.invoke(answer) == true }.singleOrNull() ?: continue
@@ -516,10 +517,11 @@ object ReviewHosts {
         return null
     }
 
-    /** What a company's own [server] runs, [kind] or [why] it isn't known, and what else you may say; null for a public one. */
+    /** What a company's own [server] runs, [kind] or [why] it isn't known, and what else you may say; null for a public one that a kind here signs in to. */
     private fun runs(server: String, kind: HostKind?, why: String? = null): ServerRuns? {
         if (appOf(server) != null) return null
-        return ServerRuns(server, kinds.filter { it.tokens != null }.map { KindName(it.name, it.serverName) }, kind?.name, kind?.tokens?.on(server), other = kind == null && serverKinds.of(server) == ServerKinds.OTHER, why)
+        val website = UnsupportedWebsites.nameOf(server)
+        return ServerRuns(server, kinds.filter { it.tokens != null }.map { KindName(it.name, it.serverName) }, kind?.name, kind?.tokens?.on(server), other = kind == null && (website != null || serverKinds.of(server) == ServerKinds.OTHER), website, why)
     }
 
     /** What ssh connects to for [alias]: an `~/.ssh/config` Host alias (`github-personal`) names its real HostName. */
