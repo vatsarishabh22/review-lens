@@ -2801,7 +2801,8 @@ class LostRaceTest : BasePlatformTestCase() {
         card.offer(null, null, ReviewUnit.PR); card.ask(FirstQuestion("github.com", two, gitB), ReviewUnit.PR, "acme/shop"); val back = texts().any { "can't see" in it } && card.refusing // off the panel for a sign-in, then back
         card.ask(FirstQuestion("github.com", two.take(1), gitB), ReviewUnit.PR, "acme/shop"); click("Sign in as b"); pump(400); ends += SignInEnd.SignedIn("third"); pump(600)
         val mismatch = texts(); card.refuse("third", "Could not resolve to a Repository"); val said = "Could not resolve to a Repository." in texts()
-        assertEquals("true true true a false true true true true", "$unseen $back $stays $kept $other ${mismatch.any { "git uses b for this repository." in it }} $said")
+        card.offer(null, null, ReviewUnit.PR); card.ask(FirstQuestion("github.com", two.take(1), gitB), ReviewUnit.PR, "acme/shop"); val saidAgain = "Could not resolve to a Repository." in texts() // that card too comes back as it was
+        assertEquals("true true true a false true true true true true", "$unseen $back $stays $kept $other ${mismatch.any { "git uses b for this repository." in it }} $said $saidAgain")
         card.stop()
     }
 
