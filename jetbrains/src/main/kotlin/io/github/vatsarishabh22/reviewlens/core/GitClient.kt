@@ -35,8 +35,8 @@ class GitClient(val root: Path) {
     /** Every remote's fetch URL as git uses it (`url.<base>.insteadOf` applied, as gh reads it), `git remote -v` lines; empty without remotes. */
     fun remoteUrls(): String = runCatching { git("remote", "-v") }.getOrDefault("")
 
-    /** Every remote's `gh-resolved` marker as `remote.<name>.gh-resolved <value>` lines; empty without one. */
-    fun remoteMarkers(): String = runCatching { git("config", "--get-regexp", "^remote\\..*\\.gh-resolved$") }.getOrDefault("")
+    /** Every remote's own [setting] as `remote.<name>.<setting> <value>` lines; empty without one. */
+    fun remoteSettings(setting: String): String = runCatching { git("config", "--get-regexp", "^remote\\..*\\.$setting$") }.getOrDefault("")
 
     fun fetchAll() = git("fetch", "--no-tags", REMOTE)
 

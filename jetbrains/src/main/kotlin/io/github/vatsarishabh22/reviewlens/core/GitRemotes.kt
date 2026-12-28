@@ -3,16 +3,11 @@ package io.github.vatsarishabh22.reviewlens.core
 /** A remote: its [name], [url], and the repository `gh repo set-default` chose there ([resolved]: `base` or `owner/repo`). */
 data class Remote(val name: String, val url: String, val resolved: String? = null)
 
-/** [GitClient.remoteUrls]' fetch lines (`name<TAB>url (fetch)`) and [GitClient.remoteMarkers]' lines as [Remote]s, in name order. */
-fun parseRemotes(urls: String, markers: String): List<Remote> {
-    val resolved = markers.lines().mapNotNull { line ->
-        val (key, value) = line.split(' ', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
-        Regex("^remote\\.(.+)\\.gh-resolved$").find(key)?.let { it.groupValues[1] to value }
-    }.toMap()
+/** [GitClient.remoteUrls]' fetch lines (`name<TAB>url (fetch)`) as [Remote]s, in name order. */
+fun parseRemotes(urls: String): List<Remote> =
     // a partial clone prints its filter after it: `origin<TAB>url (fetch) [blob:none]` (git 2.54, measured)
-    return urls.lines().mapNotNull { Regex("^(\\S+)\t(.+) \\(fetch\\)(?: \\[[^]]*])?$").find(it) }
-        .map { Remote(it.groupValues[1], it.groupValues[2], resolved[it.groupValues[1]]) }.sortedBy { it.name }
-}
+    urls.lines().mapNotNull { Regex("^(\\S+)\t(.+) \\(fetch\\)(?: \\[[^]]*])?$").find(it) }
+        .map { Remote(it.groupValues[1], it.groupValues[2]) }.sortedBy { it.name }
 
 /** The repository path in a remote URL (`acme/shop` from `git@github.com:acme/shop.git`), or null for a local path. */
 fun remotePath(url: String): String? {

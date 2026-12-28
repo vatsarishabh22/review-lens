@@ -16,17 +16,17 @@ class Lender(
 )
 
 /**
- * The account a checkout on [server] goes as, the one choice for every kind of host (spec/gitlab.md, Signing in, step 7):
+ * The account a checkout goes as on a server Review Lens signs in to by [app] (null: it can't), the one choice for every kind of host (spec/gitlab.md, Signing in, step 7):
  * Review Lens's own ([ownRead]), used when it is the [remembered] one or none is; else the [lender]'s, asked only then: an
  * own account whose pair is gone goes on through the lender when it holds that login, else gets the card naming it.
  * A checkout whose file says it goes [via] the lender stays on its sign-in of the account while that works; else Review
  * Lens's own of the same account stands in, by the order above.
  * [connect] makes the kind's pick from the token, its source and the pick naming the account; no token, a pick without a host.
  */
-fun chooseAccount(server: String, remembered: String?, ownRead: () -> OwnAccount?, lender: Lender, via: String? = null, connect: (String, TokenSource, Pick) -> Pick): Pick {
+fun chooseAccount(app: SignInApp?, remembered: String?, ownRead: () -> OwnAccount?, lender: Lender, via: String? = null, connect: (String, TokenSource, Pick) -> Pick): Pick {
     // asked checked: another account's token must fall to our own sign-in of this one, not be found out by the list's read
     val lent = if (via == lender.name && remembered != null) lender.checked(remembered).let { it to runCatching { it.token(10_000) } } else null
-    lent?.second?.getOrNull()?.let { return connect(it, lent.first, Pick(null, signIn = SignInApp.of(server)?.server, remembered = remembered, cli = lender.name)) }
+    lent?.second?.getOrNull()?.let { return connect(it, lent.first, Pick(null, signIn = app?.server, remembered = remembered, cli = lender.name)) }
     // a keychain that didn't answer or refused is said, never read as "not signed in": that would fall to the lender's
     // account. Only the remembered account is still asked of it, by name and checked: said when it doesn't hold it
     var unread: Pick? = null
@@ -36,7 +36,7 @@ fun chooseAccount(server: String, remembered: String?, ownRead: () -> OwnAccount
         null
     }?.takeIf { remembered == null || it.login.equals(remembered, ignoreCase = true) }
     // a store that couldn't be read is why, should the lender's token be refused too: no card, as nobody is known signed out
-    val none = Pick(null, why = unread?.why, notice = own?.unkept, signIn = SignInApp.of(server)?.server.takeIf { unread == null }, account = own?.login, remembered = remembered)
+    val none = Pick(null, why = unread?.why, notice = own?.unkept, signIn = app?.server.takeIf { unread == null }, account = own?.login, remembered = remembered)
     val ours = own?.tokens != null
     val standsIn = own?.login?.takeUnless { ours }
     val tokens = tokensFor(own, remembered, if (unread == null) lender.token else lender.checked)

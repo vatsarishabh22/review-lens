@@ -73,10 +73,10 @@ class ReviewHostTest {
     fun `remotes are git remote -v's fetch URLs with their markers, a dotted name kept whole, a marker without a remote dropped`() {
         val urls = "origin\tgit@github.com:me/shop.git (fetch)\norigin\tgit@github.com:me/push.git (push)\nmy.fork\thttps://github.com/x/shop (fetch)\nmy.fork\thttps://github.com/x/shop (push)\n"
         val markers = "remote.my.fork.gh-resolved base\nremote.ghost.gh-resolved base\n"
-        assertEquals(listOf(Remote("my.fork", "https://github.com/x/shop", "base"), Remote("origin", "git@github.com:me/shop.git")), parseRemotes(urls, markers))
-        assertEquals(emptyList<Remote>(), parseRemotes("", ""))
+        assertEquals(listOf(Remote("my.fork", "https://github.com/x/shop", "base"), Remote("origin", "git@github.com:me/shop.git")), GitHubKind.marked(parseRemotes(urls), markers))
+        assertEquals(emptyList<Remote>(), GitHubKind.marked(parseRemotes(""), ""))
         assertEquals("a partial clone's filter after (fetch), measured", listOf(Remote("origin", "https://github.com/x/shop")),
-            parseRemotes("origin\thttps://github.com/x/shop (fetch) [blob:none]\norigin\thttps://github.com/x/shop (push)\n", ""))
+            parseRemotes("origin\thttps://github.com/x/shop (fetch) [blob:none]\norigin\thttps://github.com/x/shop (push)\n"))
     }
 
     /** gh reads a remote's URL as git uses it, measured: `gh:cli/cli` under `url."https://github.com/".insteadOf gh:` is cli/cli. */
@@ -86,7 +86,18 @@ class ReviewHostTest {
         fun git(vararg args: String) = check(ProcessBuilder("git", *args).directory(dir.toFile()).start().waitFor() == 0)
         git("init", "-q"); git("config", "url.https://github.com/.insteadOf", "gh:"); git("remote", "add", "origin", "gh:acme/shop")
         val client = GitClient(dir)
-        assertEquals(listOf(Remote("origin", "https://github.com/acme/shop")), parseRemotes(client.remoteUrls(), client.remoteMarkers()))
+        assertEquals(listOf(Remote("origin", "https://github.com/acme/shop")), parseRemotes(client.remoteUrls()))
+    }
+
+    @Test
+    fun `what gh repo set-default marked is read from the checkout's own settings`() {
+        val dir = Files.createTempDirectory("review-lens-marker")
+        fun git(vararg args: String) = check(ProcessBuilder("git", *args).directory(dir.toFile()).start().waitFor() == 0)
+        git("init", "-q"); git("remote", "add", "origin", "https://github.com/me/shop"); git("remote", "add", "my.fork", "https://github.com/x/shop")
+        val client = GitClient(dir); val remotes = parseRemotes(client.remoteUrls())
+        assertEquals(remotes, GitHubKind.marked(remotes, client.remoteSettings(GitHubKind.MARKER)))
+        git("config", "remote.my.fork.gh-resolved", "base")
+        assertEquals(listOf("base", null), GitHubKind.marked(remotes, client.remoteSettings(GitHubKind.MARKER)).map { it.resolved })
     }
 
     /** gh 2.103.3's pick, measured in a scratch checkout (release log 2026-11-26). */

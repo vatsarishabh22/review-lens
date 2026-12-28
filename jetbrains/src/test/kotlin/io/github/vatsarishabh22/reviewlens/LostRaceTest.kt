@@ -4,6 +4,8 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
+import io.github.vatsarishabh22.reviewlens.host.github.GitHubKind
+import io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind
 import io.github.vatsarishabh22.reviewlens.services.Busy
 import io.github.vatsarishabh22.reviewlens.services.LoadedTarget
 import io.github.vatsarishabh22.reviewlens.services.ReviewDrafts
@@ -166,7 +168,7 @@ class LostRaceTest : BasePlatformTestCase() {
     }
 
     /** gh's answer for the remembered account: its token works, or it is signed out (no host, Review Lens can sign in). */
-    private val kind = object : HostKind {
+    private val kind = object : HostKind by GitHubKind {
         override val unit = ReviewUnit.PR
         override val name = "GitHub"
         override fun claims(server: String, on: Machine) = true
@@ -2808,6 +2810,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test nobody is git's account on GitLab, whatever its URL says`() {
         firstOpen("me", "other"); sh("remote", "set-url", "origin", "https://other@gitlab.com/acme/shop.git")
+        ReviewHosts.kinds = listOf(object : HostKind by kind { override val gitLogin = GitLabKind.gitLogin })
         assertEquals("me null", listOnce().question?.let { "${it.selected.login} ${it.git}" })
     }
 

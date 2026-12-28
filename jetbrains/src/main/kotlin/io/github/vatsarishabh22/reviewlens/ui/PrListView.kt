@@ -251,22 +251,24 @@ private class PrRow(listed: ListedTarget, progress: ReviewProgress?, files: Int?
 }
 
 /**
- * A row of the header's switch: [repo] null when the fork's parent can't be read; [forgets] for gh's default, which
- * forgets your pick; a row not [enabled] is shown greyed.
+ * A row of the header's switch: [repo] null when the fork's parent can't be read; [default] for the host's tool's own, which
+ * [forgets] your pick; a row not [enabled] is shown greyed.
  */
-data class SwitchRow(val name: String, val note: String, val repo: String?, val forgets: Boolean = false, val enabled: Boolean = repo != null)
+data class SwitchRow(val name: String, val note: String, val repo: String?, val default: ToolDefault? = null, val enabled: Boolean = repo != null) {
+    val forgets get() = default != null
+}
 
 /**
  * What the switch offers (spec/README.md, Forks): the fork's parent and the fork, or while the lookup gets no answer your
- * pick greyed ([listed]); gh's choice of a third repository beside either. None for a repository that isn't a fork.
+ * pick greyed ([listed]); the host's tool's choice of a third repository beside either. None for a repository that isn't a fork.
  */
 fun switchRows(switch: Switch, listed: String?): List<SwitchRow> {
-    val gh = listOfNotNull(switch.ghDefault?.let { SwitchRow(it, "gh's default (gh repo set-default)", it, forgets = true) })
+    val third = listOfNotNull(switch.toolDefault?.let { SwitchRow(it.repo, "${it.name} (${it.setBy})", it.repo, default = it) })
     val f = switch.fork
     return when {
         f != null -> listOf(SwitchRow(f.parent ?: "Its parent", f.parent?.let { "The repository this fork was made from" } ?: "The fork's parent can't be read", f.parent),
-            SwitchRow(f.origin, "This fork (origin)", f.origin)) + gh
-        switch.unconfirmed && listed != null -> listOf(SwitchRow(listed, "Fork not looked up yet", listed, enabled = false)) + gh
+            SwitchRow(f.origin, "This fork (origin)", f.origin)) + third
+        switch.unconfirmed && listed != null -> listOf(SwitchRow(listed, "Fork not looked up yet", listed, enabled = false)) + third
         else -> emptyList()
     }
 }

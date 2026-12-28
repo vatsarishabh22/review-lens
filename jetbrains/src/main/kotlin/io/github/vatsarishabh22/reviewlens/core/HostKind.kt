@@ -80,7 +80,28 @@ interface HostKind {
      * Signing in, step 7); none when it can't tell offline.
      */
     fun held(server: String, on: Machine): List<HeldAccount> = emptyList()
+
+    /** Those of [held] a first open counts, [env] being the project's computer's variables: all, unless one there overrules the CLI's accounts. */
+    fun counted(server: String, held: List<HeldAccount>, env: (String) -> String?): List<HeldAccount> = held
+
+    /** The other names its servers answer SSH under (port 443), each with the server it is; every kind is asked, before one [claims]. */
+    val sshNames: Map<String, String> get() = emptyMap()
+
+    /** How git names an account of this kind (spec/gitlab.md, Picking the host, steps 2 and 3); null: git isn't asked. */
+    val gitLogin: GitLogin? get() = null
+
+    /** How this kind's tokens start: such a word is never shown as an account's name, on any kind's server. */
+    val tokenStart: Regex? get() = null
+
+    /** Review Lens's own app on the one server of this kind it signs in to; null: the CLI's sign-in only. */
+    val signInApp: SignInApp? get() = null
 }
+
+/** This kind's [HostKind.signInApp] when it is [server]'s. */
+fun HostKind.appOn(server: String): SignInApp? = signInApp?.takeIf { it.server == server }
+
+/** A login's whole [shape] on a kind of host, and the [greeting] ssh gets there, its first group the account's name. */
+class GitLogin(val shape: Regex, val greeting: Regex)
 
 /** An account [login] that can be picked in "Reviewing as", and the sign-ins holding it ("Review Lens", "gh"). */
 data class HeldAccount(val login: String, val from: List<String>) {

@@ -123,19 +123,19 @@ data class ReviewMeta(
     }
 }
 
-/** Stands in for a blob in [ReviewMeta.reviewed] when GitHub says "changed since viewed" and this laptop never saw the file. */
+/** Stands in for a blob in [ReviewMeta.reviewed] when the host says "changed since viewed" and this laptop never saw the file. */
 const val DISMISSED_BLOB = "dismissed"
 
 /**
- * One checklist from two memories: for files GitHub knows about it wins (VIEWED = viewed at today's version,
+ * One checklist from two memories: for files the [host] knows about it wins (VIEWED = viewed at today's version,
  * DISMISSED = 🔄, UNVIEWED = not viewed), except ticks it has not confirmed yet ([unsent]), which keep this laptop's
  * answer so an offline tick is never erased; every other path keeps what this laptop remembers.
  */
-fun mergeViewed(local: Map<String, String>, github: Map<String, ViewedState>, changes: List<FileChange>, unsent: Map<String, Boolean> = emptyMap()): Map<String, String> {
+fun mergeViewed(local: Map<String, String>, host: Map<String, ViewedState>, changes: List<FileChange>, unsent: Map<String, Boolean> = emptyMap()): Map<String, String> {
     val merged = local.toMutableMap()
     for (change in changes) {
         if (change.path in unsent) continue
-        when (github[change.path]) {
+        when (host[change.path]) {
             ViewedState.VIEWED -> merged[change.path] = change.newBlob
             ViewedState.DISMISSED -> if (merged[change.path].let { it == null || it == change.newBlob }) merged[change.path] = DISMISSED_BLOB
             ViewedState.UNVIEWED -> merged.remove(change.path)
@@ -146,14 +146,14 @@ fun mergeViewed(local: Map<String, String>, github: Map<String, ViewedState>, ch
 }
 
 /**
- * Folds in GitHub's answer at load; the queued ticks keep the laptop's value ([github] was read before they go again),
- * and what is left queued goes through the tick line, never from here. [github] lists every file of the PR on GitHub; a
+ * Folds in the host's answer at load; the queued ticks keep the laptop's value ([host] was read before they go again),
+ * and what is left queued goes through the tick line, never from here. [host] lists every file of the PR there; a
  * queued tick for any other path (a scope file whose change the PR undoes, or one that came in with a merge from the
  * base) has no Viewed box there, so it leaves the queue, kept here.
  */
-fun syncViewed(meta: ReviewMeta, github: Map<String, ViewedState>, changes: List<FileChange>): ReviewMeta {
-    val queued = meta.unsent.orEmpty().filterKeys { it in github }
-    return meta.copy(reviewed = mergeViewed(meta.reviewed, github, changes, queued), unsent = queued.ifEmpty { null })
+fun syncViewed(meta: ReviewMeta, host: Map<String, ViewedState>, changes: List<FileChange>): ReviewMeta {
+    val queued = meta.unsent.orEmpty().filterKeys { it in host }
+    return meta.copy(reviewed = mergeViewed(meta.reviewed, host, changes, queued), unsent = queued.ifEmpty { null })
 }
 
 /** [file]'s text, "" when it isn't text; null when there is none. One there that can't be read throws, saying [what]: never taken as missing. */

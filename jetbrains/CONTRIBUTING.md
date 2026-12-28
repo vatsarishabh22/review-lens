@@ -39,7 +39,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | Layer (package) | Files | Owns |
 |---|---|---|
 | **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (the server and repository every call names, the same account on another repository, list, head ref, a stacked review's own file count) and the groups a host has or leaves null: `threads` (`ThreadSync`), `finish` (`FinishSync`: slot, one-call Finish), `checks` (`ChecksSource`), `viewed` (`ViewedSync`); its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
-| | `HostKind`, `TokenSource` | One kind of host (GitHub, GitLab): which servers it claims and how it connects a checkout (`Pick`); where an account's token comes from and what replaces one the server refused (gh's, glab's or Review Lens's own sign-in) |
+| | `HostKind`, `TokenSource` | One kind of host (GitHub, GitLab): which servers it claims, how it connects a checkout (`Pick`), and what only it has, each with a default (its sign-in app, its names for SSH, how git names an account there, how its tokens start); where an account's token comes from and what replaces one the server refused (gh's, glab's or Review Lens's own sign-in) |
 | | `AccountFile` | The account this checkout uses, through which sign-in, or that you signed out here. `account.json` |
 | | `FirstOpen` | The question a repository's first open asks: which account reviews it (`firstQuestion`) |
 | | `ReviewLifecycle` | Park → check out `review/<key>` → exit and restore. `active.json` |
@@ -86,7 +86,8 @@ Principles the code follows:
   0.2.0), `TokenSource` (gh's, glab's, Review Lens's own) and `ImpactLanguage` (one per language). Each layer
   imports only the layers below it, and only `ReviewHosts` imports a host's package; `LayersTest` fails otherwise.
 - **Shared code names no host.** What only GitHub or GitLab has (a word, an address, a setting) stays in its own package,
-  so a new host is a package of its own; `LayersTest` lists the few lines still to move and lets none join.
+  behind an optional member of `HostKind` when shared code needs it, so a new host is a package of its own and a line in
+  `ReviewHosts.kinds`; `LayersTest` lists the one line still to move and lets none join.
 - **A host does all it promises.** A group it doesn't have (`threads`, `finish`, `checks`, `viewed`) is null, never a
   method that throws "not built yet": the services read it as not read (so your posted drafts keep showing), never as a failed read. Leaving
   its notes out and greying Finish for such a host come with the first one (GitLab). A service never opens UI: it calls an action by its id (`ReviewLens.FinishReview`).

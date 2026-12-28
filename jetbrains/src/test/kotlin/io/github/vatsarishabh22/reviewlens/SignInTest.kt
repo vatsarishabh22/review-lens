@@ -9,6 +9,8 @@ import com.intellij.util.system.OS
 import com.sun.net.httpserver.HttpServer
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.signin.*
+import io.github.vatsarishabh22.reviewlens.host.github.GitHubKind
+import io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind
 import io.github.vatsarishabh22.reviewlens.services.ReviewTargets
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -37,8 +39,8 @@ class SignInTest {
         fun answer(ex: com.sun.net.httpserver.HttpExchange, status: Int, body: String) {
             val bytes = body.toByteArray(); ex.sendResponseHeaders(status, bytes.size.toLong()); ex.responseBody.use { it.write(bytes) }
         }
-        for (path in SignInApp.entries.map { it.codePath }) s.createContext(path) { answer(it, 200, """{"device_code":"dev","user_code":"AB12-CD34","verification_uri":"https://example.test/device","interval":5,"expires_in":899}""") }
-        for (path in SignInApp.entries.map { it.tokenPath }) s.createContext(path) { ex ->
+        for (path in listOf(GitHubKind.signInApp, GitLabKind.signInApp).map { it.codePath }) s.createContext(path) { answer(it, 200, """{"device_code":"dev","user_code":"AB12-CD34","verification_uri":"https://example.test/device","interval":5,"expires_in":899}""") }
+        for (path in listOf(GitHubKind.signInApp, GitLabKind.signInApp).map { it.tokenPath }) s.createContext(path) { ex ->
             val n = tokenCalls.getAndIncrement()
             Thread.sleep(delayMs)
             val (status, body) = token[minOf(n, token.size - 1)]
@@ -49,7 +51,7 @@ class SignInTest {
         return "http://127.0.0.1:${s.address.port}"
     }
 
-    private fun flow(root: String, vault: MapVault, app: SignInApp = SignInApp.GITHUB, slept: MutableList<Long> = mutableListOf()) = DeviceFlow(app, Accounts(vault), HttpClient.newHttpClient(), root, root, sleep = { slept += it })
+    private fun flow(root: String, vault: MapVault, app: SignInApp = GitHubKind.signInApp, slept: MutableList<Long> = mutableListOf()) = DeviceFlow(app, Accounts(vault), HttpClient.newHttpClient(), root, root, sleep = { slept += it })
 
     private fun code(expiresInS: Int = 899) = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, expiresInS)
 
@@ -59,7 +61,7 @@ class SignInTest {
         val root = server(200 to """{"error":"authorization_pending"}""", 200 to """{"error":"slow_down","interval":15}""",
             200 to """{"access_token":"gho_a","refresh_token":"ghr_a","expires_in":28800}""")
         val slept = mutableListOf<Long>()
-        val end = flow(root, vault, SignInApp.GITHUB, slept).await(code()) { false }
+        val end = flow(root, vault, GitHubKind.signInApp, slept).await(code()) { false }
         assertEquals(SignInEnd.SignedIn("octo"), end)
         assertEquals("octo", Accounts(vault).row("github.com")?.login)
         assertEquals(Tokens("gho_a", "ghr_a"), Accounts(vault).tokens("github.com", "octo"))
@@ -73,32 +75,32 @@ class SignInTest {
         val root = server(400 to """{"error":"authorization_pending"}""", 400 to """{"error":"slow_down"}""",
             200 to """{"access_token":"glo","refresh_token":"glr","expires_in":7200}""", login = "lab", field = "username")
         val slept = mutableListOf<Long>()
-        assertEquals(SignInEnd.SignedIn("lab"), flow(root, vault, SignInApp.GITLAB, slept).await(code()) { false })
+        assertEquals(SignInEnd.SignedIn("lab"), flow(root, vault, GitLabKind.signInApp, slept).await(code()) { false })
         assertEquals((5 + 5 + 10) * 4, slept.size)
         assertEquals("lab", Accounts(vault).row("gitlab.com")?.login)
     }
 
     @Test(timeout = 20_000)
     fun `a code ends, run out, cancelled on the host's page, stopped here, or past its time`() {
-        assertEquals(SignInEnd.Expired, flow(server(200 to """{"error":"expired_token"}"""), MapVault(), SignInApp.GITHUB).await(code()) { false })
-        assertEquals(SignInEnd.Expired, flow(server(400 to """{"error":"invalid_grant"}"""), MapVault(), SignInApp.GITLAB).await(code()) { false })
-        assertEquals(SignInEnd.Denied, flow(server(400 to """{"error":"access_denied"}"""), MapVault(), SignInApp.GITLAB).await(code(expiresInS = 3)) { false })
-        assertEquals(SignInEnd.Stopped, flow(server(200 to """{"error":"authorization_pending"}"""), MapVault(), SignInApp.GITHUB).await(code()) { true })
-        assertEquals(SignInEnd.Expired, flow(server(200 to """{"error":"authorization_pending"}"""), MapVault(), SignInApp.GITHUB).await(code(expiresInS = 0)) { false })
+        assertEquals(SignInEnd.Expired, flow(server(200 to """{"error":"expired_token"}"""), MapVault(), GitHubKind.signInApp).await(code()) { false })
+        assertEquals(SignInEnd.Expired, flow(server(400 to """{"error":"invalid_grant"}"""), MapVault(), GitLabKind.signInApp).await(code()) { false })
+        assertEquals(SignInEnd.Denied, flow(server(400 to """{"error":"access_denied"}"""), MapVault(), GitLabKind.signInApp).await(code(expiresInS = 3)) { false })
+        assertEquals(SignInEnd.Stopped, flow(server(200 to """{"error":"authorization_pending"}"""), MapVault(), GitHubKind.signInApp).await(code()) { true })
+        assertEquals(SignInEnd.Expired, flow(server(200 to """{"error":"authorization_pending"}"""), MapVault(), GitHubKind.signInApp).await(code(expiresInS = 0)) { false })
     }
 
     @Test
     fun `a renewal is renewed, refused in either host's words, or unanswered`() {
-        fun renew(vararg answer: Pair<Int, String>) = flow(server(*answer), MapVault(), SignInApp.GITHUB).refresh("old")
+        fun renew(vararg answer: Pair<Int, String>) = flow(server(*answer), MapVault(), GitHubKind.signInApp).refresh("old")
         assertEquals(Renewal.Renewed(Tokens("new", "newr")), renew(200 to """{"access_token":"new","refresh_token":"newr"}"""))
         assertEquals(Renewal.Refused, renew(200 to """{"error":"incorrect_client_credentials"}"""))
         assertEquals(Renewal.Refused, renew(400 to """{"error":"invalid_grant"}"""))
         assertEquals(Renewal.NoAnswer, renew(502 to "Bad gateway"))
-        assertEquals(Renewal.NoAnswer, DeviceFlow(SignInApp.GITHUB, Accounts(MapVault()), HttpClient.newHttpClient(), "http://127.0.0.1:1", "http://127.0.0.1:1") {}.refresh("old"))
+        assertEquals(Renewal.NoAnswer, DeviceFlow(GitHubKind.signInApp, Accounts(MapVault()), HttpClient.newHttpClient(), "http://127.0.0.1:1", "http://127.0.0.1:1") {}.refresh("old"))
     }
 
     private fun signedIn(vault: MapVault, access: String = "a1") = Accounts(vault).save("github.com", "octo", Tokens(access, "r1"))
-    private fun token(root: String, vault: MapVault) = SignedInToken("github.com", "octo", flow(root, vault, SignInApp.GITHUB), Accounts(vault)) { Thread(it).start() }
+    private fun token(root: String, vault: MapVault) = SignedInToken("github.com", "octo", flow(root, vault, GitHubKind.signInApp), Accounts(vault)) { Thread(it).start() }
 
     @Test
     fun `a refused token is renewed once and the new pair stored at once`() {
@@ -154,7 +156,7 @@ class SignInTest {
         val vault = MapVault().also { signedIn(it) }
         // the other IDE renews (a1 -> a2) while this one's refresh with r1 is on its way, then the host refuses r1
         val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        s.createContext(SignInApp.GITHUB.tokenPath) { ex ->
+        s.createContext(GitHubKind.signInApp.tokenPath) { ex ->
             Accounts(vault).save("github.com", "octo", Tokens("a2", "r2"))
             val bytes = """{"error":"incorrect_client_credentials"}""".toByteArray(); ex.sendResponseHeaders(200, bytes.size.toLong()); ex.responseBody.use { it.write(bytes) }
         }
@@ -494,7 +496,7 @@ class SignInTest {
             val store = RefusingStore(); val accounts = store.accounts(timeoutMs = 1_000)
             accounts.save("github.com", "octo", Tokens("a", "r"))
             when (row) { "refused" -> store.refuses = "account "; "no answer" -> store.hangsMs = 2_000; else -> accounts.drop("github.com", "octo") }
-            val source = SignedInToken("github.com", "octo", DeviceFlow(SignInApp.GITHUB, accounts, HttpClient.newHttpClient()), accounts) { Thread(it).start() }
+            val source = SignedInToken("github.com", "octo", DeviceFlow(GitHubKind.signInApp, accounts, HttpClient.newHttpClient()), accounts) { Thread(it).start() }
             val http = io.github.vatsarishabh22.reviewlens.host.http.HostHttp("127.0.0.1", "a", bearer, source, HttpClient.newHttpClient())
             val e = org.junit.Assert.assertThrows(CliException::class.java) { http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:${s.address.port}/")), 5_000) }
             "$row: ${e.message}, sign-in refused ${e.refused} ${http.refused}"
@@ -658,7 +660,7 @@ class SignInTest {
 
     @Test
     fun `a host that can't be reached says so in plain words`() {
-        val e = org.junit.Assert.assertThrows(CliException::class.java) { DeviceFlow(SignInApp.GITHUB, Accounts(MapVault()), HttpClient.newHttpClient(), "http://127.0.0.1:1", "http://127.0.0.1:1") {}.code() }
+        val e = org.junit.Assert.assertThrows(CliException::class.java) { DeviceFlow(GitHubKind.signInApp, Accounts(MapVault()), HttpClient.newHttpClient(), "http://127.0.0.1:1", "http://127.0.0.1:1") {}.code() }
         assertEquals("Can't reach github.com", e.message)
     }
 
@@ -721,25 +723,25 @@ class SignInTest {
         var polls = 0
         val root = server(200 to """{"access_token":"gho_a","refresh_token":"ghr_a"}""")
         // stopped turns true once the token answer has been asked for: the check before saving sees it
-        val end = flow(root, vault, SignInApp.GITHUB).await(code()) { polls++ > 20 }
+        val end = flow(root, vault, GitHubKind.signInApp).await(code()) { polls++ > 20 }
         assertEquals(SignInEnd.Stopped, end)
         assertEquals(emptyMap<String, String>(), vault.map)
     }
 
     @Test
     fun `odd answers from the host are read safely`() {
-        assertEquals(Renewal.NoAnswer, flow(server(200 to """{"error":null}"""), MapVault(), SignInApp.GITHUB).refresh("old"))
-        assertEquals(Renewal.NoAnswer, flow(server(200 to """{"error":{"x":1}}"""), MapVault(), SignInApp.GITHUB).refresh("old"))
+        assertEquals(Renewal.NoAnswer, flow(server(200 to """{"error":null}"""), MapVault(), GitHubKind.signInApp).refresh("old"))
+        assertEquals(Renewal.NoAnswer, flow(server(200 to """{"error":{"x":1}}"""), MapVault(), GitHubKind.signInApp).refresh("old"))
         val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        s.createContext(SignInApp.GITHUB.codePath) { ex -> val b = """{"device_code":"d","user_code":"U","verification_uri":"https://x","interval":0,"expires_in":60}""".toByteArray(); ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) } }
+        s.createContext(GitHubKind.signInApp.codePath) { ex -> val b = """{"device_code":"d","user_code":"U","verification_uri":"https://x","interval":0,"expires_in":60}""".toByteArray(); ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) } }
         s.start(); servers += s
-        assertEquals(1, flow("http://127.0.0.1:${s.address.port}", MapVault(), SignInApp.GITHUB).code().intervalS)
+        assertEquals(1, flow("http://127.0.0.1:${s.address.port}", MapVault(), GitHubKind.signInApp).code().intervalS)
     }
 
     @Test
     fun `a renewal that can't be scheduled leaves nothing waiting for later calls`() {
         val vault = MapVault().also { signedIn(it) }
-        val refused = SignedInToken("github.com", "octo", flow(server(200 to "{}"), vault, SignInApp.GITHUB), Accounts(vault)) { throw java.util.concurrent.RejectedExecutionException() }
+        val refused = SignedInToken("github.com", "octo", flow(server(200 to "{}"), vault, GitHubKind.signInApp), Accounts(vault)) { throw java.util.concurrent.RejectedExecutionException() }
         assertNull(refused.renewed("a1", 2_000))
         // a later call schedules its own: the map was left empty
         assertEquals("a2", token(server(200 to """{"access_token":"a2","refresh_token":"r2"}"""), vault).renewed("a1", 5_000))
@@ -865,5 +867,18 @@ class SignInTest {
     /** What the screens say of each host is what its own sign-in asks for and its own page does (both pages seen). */
     @Test
     fun `each host's sign-in says the scopes it asks for and whether its page picks the account`() =
-        assertEquals(listOf("GitHub [repo read:org] true", "GitLab [api] false"), SignInApp.entries.map { DeviceFlow(it, Accounts(MapVault())) }.map { "${it.hostName} [${it.scope}] ${it.picksAccount}" })
+        assertEquals(listOf("GitHub [repo read:org] true", "GitLab [api] false"), listOf(GitHubKind.signInApp, GitLabKind.signInApp).map { DeviceFlow(it, Accounts(MapVault())) }.map { "${it.hostName} [${it.scope}] ${it.picksAccount}" })
+
+    /** Written out, as one wrong character shows only as "The code ran out": a failed poll is asked again until then. */
+    @Test
+    fun `each host's sign-in app, letter for letter`() = assertEquals(listOf(
+        listOf("github.com", "GitHub", "https://github.com", "https://api.github.com", "/login/device/code", "/login/oauth/access_token",
+            "Ov23liJhGEuX2IddUX2Y", "repo read:org", "login", "https://github.com/settings/applications", "true"),
+        listOf("gitlab.com", "GitLab", "https://gitlab.com", "https://gitlab.com/api/v4", "/oauth/authorize_device", "/oauth/token",
+            "b6b70d7c0d4360015f8e14d73c2c3acb3f7507411a36f4848f55ecf697042922", "api", "username", "https://gitlab.com/-/user_settings/applications", "false")),
+        listOf(GitHubKind.signInApp, GitLabKind.signInApp).map { listOf(it.server, it.hostName, it.site, it.api, it.codePath, it.tokenPath, it.clientId, it.scope, it.loginField, it.accessPage, "${it.picksAccount}") })
 }
+
+/** [ownAccount] by the app of the kind that signs in to [server], as each kind asks it. */
+internal fun ownAccount(server: String, accounts: Accounts = Accounts.ide, remembered: String? = null): OwnAccount? =
+    listOf(GitHubKind, GitLabKind).firstNotNullOfOrNull { it.appOn(server) }?.let { ownAccount(it, accounts, remembered) }

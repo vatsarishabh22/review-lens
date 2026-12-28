@@ -16,6 +16,10 @@ import java.util.concurrent.ConcurrentHashMap
 object GitLabKind : HostKind {
     override val unit = ReviewUnit.MR
     override val name = "GitLab"
+    override val signInApp = SignInApp("gitlab.com", "GitLab", "https://gitlab.com", "https://gitlab.com/api/v4", "/oauth/authorize_device", "/oauth/token",
+        "b6b70d7c0d4360015f8e14d73c2c3acb3f7507411a36f4848f55ecf697042922", "api", "username", "https://gitlab.com/-/user_settings/applications", picksAccount = false)
+    override val sshNames = mapOf("altssh.gitlab.com" to "gitlab.com")
+    override val tokenStart = Regex("glpat-|gloas-")
 
     /**
      * Each server's answer this session, by the computer whose glab gave it. ponytail: a glab sign-in to a new server shows after an IDE restart, and a glab that
@@ -44,7 +48,7 @@ object GitLabKind : HostKind {
     override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick =
         // a list compares glab's account itself, with its words, so only a review's pick checks the first token; a token
         // renewed after a 401 is checked for every pick, a list's included, as a review goes on with the list's pick
-        clis(git.machine, server, remembered, list).let { (cli, checked) -> listPick(connect(git, server, remembered, { ownAccount(server, remembered = remembered) }, cli, checked, via), list) }
+        clis(git.machine, server, remembered, list).let { (cli, checked) -> listPick(connect(git, server, remembered, { appOn(server)?.let { ownAccount(it, remembered = remembered) } }, cli, checked, via), list) }
 
     /** glab's token as a pick asks it, and checked: one and the same for a review, so it is asked once and never taken unchecked. */
     internal fun clis(on: Machine, server: String, remembered: String?, list: Boolean): Pair<(String?) -> GlabToken, (String?) -> GlabToken> =
@@ -64,7 +68,7 @@ object GitLabKind : HostKind {
      * so whose it is the list's read says, except with our own store unread ([checked]: another's would show as signed out).
      */
     internal fun connect(git: GitClient, server: String, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource, checked: (String?) -> TokenSource = cli, via: String? = null): Pick =
-        chooseAccount(server, remembered, ownRead, Lender("glab", cli, checked, ::noTokenWhy, "Sign in to GitLab with glab auth login"), via) { token, tokens, found ->
+        chooseAccount(appOn(server), remembered, ownRead, Lender("glab", cli, checked, ::noTokenWhy, "Sign in to GitLab with glab auth login"), via) { token, tokens, found ->
             val project = git.originUrl()?.let(::remotePath) ?: return@chooseAccount Pick(null)
             found.copy(host = GitLabClient(GitLabApi(server, token, tokens = tokens), project))
         }

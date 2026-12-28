@@ -347,6 +347,12 @@ class ForkFetchTest {
     }
 
     @Test
+    fun `gh's choice of a third repository is offered in gh's words`() {
+        val (repo, switch) = GitHubKind.listedOf(GitHubRepo("up", "shop"), true, Result.success(Fork("me/shop", "acme/shop")), null, "me/shop")
+        assertEquals("up/shop | gh's default (gh repo set-default) | gh's default", switchRows(switch, repo.path).single { it.forgets }.let { "${it.repo} | ${it.note} | ${it.default?.name}" })
+    }
+
+    @Test
     fun `the header names the listed repository, and the pick is kept for the checkout`() {
         assertEquals("Pull requests on the parent of this fork", repoLineText(Fork("me/shop", "acme/shop"), "Acme/Shop"))
         assertEquals("Pull requests on this fork", repoLineText(Fork("me/shop", "acme/shop"), "me/shop"))

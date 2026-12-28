@@ -154,10 +154,13 @@ data class Fork(val origin: String, val parent: String?)
 
 /**
  * What the list header's switch can offer (spec/README.md, Forks): origin's [fork], null when it isn't one or the lookup
- * got no answer; gh's choice of a third repository ([ghDefault]); [unconfirmed] while the lookup gets no answer, so the
- * listed repository (your pick, or gh's) isn't confirmed as the fork or its parent.
+ * got no answer; the host's tool's choice of a third repository ([toolDefault]); [unconfirmed] while the lookup gets no answer, so the
+ * listed repository (your pick, or the tool's) isn't confirmed as the fork or its parent.
  */
-data class Switch(val fork: Fork? = null, val ghDefault: String? = null, val unconfirmed: Boolean = false)
+data class Switch(val fork: Fork? = null, val toolDefault: ToolDefault? = null, val unconfirmed: Boolean = false)
+
+/** The [repo] a host's own tool is set to, in its kind's words: whose default it is ([name], "gh's default"), and the command that sets it ([setBy]). */
+data class ToolDefault(val repo: String, val name: String, val setBy: String)
 
 /** A list read: the open reviews, and the [viewer] the host answered as (its login), null when it named nobody. */
 data class OpenReviews(val items: List<PullRequest>, val viewer: String? = null)

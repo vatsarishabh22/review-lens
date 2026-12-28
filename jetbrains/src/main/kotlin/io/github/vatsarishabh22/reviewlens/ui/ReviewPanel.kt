@@ -264,12 +264,12 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     /**
      * The fork header's switch: [row]'s repository remembered for this checkout (`listed.json`), or the pick forgotten for
-     * gh's default, then listed when it isn't already (spec/README.md, Forks).
+     * the host's tool's default, then listed when it isn't already (spec/README.md, Forks).
      */
     private fun listFrom(row: SwitchRow) {
         val git = git ?: return
         background(project, "Switching to ${row.name}", { ListedPick(git).pick(row.repo.takeUnless { row.forgets }) }, current = { true }) {
-            notify(project, "${unit().heading}s on ${row.name}", if (row.forgets) "gh's default: your pick is forgotten." else "Remembered for this project.")
+            notify(project, "${unit().heading}s on ${row.name}", row.default?.let { "${it.name}: your pick is forgotten." } ?: "Remembered for this project.")
             if (!row.repo.equals(listing?.listed, ignoreCase = true)) listAgain()
         }
     }

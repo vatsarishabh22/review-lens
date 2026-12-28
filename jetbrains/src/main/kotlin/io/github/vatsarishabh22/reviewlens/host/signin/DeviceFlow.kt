@@ -10,25 +10,6 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 
-/** A host's OAuth app for the device sign-in (spec/gitlab.md, Signing in): a public client, no secret ships. */
-enum class SignInApp(
-    val server: String, val hostName: String, val site: String, val api: String,
-    val codePath: String, val tokenPath: String, val clientId: String, val scope: String, val loginField: String,
-    /** Where you revoke what you approved: only the host can end it everywhere. */
-    val accessPage: String,
-    /** Whether the page that takes the code lets you choose the account (both seen). */
-    val picksAccount: Boolean,
-) {
-    GITHUB("github.com", "GitHub", "https://github.com", "https://api.github.com", "/login/device/code", "/login/oauth/access_token",
-        "Ov23liJhGEuX2IddUX2Y", "repo read:org", "login", "https://github.com/settings/applications", picksAccount = true),
-    GITLAB("gitlab.com", "GitLab", "https://gitlab.com", "https://gitlab.com/api/v4", "/oauth/authorize_device", "/oauth/token",
-        "b6b70d7c0d4360015f8e14d73c2c3acb3f7507411a36f4848f55ecf697042922", "api", "username", "https://gitlab.com/-/user_settings/applications", picksAccount = false);
-
-    companion object {
-        fun of(server: String) = entries.firstOrNull { it.server == server }
-    }
-}
-
 /** How a renewal ended: a new pair, a refusal (the refresh token is spent or revoked), or no answer (the pair is kept). */
 sealed interface Renewal {
     data class Renewed(val tokens: Tokens) : Renewal

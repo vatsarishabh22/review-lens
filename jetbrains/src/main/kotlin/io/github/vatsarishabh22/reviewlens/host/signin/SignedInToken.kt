@@ -3,6 +3,7 @@ package io.github.vatsarishabh22.reviewlens.host.signin
 import com.intellij.util.concurrency.AppExecutorUtil
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import io.github.vatsarishabh22.reviewlens.core.Pick
+import io.github.vatsarishabh22.reviewlens.core.SignInApp
 import io.github.vatsarishabh22.reviewlens.core.TokenSource
 import io.github.vatsarishabh22.reviewlens.core.UncheckedAccount
 import java.util.concurrent.CompletableFuture
@@ -103,12 +104,12 @@ fun standInUnasked(e: Exception, none: Pick, why: String?): Pick? = when {
 }?.let { Pick(null, it, remembered = none.remembered, standsIn = none.account, unanswered = true) }
 
 /**
- * [server]'s own account: the [remembered] one, null when this IDE isn't signed in to it, else the last signed in; from the
+ * Review Lens's own account on [app]'s server: the [remembered] one, null when this IDE isn't signed in to it, else the last signed in; from the
  * store (it may ask the OS keychain: off EDT). Listed with no entry, it is listed as ended: a keychain that refused to save
  * it (locked, its prompt cancelled) tells nobody, so every pick says it until a list shows it ([Accounts.said]). Found again, it is back.
  */
-fun ownAccount(server: String, accounts: Accounts = Accounts.ide, remembered: String? = null): OwnAccount? {
-    val app = SignInApp.of(server) ?: return null
+fun ownAccount(app: SignInApp, accounts: Accounts = Accounts.ide, remembered: String? = null): OwnAccount? {
+    val server = app.server
     val row = accounts.row(server, remembered) ?: return null
     if (accounts.tokens(row) != null) {
         if (row.ended) { runCatching { accounts.mark(row.id, ended = false) }; accounts.said(server, row.login) }
@@ -116,6 +117,6 @@ fun ownAccount(server: String, accounts: Accounts = Accounts.ide, remembered: St
     }
     // no longer listed (null): a newer sign-in replaced it, or a Sign out took it, while its entry was read. A list that can't
     // be written now fails no pick, and blames no keychain: a refused renewal it couldn't note looks the same
-    val was = runCatching { accounts.mark(row.id, ended = true) }.getOrElse { return OwnAccount(row.login, null) } ?: return ownAccount(server, accounts, remembered)
+    val was = runCatching { accounts.mark(row.id, ended = true) }.getOrElse { return OwnAccount(row.login, null) } ?: return ownAccount(app, accounts, remembered)
     return OwnAccount(row.login, null, "Your keychain didn't keep your sign-in as ${row.login}".takeIf { accounts.unkept(row, now = !was.ended) })
 }

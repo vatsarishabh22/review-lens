@@ -33,33 +33,28 @@ object ReviewHosts {
     /** Whom git connects as, by the computer and how ssh was asked there, this session: an agent may ask to approve each use of a key. One that gave no name isn't kept: the next list asks. */
     internal val gitSays = ConcurrentHashMap<Pair<Machine, List<String>>, GitAs>()
 
-    /** The account git connects to origin on [server] as, when it says so (spec/gitlab.md, Picking the host, steps 2 and 3); GitLab's isn't read. May run ssh: off EDT. */
-    private fun gitAs(git: GitClient, server: String): GitAs? {
-        if (server == "gitlab.com") return null
+    /** The account git connects to origin as, when it says so (spec/gitlab.md, Picking the host, steps 2 and 3), in its kind's words ([by]). May run ssh: off EDT. */
+    private fun gitAs(git: GitClient, by: GitLogin): GitAs? {
         val url = git.originUrl() ?: return null
-        urlUser(url)?.let { return GitAs(it, "the user in origin's URL") }
+        val tokens = kinds.mapNotNull { it.tokenStart }
+        urlUser(url, by, tokens)?.let { return GitAs(it, "the user in origin's URL") }
         val ask = sshGreeting(url, git.machine.home, gitSsh(git.machine.variable) { runCatching { runCli(git.root, "git", "config", "core.sshCommand") }.getOrNull() }) ?: return null
-        val by = git.machine to ask
-        return gitSays[by] ?: greeted(greet(git.root, ask))?.let { GitAs(it, "SSH key for ${remoteHost(url)?.name}") }?.also { gitSays[by] = it }
+        val asked = git.machine to ask
+        return gitSays[asked] ?: greeted(greet(git.root, ask), by, tokens)?.let { GitAs(it, "SSH key for ${remoteHost(url)?.name}") }?.also { gitSays[asked] = it }
     }
-
-    /** The [held] accounts a first open counts: none of gh's while [env] holds a token for it, the only one gh then gives, whoever its file names. */
-    internal fun countable(server: String, held: List<HeldAccount>, env: (String) -> String?): List<HeldAccount> =
-        if (ghTokens(server).all { env(it).isNullOrBlank() }) held else held.map { it.copy(from = it.from - "gh") }.filter { it.from.isNotEmpty() }
-
-    /** The variables gh reads a token for [server] from: one pair for github.com and `ghe.com`, one for a company's own server. */
-    private fun ghTokens(server: String) = (if (server == "github.com" || server.endsWith(".ghe.com")) "" else "ENTERPRISE_").let { listOf("GH_${it}TOKEN", "GITHUB_${it}TOKEN") }
 
     /**
      * What [git]'s first list asks (spec/gitlab.md, Signing in, step 7), nothing remembered on [server]: the accounts are
      * counted from files alone. With one held, git is asked beside the list's own read, so the list waits less.
      */
     private fun firstOpen(git: GitClient, server: String): Lazy<FirstQuestion?>? {
-        val held = countable(server, held(git, server, null, null), git.machine.variable)
+        val kind = kindOf(server, git.machine) ?: return null
+        val held = kind.counted(server, heldOf(own(server), kind.held(server, git.machine), null, null), git.machine.variable)
         fun ask(says: GitAs?) = firstQuestion(server, held, says)
-        if (held.isEmpty() || held.size == 1 && SignInApp.of(server) == null) return null // nothing to ask, whoever git is
-        if (held.size > 1) return lazyOf(ask(gitAs(git, server)))
-        val says = CompletableFuture.supplyAsync({ gitAs(git, server) }, AppExecutorUtil.getAppExecutorService())
+        fun gitsOwn() = kind.gitLogin?.let { gitAs(git, it) }
+        if (held.isEmpty() || held.size == 1 && kind.appOn(server) == null) return null // nothing to ask, whoever git is
+        if (held.size > 1) return lazyOf(ask(gitsOwn()))
+        val says = CompletableFuture.supplyAsync({ gitsOwn() }, AppExecutorUtil.getAppExecutorService())
         return lazy { ask(runCatching { says.join() }.getOrNull()) }
     }
 
@@ -129,11 +124,14 @@ object ReviewHosts {
     /** The repository [target] is in (`acme/shop`): its own, else origin's when listed, else origin's now; null for a local-path origin. */
     fun repositoryOf(git: GitClient, target: ReviewTarget): String? = target.repo ?: target.origin ?: git.originUrl()?.let(::remotePath)
 
+    /** The app signing in to [server], whichever kind has it: read without asking a CLI. */
+    private fun appOf(server: String): SignInApp? = kinds.firstNotNullOfOrNull { it.appOn(server) }
+
     /** Review Lens's own sign-in to [server] (github.com, gitlab.com); null where it can't sign in itself. */
-    fun signIn(server: String): SignIn? = SignInApp.of(server)?.let { DeviceFlow(it) }
+    fun signIn(server: String): SignIn? = appOf(server)?.let { DeviceFlow(it) }
 
     /** The host's page where access given to Review Lens is revoked; null where it can't sign in itself. */
-    fun accessPage(server: String): String? = SignInApp.of(server)?.accessPage
+    fun accessPage(server: String): String? = appOf(server)?.accessPage
 
     /** Takes [login] on [server] out of this IDE, its token too: once the last repository using it signed out ([lastUse]). */
     fun signOut(server: String, login: String): Boolean = Accounts.ide.signOut(server, login)
@@ -169,7 +167,7 @@ object ReviewHosts {
         accounts.row(server, login)?.folders.orEmpty().any { names(Path.of(it), server, login) }
 
     /** The accounts Review Lens itself holds on [server], from its list alone. */
-    fun own(server: String): List<String> = if (SignInApp.of(server) == null) emptyList() else runCatching { Accounts.ide.held(server) }.getOrDefault(emptyList())
+    fun own(server: String): List<String> = if (appOf(server) == null) emptyList() else runCatching { Accounts.ide.held(server) }.getOrDefault(emptyList())
 
     /**
      * Whether [folder]'s own file names [login], true when that can't be told: its drive isn't there, or a read failed.
@@ -200,7 +198,7 @@ object ReviewHosts {
     fun held(git: GitClient, server: String, viewer: String?, cli: String?): List<HeldAccount> =
         // Review Lens's own from its list, never the keychain, which may wait on a prompt; one whose sign-in ended is no
         // account to switch to ("Use <other> here", step 7)
-        heldOf(own(server), kinds.firstOrNull { it.claims(server, git.machine) }?.held(server, git.machine).orEmpty(), viewer, cli)
+        heldOf(own(server), kindOf(server, git.machine)?.held(server, git.machine).orEmpty(), viewer, cli)
 
     /** [held] from what it read: [own], Review Lens's; [tool], the kind's CLI's; [viewer] through [cli]. Own first, one row per login. */
     internal fun heldOf(own: List<String>, tool: List<HeldAccount>, viewer: String?, cli: String?): List<HeldAccount> {
@@ -354,7 +352,7 @@ object ReviewHosts {
         val aliases = HashMap<String, String>()
         fun hostOf(remote: RemoteHost) = resolvedHost(remote) { alias -> aliases.getOrPut(alias) { sshHostname(git.root, alias) } }
         val host = hostOf(remoteHost(git.originUrl() ?: return null) ?: return null)
-        return host to parseRemotes(git.remoteUrls(), git.remoteMarkers()).filter { r -> remoteHost(r.url)?.let(::hostOf) == host }
+        return host to parseRemotes(git.remoteUrls()).filter { r -> remoteHost(r.url)?.let(::hostOf) == host }
     }
 
     /** The host and account for [git], from the kind that claims origin's host; for a [list], on the repository it lists. */
@@ -370,9 +368,12 @@ object ReviewHosts {
         return connect(kinds, server, git.machine) { it.connect(git, server, remotes, list, login ?: file.login(server), if (login != null) via ?: file.leftVia(server, login) else file.via(server)).let { p -> if (p.host != null) p.copy(question = first) else p } }
     }
 
+    /** The first of [kinds] claiming [server]. May ask a CLI: off EDT. */
+    private fun kindOf(server: String, on: Machine, kinds: List<HostKind> = this.kinds): HostKind? = kinds.firstOrNull { it.claims(server, on) }
+
     /** The first of [kinds] claiming [server] connects; the pick carries that kind's [HostKind.unit] and name, whatever the kind put in it. */
     internal fun connect(kinds: List<HostKind>, server: String, on: Machine, connect: (HostKind) -> Pick): Pick {
-        val kind = kinds.firstOrNull { it.claims(server, on) } ?: return Pick(null)
+        val kind = kindOf(server, on, kinds) ?: return Pick(null)
         return connect(kind).copy(unit = kind.unit, server = server, name = kind.name)
     }
 
@@ -420,13 +421,8 @@ fun withPath(url: String, path: String): String? {
     return url.substring(0, at) + path + url.substring(at + old.length)
 }
 
-
-/** The host an SSH HostName serves: SSH over port 443 (`ssh.github.com`, `altssh.gitlab.com`, each host's documented setup) is its host. */
-fun sshHost(hostname: String): String = when (hostname) {
-    "ssh.github.com" -> "github.com"
-    "altssh.gitlab.com" -> "gitlab.com"
-    else -> hostname
-}
+/** The host an SSH HostName serves: a kind's own name for SSH over port 443 is its server ([HostKind.sshNames]). */
+fun sshHost(hostname: String): String = ReviewHosts.kinds.firstNotNullOfOrNull { it.sshNames[hostname] } ?: hostname
 
 /** The `hostname` line of `ssh -G` output. */
 fun parseSshHostname(output: String): String? =
