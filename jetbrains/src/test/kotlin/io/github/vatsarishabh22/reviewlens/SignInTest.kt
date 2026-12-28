@@ -855,6 +855,13 @@ class SignInTest {
             "its renewal refused by the host: octo without its pair", "renewed: octo", "another signed in after: work | octo").joinToString("\n"), rows.joinToString("\n"))
     }
 
+    @Test
+    fun `a keychain read right after another asks again, never taking the answer of the one just over`() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val vault = BoundedVault(object : Vault { override fun get(key: String) = "${asked.incrementAndGet()}"; override fun set(key: String, value: String?) = Unit })
+        assertEquals(emptyList<Int>(), (1..20_000).filter { vault.get("k") != "$it" }.take(5))
+    }
+
     /** What the screens say of each host is what its own sign-in asks for and its own page does (both pages seen). */
     @Test
     fun `each host's sign-in says the scopes it asks for and whether its page picks the account`() =

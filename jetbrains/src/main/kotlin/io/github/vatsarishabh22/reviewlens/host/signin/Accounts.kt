@@ -49,7 +49,11 @@ class BoundedVault(
         val mine = java.util.concurrent.CompletableFuture<String?>()
         val running = calls.putIfAbsent(key, mine)
         if (running == null) try {
-            run(Runnable { try { mine.complete(vault.get(key)) } catch (e: Throwable) { mine.completeExceptionally(e) } finally { calls.remove(key, mine) } })
+            run(Runnable {
+                val read = runCatching { vault.get(key) }
+                calls.remove(key, mine) // before it answers: a read begun after the answer asks again
+                read.fold(mine::complete, mine::completeExceptionally)
+            })
         } catch (e: Throwable) {
             calls.remove(key, mine); throw e
         }
