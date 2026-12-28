@@ -52,6 +52,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | | `GitAccount` | Whom git connects to origin as: the SSH greeting, or the user in an HTTPS URL |
 | | `http/HostHttp` | The HTTPS transport every host shares: one bounded `send` (the JDK client, which never re-sends a write), every failure never sent, refused or may have landed, one re-send on a 401 with the `TokenSource`'s replacement, the IDE's proxy (else the shell's) and certificates. A host's own headers and refusal words are its `HostDialect` |
 | | `github/GitHubKind`, `github/GitHubClient`, `github/GitHubApi`, `github/GitHubWire` | GitHub's host: how it connects (gh's token, gh's repository, a fork's switch), its calls, its GraphQL rules on `HostHttp`, its Finish rules (`GitHubSlot`), and its GraphQL and parsers |
+| | `gitlab/GitLabKind`, `gitlab/GitLabClient`, `gitlab/GitLabApi`, `gitlab/GitLabWire` | GitLab's host, the same four parts ([spec/gitlab.md](../spec/gitlab.md)): how it connects (glab's token), its calls, what in an answer is a refusal and what may have landed, its GraphQL and parsers |
 | | `signin/DeviceFlow`, `signin/Accounts`, `signin/SignedInToken`, `signin/AccountChoice` | Review Lens's own sign-in ([spec/gitlab.md](../spec/gitlab.md), Signing in): the device code flow; this IDE's accounts, several per server, their list in a file and each token pair in the password store; one renewal at a time; the one choice of account for every kind of host |
 | **Services** `services/` | `ReviewSession` | Fetch a target (a PR via the host's head ref, or a branch), start or re-scope a review |
 | | `ReviewService` | Project service: the review in progress, its changed files, ticks and badges |
@@ -84,6 +85,8 @@ Principles the code follows:
 - **An interface only where a second implementation is planned:** `ReviewHost`, `HostKind`, `HostDialect` (GitLab,
   0.2.0), `TokenSource` (gh's, glab's, Review Lens's own) and `ImpactLanguage` (one per language). Each layer
   imports only the layers below it, and only `ReviewHosts` imports a host's package; `LayersTest` fails otherwise.
+- **Shared code names no host.** What only GitHub or GitLab has (a word, an address, a setting) stays in its own package,
+  so a new host is a package of its own; `LayersTest` lists the few lines still to move and lets none join.
 - **A host does all it promises.** A group it doesn't have (`threads`, `finish`, `checks`, `viewed`) is null, never a
   method that throws "not built yet": the services read it as not read (so your posted drafts keep showing), never as a failed read. Leaving
   its notes out and greying Finish for such a host come with the first one (GitLab). A service never opens UI: it calls an action by its id (`ReviewLens.FinishReview`).

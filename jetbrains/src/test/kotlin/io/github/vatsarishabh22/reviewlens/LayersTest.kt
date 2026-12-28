@@ -48,6 +48,17 @@ class LayersTest {
     fun `only ReviewHosts imports a host's package`() = assertEquals(listOf("ReviewHosts.kt"),
         sources().filter { file -> uses(file).any { it.startsWith("host.") && it != "host.http" && it != "host.signin" && it != packageOf(file) } }.map { it.fileName.toString() })
 
+    /**
+     * What only one host has stays in its own package, so a new host is a package of its own and a line in [ReviewHosts.kinds].
+     * Here are the files still naming one and on how many lines, that list's aside: none may join or grow, and one cleaned leaves.
+     */
+    @Test
+    fun `shared code names no host`() = assertEquals(sortedMapOf("CommentInlays.kt" to 1, "DeviceFlow.kt" to 4, "GitAccount.kt" to 1, "GitClient.kt" to 1, "GitRemotes.kt" to 1, "PrListView.kt" to 3, "ReviewHost.kt" to 1, "ReviewHosts.kt" to 5, "ReviewMeta.kt" to 5, "ReviewPanel.kt" to 1),
+        sources().filter { packageOf(it) !in setOf("host.github", "host.gitlab") }.flatMap { file ->
+            code(file).filterNot { it.startsWith("import ") || "kinds: List<HostKind> = listOf(" in it }.map { it.substringBefore(" // ").replace("io.github.vatsarishabh22", "") }
+                .filter { Regex("""(?i:git ?hub|git ?lab|\bglab\b|\bghe\.|\bgh\b)|\bgh[A-Z]|Gh[A-Z]""").containsMatchIn(it) }.map { file.fileName.toString() }
+        }.groupingBy { it }.eachCount().toSortedMap())
+
     /** Code names an action by its id (CONTRIBUTING.md): a typo makes `getAction` null and a balloon throw, or drops a hint's key in silence. */
     @Test
     fun `every action id in the code is declared in plugin_xml`() {
