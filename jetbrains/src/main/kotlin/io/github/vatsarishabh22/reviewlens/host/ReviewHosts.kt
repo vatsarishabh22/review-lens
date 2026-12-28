@@ -138,6 +138,32 @@ object ReviewHosts {
     /** The repository [target] is in (`acme/shop`): its own, else origin's when listed, else origin's now; null for a local-path origin. */
     fun repositoryOf(git: GitClient, target: ReviewTarget): String? = target.repo ?: target.origin ?: git.remoteUrl(target.ownRemote)?.let(::remotePath)
 
+    /**
+     * Where a list made on [pick] is, in the words of the kind that made it: [listed] when the host listed its reviews, else
+     * (null) the project's own repository, whose branches stand in; null when no server or repository is named. Off EDT.
+     */
+    fun place(git: GitClient, pick: Pick, listed: String?): Place? =
+        place(git, pick.host?.server ?: pick.server, listed ?: git.originUrl()?.let(::remotePath), (pick.name ?: pick.host?.name).let { name -> kinds.firstOrNull { it.name == name } }, sure = listed != null)
+
+    /**
+     * Where the review of [target] is, never the project's own remote now: a PR's server when it was listed, else its
+     * remote's; a branch's own remote, as the branches of every remote are listed. May ask a CLI, for a branch only: off EDT.
+     */
+    fun place(git: GitClient, target: ReviewTarget): Place? {
+        val on = parseRemotes(git.remoteUrls()).let { all -> if (target.reviewable) all.firstOrNull { it.name == target.ownRemote } else all.filter { target.head.startsWith("${it.name}/") }.maxByOrNull { it.name.length } }
+        val server = target.server ?: on?.let { remoteHost(it.url) }?.let { h -> resolvedHost(h) { sshHostname(git.root, it) } } ?: return null
+        // a saved review's words say its kind, whatever a CLI knows now
+        val kind = kinds.filter { !target.reviewable || it.unit == target.unit }.let { it.singleOrNull() ?: kindOf(server, git.machine, it) }
+        return place(git, server, if (target.reviewable) repositoryOf(git, target) else on?.let { remotePath(it.url) }, kind, sure = target.reviewable)
+    }
+
+    /** [kind] is only said when [sure] (a host answered there), or it knows [server] is its own. */
+    private fun place(git: GitClient, server: String?, repository: String?, kind: HostKind?, sure: Boolean): Place? {
+        if (server == null || repository == null) return null
+        val known = kind?.takeIf { sure || it.knows(server, git.machine) }
+        return Place(repository, if (known == null) server else if (known.appOn(server) != null) known.name else "$server (${known.name})", known?.badge)
+    }
+
     /** The app signing in to [server], whichever kind has it: read without asking a CLI. */
     private fun appOf(server: String): SignInApp? = kinds.firstNotNullOfOrNull { it.appOn(server) }
 

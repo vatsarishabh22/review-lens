@@ -39,6 +39,8 @@ data class Listing(
     val signedOut: String? = null,
     /** Which account reviews this repository, asked at its first open ([FirstQuestion]); the account isn't remembered while it stands. */
     val question: FirstQuestion? = null,
+    /** Where the listed repository is ([ReviewHosts.place]); null for a checkout with no server. */
+    val place: Place? = null,
 ) {
     /**
      * The row above the list: none while the card offers a sign-in (the prototype's list draws one or the other), nor with
@@ -87,8 +89,9 @@ class ReviewTargets(
      * meanwhile (it lists), or is kept and still refused (the reason, no card); the listing is the second load's whole.
      */
     fun list(): Listing {
-        val first = load(pick())
-        return if (first.again) load(pick()).listing else first.listing
+        fun once() = pick().let { it to load(it) }
+        val (picked, load) = once().let { first -> if (first.second.again) once() else first }
+        return load.listing.let { it.copy(place = ReviewHosts.place(git, picked, it.listed.takeUnless { _ -> it.branchesOnly })) }
     }
 
     private class Load(val listing: Listing, val again: Boolean)

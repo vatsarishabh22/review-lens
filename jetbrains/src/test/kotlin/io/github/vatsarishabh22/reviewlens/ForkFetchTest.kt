@@ -7,7 +7,6 @@ import io.github.vatsarishabh22.reviewlens.host.github.GitHubApi
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubClient
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubKind
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubRepo
-import io.github.vatsarishabh22.reviewlens.ui.repoLineText
 import io.github.vatsarishabh22.reviewlens.ui.switchRows
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -332,11 +331,11 @@ class ForkFetchTest {
 
     /**
      * Every combination of the order's inputs (spec/README.md, Forks), from the real functions: what gh would list, the
-     * fork lookup (a fork, one whose parent can't be read, not a fork, no answer) and your pick, to the listed repository,
-     * its header and what its switch offers (greyed rows in brackets, gh's default starred).
+     * fork lookup (a fork, one whose parent can't be read, not a fork, no answer) and your pick, to the listed repository
+     * and what the line's switch offers (greyed rows in brackets, gh's default starred).
      */
     @Test
-    fun `the listed repository, its header and its switch for every pick, gh choice and fork lookup`() {
+    fun `the listed repository and its switch for every pick, gh choice and fork lookup`() {
         val ghs = listOf("origin" to (GitHubRepo("me", "shop") to false), "marker on origin" to (GitHubRepo("me", "shop") to true),
             "upstream parent" to (GitHubRepo("acme", "shop") to true), "third" to (GitHubRepo("up", "shop") to true))
         val lookups = listOf("fork" to Result.success(Fork("me/shop", "acme/shop")), "unread" to Result.success(Fork("me/shop", null)),
@@ -345,80 +344,79 @@ class ForkFetchTest {
             for ((g, gc) in ghs) for ((l, looked) in lookups) for (pick in listOf(null, "me/shop", "Acme/Shop", "else/where")) {
                 val (repo, switch) = GitHubKind.listedOf(gc.first, gc.second, looked, pick, "me/shop")
                 val rows = switchRows(switch, repo.path)
-                val header = repoLineText(switch.fork, repo.path).takeIf { rows.isNotEmpty() }
-                add("gh=$g lookup=$l pick=$pick -> ${repo.path} | $header | ${rows.joinToString { r -> (if (r.enabled) r.name else "[${r.name}]") + if (r.forgets) "*" else "" }}")
+                add("gh=$g lookup=$l pick=$pick -> ${repo.path} | ${rows.joinToString { r -> (if (r.enabled) r.name else "[${r.name}]") + if (r.forgets) "*" else "" }}")
             }
         }
         // every row checked by hand against spec/README.md, Forks
         assertEquals(listOf(
             // gh lists origin: the parent, or your pick of the two; no lookup answer: what is listed (your pick as it is) greyed, until it answers
-            "gh=origin lookup=fork pick=null -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=origin lookup=fork pick=me/shop -> me/shop | Pull requests on this fork | acme/shop, me/shop",
-            "gh=origin lookup=fork pick=Acme/Shop -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=origin lookup=fork pick=else/where -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=origin lookup=unread pick=null -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=origin lookup=unread pick=me/shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=origin lookup=unread pick=Acme/Shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=origin lookup=unread pick=else/where -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=origin lookup=none pick=null -> me/shop | null | ",
-            "gh=origin lookup=none pick=me/shop -> me/shop | null | ",
-            "gh=origin lookup=none pick=Acme/Shop -> me/shop | null | ",
-            "gh=origin lookup=none pick=else/where -> me/shop | null | ",
-            "gh=origin lookup=failed pick=null -> me/shop | Pull requests from | [me/shop]",
-            "gh=origin lookup=failed pick=me/shop -> me/shop | Pull requests from | [me/shop]",
-            "gh=origin lookup=failed pick=Acme/Shop -> Acme/Shop | Pull requests from | [Acme/Shop]",
-            "gh=origin lookup=failed pick=else/where -> else/where | Pull requests from | [else/where]",
+            "gh=origin lookup=fork pick=null -> acme/shop | acme/shop, me/shop",
+            "gh=origin lookup=fork pick=me/shop -> me/shop | acme/shop, me/shop",
+            "gh=origin lookup=fork pick=Acme/Shop -> acme/shop | acme/shop, me/shop",
+            "gh=origin lookup=fork pick=else/where -> acme/shop | acme/shop, me/shop",
+            "gh=origin lookup=unread pick=null -> me/shop | [Its parent], me/shop",
+            "gh=origin lookup=unread pick=me/shop -> me/shop | [Its parent], me/shop",
+            "gh=origin lookup=unread pick=Acme/Shop -> me/shop | [Its parent], me/shop",
+            "gh=origin lookup=unread pick=else/where -> me/shop | [Its parent], me/shop",
+            "gh=origin lookup=none pick=null -> me/shop | ",
+            "gh=origin lookup=none pick=me/shop -> me/shop | ",
+            "gh=origin lookup=none pick=Acme/Shop -> me/shop | ",
+            "gh=origin lookup=none pick=else/where -> me/shop | ",
+            "gh=origin lookup=failed pick=null -> me/shop | [me/shop]",
+            "gh=origin lookup=failed pick=me/shop -> me/shop | [me/shop]",
+            "gh=origin lookup=failed pick=Acme/Shop -> Acme/Shop | [Acme/Shop]",
+            "gh=origin lookup=failed pick=else/where -> else/where | [else/where]",
             // a set-default naming origin keeps origin listed, under the header, so the switch reaches the parent (#8)
-            "gh=marker on origin lookup=fork pick=null -> me/shop | Pull requests on this fork | acme/shop, me/shop",
-            "gh=marker on origin lookup=fork pick=me/shop -> me/shop | Pull requests on this fork | acme/shop, me/shop",
-            "gh=marker on origin lookup=fork pick=Acme/Shop -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=marker on origin lookup=fork pick=else/where -> me/shop | Pull requests on this fork | acme/shop, me/shop",
-            "gh=marker on origin lookup=unread pick=null -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=marker on origin lookup=unread pick=me/shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=marker on origin lookup=unread pick=Acme/Shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=marker on origin lookup=unread pick=else/where -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=marker on origin lookup=none pick=null -> me/shop | null | ",
-            "gh=marker on origin lookup=none pick=me/shop -> me/shop | null | ",
-            "gh=marker on origin lookup=none pick=Acme/Shop -> me/shop | null | ",
-            "gh=marker on origin lookup=none pick=else/where -> me/shop | null | ",
-            "gh=marker on origin lookup=failed pick=null -> me/shop | Pull requests from | [me/shop]",
-            "gh=marker on origin lookup=failed pick=me/shop -> me/shop | Pull requests from | [me/shop]",
-            "gh=marker on origin lookup=failed pick=Acme/Shop -> Acme/Shop | Pull requests from | [Acme/Shop]",
-            "gh=marker on origin lookup=failed pick=else/where -> else/where | Pull requests from | [else/where]",
+            "gh=marker on origin lookup=fork pick=null -> me/shop | acme/shop, me/shop",
+            "gh=marker on origin lookup=fork pick=me/shop -> me/shop | acme/shop, me/shop",
+            "gh=marker on origin lookup=fork pick=Acme/Shop -> acme/shop | acme/shop, me/shop",
+            "gh=marker on origin lookup=fork pick=else/where -> me/shop | acme/shop, me/shop",
+            "gh=marker on origin lookup=unread pick=null -> me/shop | [Its parent], me/shop",
+            "gh=marker on origin lookup=unread pick=me/shop -> me/shop | [Its parent], me/shop",
+            "gh=marker on origin lookup=unread pick=Acme/Shop -> me/shop | [Its parent], me/shop",
+            "gh=marker on origin lookup=unread pick=else/where -> me/shop | [Its parent], me/shop",
+            "gh=marker on origin lookup=none pick=null -> me/shop | ",
+            "gh=marker on origin lookup=none pick=me/shop -> me/shop | ",
+            "gh=marker on origin lookup=none pick=Acme/Shop -> me/shop | ",
+            "gh=marker on origin lookup=none pick=else/where -> me/shop | ",
+            "gh=marker on origin lookup=failed pick=null -> me/shop | [me/shop]",
+            "gh=marker on origin lookup=failed pick=me/shop -> me/shop | [me/shop]",
+            "gh=marker on origin lookup=failed pick=Acme/Shop -> Acme/Shop | [Acme/Shop]",
+            "gh=marker on origin lookup=failed pick=else/where -> else/where | [else/where]",
             // an upstream naming the parent: gh's choice, offered as gh's default only where the parent isn't confirmed
-            "gh=upstream parent lookup=fork pick=null -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=upstream parent lookup=fork pick=me/shop -> me/shop | Pull requests on this fork | acme/shop, me/shop",
-            "gh=upstream parent lookup=fork pick=Acme/Shop -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=upstream parent lookup=fork pick=else/where -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=upstream parent lookup=unread pick=null -> acme/shop | Pull requests from | [Its parent], me/shop, acme/shop*",
-            "gh=upstream parent lookup=unread pick=me/shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop, acme/shop*",
-            "gh=upstream parent lookup=unread pick=Acme/Shop -> acme/shop | Pull requests from | [Its parent], me/shop, acme/shop*",
-            "gh=upstream parent lookup=unread pick=else/where -> acme/shop | Pull requests from | [Its parent], me/shop, acme/shop*",
-            "gh=upstream parent lookup=none pick=null -> acme/shop | null | ",
-            "gh=upstream parent lookup=none pick=me/shop -> me/shop | null | ",
-            "gh=upstream parent lookup=none pick=Acme/Shop -> acme/shop | null | ",
-            "gh=upstream parent lookup=none pick=else/where -> acme/shop | null | ",
-            "gh=upstream parent lookup=failed pick=null -> acme/shop | Pull requests from | [acme/shop]",
-            "gh=upstream parent lookup=failed pick=me/shop -> me/shop | Pull requests from | [me/shop], acme/shop*",
-            "gh=upstream parent lookup=failed pick=Acme/Shop -> Acme/Shop | Pull requests from | [Acme/Shop]",
-            "gh=upstream parent lookup=failed pick=else/where -> else/where | Pull requests from | [else/where], acme/shop*",
+            "gh=upstream parent lookup=fork pick=null -> acme/shop | acme/shop, me/shop",
+            "gh=upstream parent lookup=fork pick=me/shop -> me/shop | acme/shop, me/shop",
+            "gh=upstream parent lookup=fork pick=Acme/Shop -> acme/shop | acme/shop, me/shop",
+            "gh=upstream parent lookup=fork pick=else/where -> acme/shop | acme/shop, me/shop",
+            "gh=upstream parent lookup=unread pick=null -> acme/shop | [Its parent], me/shop, acme/shop*",
+            "gh=upstream parent lookup=unread pick=me/shop -> me/shop | [Its parent], me/shop, acme/shop*",
+            "gh=upstream parent lookup=unread pick=Acme/Shop -> acme/shop | [Its parent], me/shop, acme/shop*",
+            "gh=upstream parent lookup=unread pick=else/where -> acme/shop | [Its parent], me/shop, acme/shop*",
+            "gh=upstream parent lookup=none pick=null -> acme/shop | ",
+            "gh=upstream parent lookup=none pick=me/shop -> me/shop | ",
+            "gh=upstream parent lookup=none pick=Acme/Shop -> acme/shop | ",
+            "gh=upstream parent lookup=none pick=else/where -> acme/shop | ",
+            "gh=upstream parent lookup=failed pick=null -> acme/shop | [acme/shop]",
+            "gh=upstream parent lookup=failed pick=me/shop -> me/shop | [me/shop], acme/shop*",
+            "gh=upstream parent lookup=failed pick=Acme/Shop -> Acme/Shop | [Acme/Shop]",
+            "gh=upstream parent lookup=failed pick=else/where -> else/where | [else/where], acme/shop*",
             // gh's choice of a third repository: offered beside the two, ticked when listed, and forgetting your pick
-            "gh=third lookup=fork pick=null -> up/shop | Pull requests from | acme/shop, me/shop, up/shop*",
-            "gh=third lookup=fork pick=me/shop -> me/shop | Pull requests on this fork | acme/shop, me/shop, up/shop*",
-            "gh=third lookup=fork pick=Acme/Shop -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop, up/shop*",
-            "gh=third lookup=fork pick=else/where -> up/shop | Pull requests from | acme/shop, me/shop, up/shop*",
-            "gh=third lookup=unread pick=null -> up/shop | Pull requests from | [Its parent], me/shop, up/shop*",
-            "gh=third lookup=unread pick=me/shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop, up/shop*",
-            "gh=third lookup=unread pick=Acme/Shop -> up/shop | Pull requests from | [Its parent], me/shop, up/shop*",
-            "gh=third lookup=unread pick=else/where -> up/shop | Pull requests from | [Its parent], me/shop, up/shop*",
-            "gh=third lookup=none pick=null -> up/shop | null | ",
-            "gh=third lookup=none pick=me/shop -> me/shop | null | ",
-            "gh=third lookup=none pick=Acme/Shop -> up/shop | null | ",
-            "gh=third lookup=none pick=else/where -> up/shop | null | ",
-            "gh=third lookup=failed pick=null -> up/shop | Pull requests from | [up/shop]",
-            "gh=third lookup=failed pick=me/shop -> me/shop | Pull requests from | [me/shop], up/shop*",
-            "gh=third lookup=failed pick=Acme/Shop -> Acme/Shop | Pull requests from | [Acme/Shop], up/shop*",
-            "gh=third lookup=failed pick=else/where -> else/where | Pull requests from | [else/where], up/shop*",
+            "gh=third lookup=fork pick=null -> up/shop | acme/shop, me/shop, up/shop*",
+            "gh=third lookup=fork pick=me/shop -> me/shop | acme/shop, me/shop, up/shop*",
+            "gh=third lookup=fork pick=Acme/Shop -> acme/shop | acme/shop, me/shop, up/shop*",
+            "gh=third lookup=fork pick=else/where -> up/shop | acme/shop, me/shop, up/shop*",
+            "gh=third lookup=unread pick=null -> up/shop | [Its parent], me/shop, up/shop*",
+            "gh=third lookup=unread pick=me/shop -> me/shop | [Its parent], me/shop, up/shop*",
+            "gh=third lookup=unread pick=Acme/Shop -> up/shop | [Its parent], me/shop, up/shop*",
+            "gh=third lookup=unread pick=else/where -> up/shop | [Its parent], me/shop, up/shop*",
+            "gh=third lookup=none pick=null -> up/shop | ",
+            "gh=third lookup=none pick=me/shop -> me/shop | ",
+            "gh=third lookup=none pick=Acme/Shop -> up/shop | ",
+            "gh=third lookup=none pick=else/where -> up/shop | ",
+            "gh=third lookup=failed pick=null -> up/shop | [up/shop]",
+            "gh=third lookup=failed pick=me/shop -> me/shop | [me/shop], up/shop*",
+            "gh=third lookup=failed pick=Acme/Shop -> Acme/Shop | [Acme/Shop], up/shop*",
+            "gh=third lookup=failed pick=else/where -> else/where | [else/where], up/shop*",
         ), table)
     }
 
@@ -461,12 +459,7 @@ class ForkFetchTest {
     }
 
     @Test
-    fun `the header names the listed repository, and the pick is kept for the checkout`() {
-        assertEquals("Pull requests on the parent of this fork", repoLineText(Fork("me/shop", "acme/shop"), "Acme/Shop"))
-        assertEquals("Pull requests on this fork", repoLineText(Fork("me/shop", "acme/shop"), "me/shop"))
-        assertEquals("Pull requests on this fork · its parent can't be read", repoLineText(Fork("me/shop", null), "me/shop"))
-        assertEquals("gh's choice of a third repository: named, not claimed, the switch there", "Pull requests from", repoLineText(Fork("me/shop", null), "up/shop"))
-        assertEquals("branches stand in: no claim on them, the switch stays", "Pull requests from", repoLineText(Fork("me/shop", "acme/shop"), "acme/shop", branchesOnly = true))
+    fun `the pick is kept for the checkout`() {
         assertEquals(null, ListedPick(work).repo())
         ListedPick(work).pick("me/shop")
         assertEquals("me/shop", ListedPick(work).repo())

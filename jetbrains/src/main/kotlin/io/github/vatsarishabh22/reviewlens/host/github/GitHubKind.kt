@@ -18,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object GitHubKind : HostKind {
     override val name = "GitHub"
+    override val badge = HostBadge("GH", 0x57606a)
     override val unit = ReviewUnit.PR
 
     override val signInApp = SignInApp("github.com", "GitHub", "https://github.com", "https://api.github.com", "/login/device/code", "/login/oauth/access_token",
@@ -34,6 +35,7 @@ object GitHubKind : HostKind {
 
     /** On every server: gh says whether it knows one, as before GitLab (spec/gitlab.md, Picking the host). */
     override fun claims(server: String, on: Machine) = true
+    override fun knows(server: String, on: Machine) = appOn(server) != null || held(server, on).isNotEmpty()
 
     /** The [remembered] account on [server] (else gh's), on gh's repository; for a [list], on the repository it lists, with origin's fork. */
     override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick =

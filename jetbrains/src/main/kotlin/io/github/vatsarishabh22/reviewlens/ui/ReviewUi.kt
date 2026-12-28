@@ -74,6 +74,8 @@ object ReviewColors {
     val warn = JBColor(0xc27c0e, 0xe0a63a)
     val chip = JBColor(0xebecf0, 0x393b40)
     val flash = JBColor(0xf8d79a, 0x6b5320)
+    /** The badge of a server no provider is sure of. */
+    val unknownHost = JBColor(0x8b8f98, 0x8b8f98)
     val muted: Color = JBColor.lazy { UIUtil.getContextHelpForeground() }
     val line: Color = JBColor.lazy { JBColor.border() }
     val text: Color = JBColor.lazy { UIUtil.getLabelForeground() }
@@ -106,6 +108,26 @@ class AvatarIcon(name: String, key: String, private val size: Int = 24) : Icon {
         g2.font = JBFont.label().deriveFont(Font.BOLD, s * 0.4f)
         val fm = g2.fontMetrics
         g2.drawString(initials, x + (s - fm.stringWidth(initials)) / 2, y + (s - fm.height) / 2 + fm.ascent)
+        g2.dispose()
+    }
+}
+
+/** A provider's two letters on its colour; "?" on grey while no provider is sure. */
+class HostBadgeIcon(private val badge: HostBadge?) : Icon {
+    override fun getIconWidth() = JBUI.scale(16)
+    override fun getIconHeight() = JBUI.scale(16)
+    override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+        val g2 = g.create() as Graphics2D
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+        val s = iconWidth
+        val text = badge?.text ?: "?"
+        g2.color = badge?.let { Color(it.color) } ?: ReviewColors.unknownHost
+        g2.fillRoundRect(x, y, s, s, s / 2, s / 2)
+        g2.color = Color.WHITE
+        g2.font = JBFont.label().deriveFont(Font.BOLD, s * 0.5f)
+        val fm = g2.fontMetrics
+        g2.drawString(text, x + (s - fm.stringWidth(text)) / 2, y + (s - fm.height) / 2 + fm.ascent)
         g2.dispose()
     }
 }

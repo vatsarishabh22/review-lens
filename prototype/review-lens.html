@@ -1313,7 +1313,7 @@ function repoPop() {
   const item = (v, name, note, off) => `<button class="item" data-act="repo-use" data-v="${v}" ${off || S.mode === "review" ? "disabled" : ""}><span class="tick">${listedOf(S) === v ? "✓" : ""}</span><span><b class="wrap">${wrapName(name)}</b> <span class="who" style="display:inline">${note}</span></span></button>`;
   const gh = S.fork === "third" ? item("third", THIRD_REPO, "gh's default (gh repo set-default)") : "";
   const rows = S.fork === "failed" ? item(listedOf(S), repoOf(S), "Fork not looked up yet", true)
-    : item("parent", PARENT_REPO, S.fork === "gone" ? "The fork's parent can't be read" : "The repository this fork was made from", S.fork === "gone") + item("origin", FORK_REPO, "This fork (origin)");
+    : item("parent", PARENT_REPO, S.fork === "gone" ? "The fork's parent can't be read" : "The repository this fork was made from", S.fork === "gone") + item("origin", FORK_REPO, "This fork");
   return `<div class="pop acct-pop" style="width:300px"><div class="pop-label">Pull requests from</div>${rows}${gh}${S.mode === "review" ? '<div class="why fineprint">Exit this review first to change it.</div>' : ""}</div>`;
 }
 // Review Lens's own sign-in can't be read (spec/gitlab.md, Signing in, step 6) or wasn't saved (step 3): said, with no card and no other tool asked

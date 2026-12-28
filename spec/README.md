@@ -166,20 +166,18 @@ listed, first match wins:
    you sign in with, once Review Lens signs in itself, as a private parent may be visible to one account only). The
    lookup is stopped after 5 s, as every list waits on it. An answer that is final (a parent, or not a fork) is kept for
    the session per account; a failure, or a parent the account can't read, is asked again at the next list.
-4. `origin` itself: not a fork, or no token can read the parent (deleted, private to you); the header then says so.
+4. `origin` itself: not a fork, or no token can read the parent (deleted, private to you); the switch then says so.
 
 The host is asked (3) at every list, whatever gh chose, and never for a review's calls, which name their own repository
-(below). In a fork, when the list shows the fork or its parent, its header names which ("Pull requests on the parent of
-this fork", "on this fork", or "on this fork · its parent can't be read"), and its switch offers the parent and the fork
-(a parent that can't be read greyed, and not picked); a pick is remembered in `listed.json`, even of the repository
+(below). The line above the list ([gitlab.md](gitlab.md#setting-up-a-project)) names the listed repository; in a fork it is
+the switch, offering the parent ("The repository this fork was made from") and the fork ("This fork"), the listed one
+ticked (a parent that can't be read greyed, and not picked); a pick is remembered in `listed.json`, even of the repository
 already listed, so a later `upstream` or `set-default` doesn't move it. With an `upstream` and no pick, the list is gh's.
-When gh's choice is a third repository, the switch also offers it ("gh's default"), which forgets your pick. When the
-list shows neither the fork nor its parent (gh's choice of a third repository), or the lookup gets no answer (with a
-pick or without one, its switch then showing the listed repository greyed, "Fork not looked up yet", and gh's default
-when it is another, until the host answers), or branches stand in
-(the note under it says why), the header reads "Pull requests from" over the listed repository's name, so the switch
-is always there. A switch made while a list loads lists again as soon as that load is in. A review in progress keeps
-its repository: the list is not shown during one.
+When gh's choice is a third repository, the switch also offers it ("gh's default"), which forgets your pick. When the lookup
+gets no answer (with a pick or without one), the switch shows the listed repository greyed, "Fork not looked up yet",
+and gh's default when it is another, until the host answers. The switch stays when branches stand in (the note under
+it says why). A switch made while a list loads lists again as soon as that load is in. A review in progress keeps
+its repository: the line names it, every choice greyed.
 
 A fork that takes PRs of its own opens on the parent's list: the switch covers it (a known limit; counting open PRs on
 both would cost a call per load).

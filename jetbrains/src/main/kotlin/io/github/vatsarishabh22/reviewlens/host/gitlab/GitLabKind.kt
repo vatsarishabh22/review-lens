@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 object GitLabKind : HostKind {
     override val unit = ReviewUnit.MR
     override val name = "GitLab"
+    override val badge = HostBadge("GL", 0xe2622b)
     override val signInApp = SignInApp("gitlab.com", "GitLab", "https://gitlab.com", "https://gitlab.com/api/v4", "/oauth/authorize_device", "/oauth/token",
         "b6b70d7c0d4360015f8e14d73c2c3acb3f7507411a36f4848f55ecf697042922", "api", "username", "https://gitlab.com/-/user_settings/applications", picksAccount = false)
     override val sshNames = mapOf("altssh.gitlab.com" to "gitlab.com")

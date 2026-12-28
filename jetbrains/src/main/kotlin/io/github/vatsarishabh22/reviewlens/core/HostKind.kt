@@ -65,8 +65,14 @@ interface HostKind {
     /** The host's name in the UI's words ("GitHub", "GitLab"), the same as its [ReviewHost.name]. */
     val name: String
 
+    /** Its mark before the repository's name. */
+    val badge: HostBadge
+
     /** Whether [server] (origin's host, an SSH alias resolved) is this kind's, as the CLIs [on] the project's computer know it. */
     fun claims(server: String, on: Machine): Boolean
+
+    /** Whether [server] is surely this kind's, so the UI may say so: what it [claims], unless it claims more than it knows. */
+    fun knows(server: String, on: Machine): Boolean = claims(server, on)
 
     /**
      * The host for [git] on [server], whose [remotes] are the ones on that server: the account's token, the repository

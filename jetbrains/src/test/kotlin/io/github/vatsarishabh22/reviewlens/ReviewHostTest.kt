@@ -3,6 +3,7 @@ package io.github.vatsarishabh22.reviewlens
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.*
 import io.github.vatsarishabh22.reviewlens.host.github.*
+import io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind
 import io.github.vatsarishabh22.reviewlens.services.*
 import io.github.vatsarishabh22.reviewlens.ui.*
 import org.junit.Assert.assertEquals
@@ -24,6 +25,7 @@ class ReviewHostTest {
         fun kind(u: ReviewUnit) = object : HostKind {
             override val unit = u
             override val name = if (u == ReviewUnit.MR) "GitLab" else "GitHub"
+            override val badge = HostBadge("??", 0)
             override fun claims(server: String, on: Machine) = server == "gitlab.com" || u == ReviewUnit.PR
             override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) = Pick(null)
         }
@@ -35,6 +37,48 @@ class ReviewHostTest {
         try { assertEquals("GitLab", ReviewHosts.nameOf(GitClient(lost))) } finally { ReviewHosts.picked.remove(lost) }
         assertEquals(ReviewUnit.PR, ReviewHosts.connect(kinds, "github.com", Machine.LOCAL) { Pick(null, unit = ReviewUnit.MR) }.unit)
         assertEquals("no kind claims: GitHub's words", ReviewUnit.PR, ReviewHosts.connect(kinds.take(1), "example.org", Machine.LOCAL) { error("never asked") }.unit)
+    }
+
+    @Test
+    fun `where the code is says the provider only when one is sure of the server`() {
+        val dir = Files.createTempDirectory("rl-place"); val git = GitClient(dir)
+        fun sh(vararg a: String) = check(ProcessBuilder(listOf("git", *a)).directory(dir.toFile()).start().waitFor() == 0)
+        sh("init", "-q"); sh("remote", "add", "origin", "https://github.com/a/b.git")
+        val gitlab = object : HostKind by GitLabKind { // its real rule: a claim is what it knows
+            override fun claims(server: String, on: Machine) = server == "git.acme.test" || server == "gitlab.com"
+            override fun knows(server: String, on: Machine) = claims(server, on)
+        }
+        val answers = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ReviewHost::class.java)) { _, m, _ -> if (m.name == "getServer") "ghe.acme.test" else null } as ReviewHost
+        val kinds = ReviewHosts.kinds
+        ReviewHosts.kinds = listOf(gitlab, GitHubKind)
+        try {
+            fun at(server: String?, host: ReviewHost? = null, listed: String? = null, by: String = if (server in setOf("gitlab.com", "git.acme.test")) "GitLab" else "GitHub") = ReviewHosts.place(git, Pick(host, server = server, name = by), listed)?.let { "${it.host} ${it.badge?.text}" }
+            assertEquals("GitLab GL", at("gitlab.com"))
+            assertEquals("GitHub GH", at("github.com"))
+            assertEquals("git.acme.test (GitLab) GL", at("git.acme.test"))
+            assertEquals("made as GitHub while glab didn't answer: never GitLab's words above it", "git.acme.test null", at("git.acme.test", by = "GitHub"))
+            assertEquals("one that listed", "ghe.acme.test (GitHub) GH", at(null, answers, "a/b"))
+            assertEquals("a token for it is no answer: every server takes GitHub's enterprise one", "ghe.acme.test null", at(null, answers))
+            assertEquals("GitHub claims every server, so nobody is sure of this one", "bitbucket.org null", at("bitbucket.org"))
+            val gh = Files.createDirectories(dir.resolve("gh")); Files.writeString(gh.resolve("hosts.yml"), "held.acme.test:\n    users:\n        me:\n    user: me\n")
+            val here = Machine(variable = { if (it == "GH_CONFIG_DIR") gh.toString() else null })
+            assertEquals("GitHub knows a company's server gh holds an account on, signed out here or not", listOf(true, false, true), listOf("held.acme.test", "bitbucket.org", "github.com").map { GitHubKind.knows(it, here) })
+            assertEquals("no server", null, at(null))
+            assertEquals("a fork's parent listed, else the branches standing in are the project's own", listOf("up/b", "a/b"), listOf("up/b", null).map { ReviewHosts.place(git, Pick(answers, name = "GitHub"), it)?.repository })
+            sh("remote", "remove", "origin")
+            assertEquals("no repository named", null, at("gitlab.com"))
+
+            fun of(t: ReviewTarget) = ReviewHosts.place(git, t)?.let { "${it.repository} ${it.host}" }
+            sh("remote", "add", "origin", "https://github.com/a/b.git"); sh("remote", "add", "upstream", "https://gitlab.com/c/d.git")
+            val mr = ReviewTarget.forPr(5, "t", "h", "upstream/main", null, "git.acme.test", "x/y", "upstream", ReviewUnit.MR)
+            assertEquals("the review's own, whatever the project is on now", "x/y git.acme.test (GitLab)", of(mr))
+            assertEquals("a merge request is never said to be on GitHub", "x/y elsewhere.test (GitLab)", of(mr.copy(server = "elsewhere.test")))
+            assertEquals("a pull request there was listed by GitHub", "x/y elsewhere.test (GitHub)", of(ReviewTarget.forPr(5, "t", "h", "main", "x/y", "elsewhere.test", unit = ReviewUnit.PR)))
+            assertEquals("a branch: its own remote's", "c/d GitLab", of(ReviewTarget.forBranch("upstream/feat", "upstream/main", "upstream")))
+            assertEquals("another remote's, listed beside origin's", "c/d GitLab", of(ReviewTarget.forBranch("upstream/feat", "origin/main")))
+            assertEquals("a/b GitHub", of(ReviewTarget.forBranch("origin/feat", "origin/main")))
+            assertEquals("one saved before servers were: origin's", "a/b GitHub", of(ReviewTarget.forPr(7, "t", "h", "origin/main", unit = ReviewUnit.PR)))
+        } finally { ReviewHosts.kinds = kinds; dir.toFile().deleteRecursively() }
     }
 
     // its own client: the IDE's needs a running IDE, which this plain test doesn't start

@@ -64,6 +64,12 @@ class LostRaceTest : BasePlatformTestCase() {
     @Volatile private var listedAs: String? = null
     /** Why the host lists nothing, when it says so. */
     @Volatile private var listFails: String? = null
+    /** The repository a pick made from now on lists. */
+    @Volatile private var lists = "acme/shop"
+    /** Runs as the host is asked for the list. */
+    @Volatile private var whileListing: () -> Unit = {}
+    /** What a list's pick offers to list instead: a fork's two. */
+    @Volatile private var switch = Switch()
     /** The pull requests the host lists. */
     @Volatile private var listed: List<PullRequest> = emptyList()
     /** An edit's call held until this opens; [editEntered] once it waits. */
@@ -122,9 +128,9 @@ class LostRaceTest : BasePlatformTestCase() {
             return n in this@LostRaceTest.refused
         }
         override val name = "GitHub"
-        override fun openPullRequests() = listFails?.let { throw CliException(it) } ?: OpenReviews(listed, viewer = listedAs)
+        override fun openPullRequests() = whileListing().let { listFails }?.let { throw CliException(it) } ?: OpenReviews(listed, viewer = listedAs)
         override fun headRef(number: Int) = ""
-        override val repository = "acme/shop"
+        override val repository = lists
         override val server = "github.com"
         override fun changedFiles(from: String, to: String) = 0
         override val threads: ThreadSync = object : ThreadSync {
@@ -188,7 +194,7 @@ class LostRaceTest : BasePlatformTestCase() {
                 working && (own != null || ghHolds) -> Pick(host(it), account = own, cli = "gh".takeIf { own == null }, remembered = remembered)
                 ownHolds && own == null -> Pick(null, signIn = server, account = remembered.takeIf { accountKept }, remembered = remembered)
                 else -> Pick(null, signIn = server, account = own, remembered = remembered)
-            }
+            }.copy(switch = switch)
         }
     }
 
@@ -1142,6 +1148,70 @@ class LostRaceTest : BasePlatformTestCase() {
         pump(300); var listed = false; p.whenListed { listed = true }; assertTrue("listed", waitUntil { listed }); pump(100)
     }
 
+    /** The repository line in [panel] as it reads: its words, "▾" with a menu, and whether it can be clicked; null while hidden. */
+    private fun line(panel: io.github.vatsarishabh22.reviewlens.ui.ReviewPanel): String? = com.intellij.util.ui.UIUtil.findComponentOfType(panel, io.github.vatsarishabh22.reviewlens.ui.RepositoryLine::class.java)!!.takeIf { it.isVisible }
+        ?.let { l -> com.intellij.util.ui.UIUtil.findComponentsOfType(l, javax.swing.JLabel::class.java).mapNotNull { it.text?.ifEmpty { null } }.joinToString(" ") + if (l.isEnabled) " click" else "" }
+
+    fun `test the first line names the listed repository, in a fork as its switch, and in a review the review's own`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        val panel = panel()
+        try {
+            assertEquals("Repository: acme/shop on GitHub", line(panel))
+            fun again() { var listed = false; panel.whenListed { listed = true }; assertTrue(waitUntil { listed }); pump(100) }
+            var meanwhile: String? = null; whileListing = { meanwhile = line(panel) }
+            switch = Switch(Fork("me/shop", "acme/shop")); again()
+            assertEquals("Repository: acme/shop on GitHub ▾ click", line(panel))
+            assertEquals("kept while it is listed again", "Repository: acme/shop on GitHub", meanwhile)
+            switch = Switch(unconfirmed = true); again()
+            assertEquals("no answer about the fork yet: the menu says so", "Repository: acme/shop on GitHub ▾ click", line(panel))
+            working = false; again()
+            assertEquals("signed out, the card under it", "Repository: acme/shop on GitHub", line(panel)); working = true
+            switch = Switch(Fork("me/shop", "acme/shop")); again()
+            assertEquals("Repository: acme/shop on GitHub ▾ click", line(panel))
+            // the review below: on a company's server, while the project is on github.com, whose choices aren't its own
+            ReviewLifecycle(git).start(target, head); ReviewMeta.change(git, target.key) { it!!.copy(target = target.copy(server = "git.acme.test")) }
+            load(); assertTrue(waitUntil { line(panel)?.contains("git.acme.test") == true })
+            assertEquals("the review's own server, never the project's", "Repository: acme/shop on git.acme.test (GitHub)", line(panel))
+        } finally { com.intellij.openapi.util.Disposer.dispose(panel) }
+    }
+
+    fun `test a pull request's page never stays under another repository's name, and one picked while a list loads is listed after it`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        switch = Switch(Fork("me/shop", "acme/shop"))
+        val panel = panel()
+        fun card() = panel.javaClass.getDeclaredField("card").apply { isAccessible = true }.get(panel)
+        fun pick(repo: String) = panel.javaClass.getDeclaredMethod("listFrom", io.github.vatsarishabh22.reviewlens.ui.SwitchRow::class.java).apply { isAccessible = true }.invoke(panel, io.github.vatsarishabh22.reviewlens.ui.SwitchRow(repo, "", repo))
+        try {
+            var asked = 0; whileListing = { asked++ }
+            panel.javaClass.getDeclaredMethod("show", String::class.java).apply { isAccessible = true }.invoke(panel, "detail")
+            pick("acme/shop"); pump(500)
+            assertEquals("the one listed already: the page stays", "detail 0", "${card()} $asked")
+            fun again() { var done = false; panel.whenListed { done = true }; assertTrue(waitUntil { done }); pump(100) }
+            again(); assertEquals("the same repository listed again", "detail", card())
+            this.lists = "me/shop"; again() // as another account, which sees another repository
+            assertEquals("list Repository: me/shop on GitHub ▾ click", "${card()} ${line(panel)}")
+            listFails = "HTTP 502"; again()
+            assertEquals("the branches standing in are the project's own", "Repository: acme/shop on GitHub ▾ click", line(panel)); listFails = null; this.lists = "acme/shop"; again()
+            // the first list read the old pick: the second pick, the repository shown all along, is listed after it
+            asked = 0; whileListing = { if (++asked == 1) com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait { pick("acme/shop") } }
+            pick("me/shop"); assertTrue("listed $asked times", waitUntil { asked >= 2 }); pump(500)
+            assertEquals("acme/shop", ListedPick(git).repo())
+        } finally { com.intellij.openapi.util.Disposer.dispose(panel) }
+    }
+
+    fun `test in a review of the listed repository the line keeps its switch, every choice greyed`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        switch = Switch(Fork("me/shop", "acme/shop"))
+        val panel = panel()
+        val line = com.intellij.util.ui.UIUtil.findComponentOfType(panel, io.github.vatsarishabh22.reviewlens.ui.RepositoryLine::class.java)!!
+        try {
+            assertEquals(listOf("acme/shop true", "me/shop true"), line.choices().map { "${it.name} ${it.enabled}" })
+            ReviewLifecycle(git).start(target, head); val n = service.loads; load(); assertTrue(waitUntil { service.loads > n && service.isActive }); pump(500)
+            assertEquals("Repository: acme/shop on GitHub ▾ click", line(panel))
+            assertEquals(listOf("acme/shop false", "me/shop false"), line.choices().map { "${it.name} ${it.enabled}" })
+        } finally { com.intellij.openapi.util.Disposer.dispose(panel) }
+    }
+
     /** The panel with a browser that approves [login] once [approve]d: stored in the IDE's list, as the real sign-in does. */
     private inner class Connects(val login: String) {
         val approve = java.util.concurrent.CountDownLatch(1)
@@ -1328,7 +1398,7 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test the card names the account the row would, one gh stood in for too`() {
         fun host() = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ReviewHost::class.java)) { _, m, _ -> when (m.name) { "openPullRequests" -> throw CliException("Bad credentials", refused = true); "getServer" -> "github.com"; "getRepository" -> "me/shop"; "getName" -> "GitHub"; else -> null } } as ReviewHost
         val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, {}, { _, _ -> }, signIn = { null }, onFailed = { _, _ -> })
-        val list = io.github.vatsarishabh22.reviewlens.ui.PrListView({}, {}, {}, card)
+        val list = io.github.vatsarishabh22.reviewlens.ui.PrListView({}, {}, card)
         list.show(io.github.vatsarishabh22.reviewlens.services.ReviewTargets(git, { Pick(host(), cli = "gh", standsIn = "octo", signIn = "github.com") }, { _, _, _ -> }, { _, _, _ -> emptyList() }).list(), emptyMap())
         assertEquals(listOf("Sign in again as octo"), com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JButton::class.java).map { it.text })
     }
