@@ -1079,7 +1079,7 @@ function commentsList() {
   const filters = [["all", "All"], ["open", "Open"], ["mine", "Mine"], ["pending", "Pending"]].map(([k, l]) => `<button class="${S.cmFilter === k ? "on" : ""}" data-act="cm-filter" data-v="${k}">${l}</button>`).join("");
   const byFile = {}; allComments().filter(pass).forEach(t => (byFile[t.path] ||= []).push(t));
   const rows = Object.entries(byFile).map(([path, ts]) => `<div class="cm-file" title="${esc(path)}">${esc(path)}</div>` + ts.sort((a, b) => (a.state === "resolved") - (b.state === "resolved")).map(t => {
-    const where = t.line ? `line ${t.line}` : `line ${t.oldLine} on an older push`, n = t.replies.length;
+    const where = t.line ? `line ${t.line}` : t.oldLine ? `line ${t.oldLine} on an older push` : "whole file", n = t.replies.length;
     const at = `${esc(t.path)}:${t.line || ""}`;
     if (t.state === "pending") return cmPendingRow(t, at);
     return `<button class="cm-row ${t.state} ${S.jump === at ? "sel" : ""}" data-act="cm-jump" data-path="${esc(t.path)}" data-line="${t.line || ""}"><i class="dot" style="background:${DOT[t.state]}"></i><span><span class="meta"><b>${t.who === "me" ? "You" : person(t.who).name}</b>${PILL[t.state]}<span>${where}</span>${n ? `<span>· ${n} repl${n > 1 ? "ies" : "y"}</span>` : ""}${(S.replies[t.id] || []).length ? '<span class="pill pend">your reply pending</span>' : ""}</span><span class="body">${esc(t.body)}</span></span></button>`
@@ -1430,7 +1430,7 @@ function fileView(f) {
     return line;
   }).join("");
   const gone = S.threads.filter(t => t.path === f.path && !t.line).length;
-  const strip = gone ? `<div class="outdated-strip">${I.bubble}<span>${gone > 1 ? `${gone} threads on this file aren't` : "1 thread on this file isn't"} on this version: written on an older push or on removed lines.</span><button data-act="cm-show-outdated">Show in Comments</button></div>` : "";
+  const strip = gone ? `<div class="outdated-strip">${I.bubble}<span>${gone > 1 ? `${gone} threads on this file aren't` : "1 thread on this file isn't"} on a line of this version.</span><button data-act="cm-show-outdated">Show in Comments</button></div>` : "";
   // above line 1: "not available" when the IDE can't read the language, else the removed functions still in use
   const removed = (IMPACT[f.path] || []).filter(fn => fn.removed && inScope(fn.c));
   const impactTop = S.noImpact ? (f.path.endsWith(".py") ? `<div class="impact-strip muted">Impact not available for Python in this IDE</div>` : "")
