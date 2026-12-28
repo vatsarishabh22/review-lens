@@ -119,6 +119,38 @@ class CompanyServerTest {
     }
 
     @Test
+    fun `a server on a port of its own is asked, signed in to and called there, never on the usual port, where another service may answer`() {
+        val connected = mutableListOf<String>()
+        ReviewHosts.kinds = ReviewHosts.kinds.map { k -> object : HostKind by k { override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) =
+            Pick(null, signIn = server).also { connected += "$server ${remotes.map { it.name }}" } } }
+        answer = { if (it == gitlab) says(401, """{"message":"401 Unauthorized"}""") else null }
+        ReviewHosts.serverKinds.say("git.acme.test", "GitHub") // the usual port's
+        remote("origin", "https://git.acme.test:8443/acme/shop.git")
+        val list = ReviewHosts.forList(git)
+        assertEquals("GitLab git.acme.test:8443 [git.acme.test:8443$gitlab] [git.acme.test:8443 [origin]]", "${list.runs?.kind} ${list.signIn} $asked $connected")
+        assertEquals("acme/shop git.acme.test:8443 (GitLab)", ReviewHosts.place(git, list, null)?.let { "${it.repository} ${it.host}" })
+        assertEquals("the token's page", "https://git.acme.test:8443/-/user_settings/personal_access_tokens", list.runs?.token?.newPage?.substringBefore('?'))
+        assertEquals("each port keeps its own kind", listOf("GitHub", "GitLab"), listOf("git.acme.test", "git.acme.test:8443").map { ReviewHosts.serverKinds.of(it) })
+        check(ProcessBuilder("git", "remote", "set-url", "origin", "https://gitlab.com:8443/acme/shop.git").directory(dir.toFile()).start().waitFor() == 0)
+        assertEquals("never gitlab.com's own sign-in", "gitlab.com:8443 true", ReviewHosts.forList(git).let { "${it.signIn} ${it.runs?.token != null}" })
+        check(ProcessBuilder("git", "remote", "set-url", "origin", "https://git.acme.test:443/acme/shop.git").directory(dir.toFile()).start().waitFor() == 0)
+        assertEquals("the usual port, written", "GitHub git.acme.test", ReviewHosts.forList(git).let { "${it.runs?.kind} ${it.signIn}" })
+    }
+
+    @Test
+    fun `a call to a server on a port of its own reaches that port, and gh's accounts there are its own`() {
+        val gh = Files.createDirectories(dir.resolve("gh")); Files.writeString(gh.resolve("hosts.yml"), "git.acme.test:\n    users:\n        usual:\n    user: usual\ngit.acme.test:8443:\n    users:\n        me:\n    user: me\n")
+        val here = Machine(variable = { if (it == "GH_CONFIG_DIR") gh.toString() else null })
+        assertEquals(listOf(listOf("usual"), listOf("me")), listOf("git.acme.test", "git.acme.test:8443").map { s -> GitHubKind.held(s, here).map { it.login } })
+        val hits = mutableListOf<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).also { servers += it }
+        server.createContext("/") { x -> hits += "${x.requestHeaders.getFirst("Host").substringAfter(":")} ${x.requestURI}"; val b = "{}".toByteArray(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; server.start()
+        val at = "127.0.0.1:${server.address.port}"
+        assertEquals(200, SignedOutCall.ask(at, gitlab, 5_000, root = "http://$at", client = HttpClient.newHttpClient())?.status)
+        assertEquals(listOf("${server.address.port} $gitlab"), hits)
+    }
+
+    @Test
     fun `a request names a website known by its name, or none, and nothing else`() {
         assertEquals("https://github.com/vatsarishabh22/review-lens/issues/new?title=Support%20Azure%20DevOps&body=I%20review%20on%20Azure%20DevOps%20and%20would%20like%20Review%20Lens%20to%20work%20with%20it.", UnsupportedWebsites.requestPage("Azure DevOps"))
         assertEquals("https://github.com/vatsarishabh22/review-lens/issues/new?title=Support%20another%20website&body=Which%20website%20is%20it%3F%20This%20page%20is%20public%2C%20so%20leave%20out%20your%20company%27s%20address.", UnsupportedWebsites.requestPage(null))

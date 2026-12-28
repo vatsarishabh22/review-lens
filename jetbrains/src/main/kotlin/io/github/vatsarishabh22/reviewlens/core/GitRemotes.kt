@@ -26,17 +26,20 @@ fun remotePath(url: String): String? {
     return path.trim('/').removeSuffix(".git").ifEmpty { null }
 }
 
-/** A remote's host [name], and whether it is reached over SSH (so it may be an `~/.ssh/config` alias). */
+/** A remote's host [name], an `https://` address's own port with it (`git.acme.com:8443`), and whether it is reached over SSH (so it may be an `~/.ssh/config` alias). */
 data class RemoteHost(val name: String, val ssh: Boolean)
 
 /**
  * The host in a remote URL as written: `https://`, `ssh://` and scp-like `git@host:owner/repo`; null for a local path
- * or `file://`. Its case is kept, as ssh matches an alias's `Host` line case-sensitively (measured: `GitHub-Work`
+ * or `file://`. An `https://` address on another port is another server: every call goes to that port, never to what answers on the
+ * usual one. SSH's port, and plain HTTP's, says nothing of it. Its case is kept, as ssh matches an alias's `Host` line case-sensitively (measured: `GitHub-Work`
  * resolved, `github-work` didn't); [resolvedHost] lowercases.
  */
 fun remoteHost(url: String): RemoteHost? {
     // file:///path has no host to match; a scp-like URL is `host:path` with no slash after the colon (`C:/` and `C:\` are paths)
-    Regex("^([a-z+]+)://(?:[^@/]*@)?([^/:]+)").find(url)?.let { return RemoteHost(it.groupValues[2], it.groupValues[1].contains("ssh")) }
+    Regex("^([a-z+]+)://(?:[^@/]*@)?([^/:]+)(?::0*(\\d+))?").find(url)?.destructured?.let { (scheme, host, port) ->
+        return RemoteHost(if (scheme == "https" && port !in setOf("", "443")) "$host:$port" else host, scheme.contains("ssh"))
+    }
     return Regex("^(?:[^@/]+@)?([^/:]+):(?![/\\\\])").find(url)?.let { RemoteHost(it.groupValues[1], true) }
 }
 

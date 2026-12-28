@@ -51,6 +51,8 @@ What git already knows comes first; the host is asked only when git can't say.
      server is asked `GET /api/v3/meta`, its answer from GitHub's docs).
    - An answer that came from another host (a redirect to a company's sign-in page) says nothing.
    - No answer within 5 s, or any other answer: the setup page asks which the server runs, and says when it couldn't be reached. "Not GitLab?" there changes it.
+   An `https://` address with a port of its own (`https://git.acme.com:8443`) names its server with it, everywhere: what is asked, the token's page, every call, and what `glab` and
+   `gh` are asked for. `glab` signs in by such a name; `gh auth login` refuses one (2.103, measured), so there a token is pasted. What answers on the usual port may be another service.
    What the server or you said is kept in this IDE for every project, in `<IDE config>/review-lens/servers.json`
    (`{"servers":{"git.acme.com":"GitLab"}}`, `other` for neither). A server that couldn't be reached keeps nothing, so the next list asks again.
    `glab` is asked with `glab config get token --host <server>` (0.58 to 1.7 s, measured, a signed-in company server's included, tried on a throwaway
@@ -117,7 +119,7 @@ and "Review a branch instead" shows or hides the branches under it. A reason for
     It can't be renewed. After a 401 the server is asked whose it is: only a token it refuses there too is taken away (GitLab's last 365 days at most
     by default) and the card asks for a new one; else it refused the call alone, and the token, which no page shows again, stays.
   - "Something else": says it isn't supported yet and lists the branches; "Back" asks again.
-  - Not yet: a server on another HTTPS port, under a path, or without HTTPS. "Connect a new account…" isn't in the menu there.
+  - Not yet: a server under a path or without HTTPS, or one on another HTTPS port through an SSH remote, which doesn't name that port: beside an `https://` one it counts as another website. "Connect a new account…" isn't in the menu there.
 - **A host that is neither**: says it isn't supported yet, lists the branches, and offers "Request <website>": a new issue
   on Review Lens's own GitHub page, opened in the browser with the website's name filled in and nothing of the project;
   you submit it there. Signed out, GitHub asks you to sign in first and keeps what is filled in (measured).

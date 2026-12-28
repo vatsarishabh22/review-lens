@@ -102,7 +102,7 @@ object GitHubKind : HostKind {
     internal fun ghUsers(yaml: String, server: String): List<String> {
         fun indent(line: String) = line.length - line.trimStart().length
         val lines = yaml.lines().filter { it.isNotBlank() && !it.trimStart().startsWith("#") }
-        val top = lines.indexOfFirst { indent(it) == 0 && it.substringBefore(':').trim().trim('"', '\'').equals(server, ignoreCase = true) }
+        val top = lines.indexOfFirst { indent(it) == 0 && it.substringBeforeLast(':').trim().trim('"', '\'').equals(server, ignoreCase = true) }
         if (top < 0) return emptyList()
         val block = lines.drop(top + 1).takeWhile { indent(it) > 0 }
         val users = block.indexOfFirst { it.trim() == "users:" }.takeIf { it >= 0 } ?: return emptyList()
