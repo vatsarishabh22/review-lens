@@ -39,16 +39,20 @@ What git already knows comes first; the host is asked only when git can't say.
 3. **Over HTTPS, the account is a user written in the URL** (`https://<user>@github.com/…`) or `credential.<url>.username`.
    Git's saved sign-in is never read: `git credential fill` returns its password with the username (on this machine no
    `credential.*.username` is set, so an HTTPS remote names no account).
-4. The kind, when git didn't say: `github.com` is GitHub and `gitlab.com` is GitLab, by name. Any other host is asked
-   once, signed out, and the answer is kept for that host: `GET https://<host>/api/v4/version` answering JSON with a
-   `message` or a `version` is GitLab (gitlab.com: **401** `{"message":"401 Unauthorized"}` in 0.56 s, measured;
-   github.com: 404 plain text); `GET https://<host>/api/v3/meta` answering with an `X-GitHub-Request-Id` header is
-   GitHub Enterprise (api.github.com/meta carries it, measured; an Enterprise server's answer is from GitHub's docs).
-   No answer within 5 s, or any other answer: the setup page asks which the server runs, and "Not GitLab?" there changes it.
-   Until the sign-in ships, `glab` stands in: a server other than these two is GitLab when `glab config get token --host
-   <server>` gives a token (0.58 to 1.7 s, measured, a signed-in company server's included, tried on a throwaway
-   config; an unknown server answers empty, also with `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN` or `OAUTH_TOKEN` set), its answer kept for the session (a `glab` sign-in to
-   a new server shows after the IDE restarts); a `glab` that failed, as on a prompt nobody answered, is asked again at the next pick. `github.com` never asks `glab`.
+4. The kind, when git didn't say: `github.com` is GitHub and `gitlab.com` is GitLab, by name. Any other host is, in this
+   order: what was kept for it; GitLab when `glab` holds a token for it, GitHub when `gh` holds an account there; else what it answers, signed out. Only
+   the project's own server is asked, when its list is read: never one of its other remotes, and never for a review, whose own words say its kind.
+   - `GET https://<host>/api/v4/version` answering **401 or 200** with JSON that has a `message` or a `version` at its top is GitLab
+     (gitlab.com, three public GitLab servers and an 18.5: 401 `{"message":"401 Unauthorized"}` in 0.4 to 1.2 s, measured). The status
+     counts: api.github.com answers this path 404 with a `message` too, and bitbucket.org has one below `error` (measured).
+   - Any answer with an `X-GitHub-Request-Id` header is GitHub's (github.com's 404s carry it, measured; an Enterprise
+     server is asked `GET /api/v3/meta`, its answer from GitHub's docs).
+   - An answer that came from another host (a redirect to a company's sign-in page) says nothing.
+   - No answer within 5 s, or any other answer: the setup page asks which the server runs, and says when it couldn't be reached. "Not GitLab?" there changes it.
+   What the server or you said is kept in this IDE for every project, in `<IDE config>/review-lens/servers.json`
+   (`{"servers":{"git.acme.com":"GitLab"}}`, `other` for neither). A server that couldn't be reached keeps nothing, so the next list asks again.
+   `glab` is asked with `glab config get token --host <server>` (0.58 to 1.7 s, measured, a signed-in company server's included, tried on a throwaway
+   config; an unknown server answers empty, also with `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN` or `OAUTH_TOKEN` set), its answer kept for the session; a `glab` that failed, as on a prompt nobody answered, is asked again at the next pick. `github.com` never asks `glab`.
 5. **The account Review Lens acts as** needs a token, as an SSH key can't call the API. Only accounts whose token can
    **see** the listed repository count (in a fork, the parent: README's [Forks](README.md#forks)). Seeing means a read of the repository answers: an account without access gets **404**, measured with one account's token on another account's private repository; an organisation's single sign-on not authorised for the token answers 403 with an `X-GitHub-SSO` header, from GitHub's docs, not measured. In order: the account you
    picked for this repository; else, with two accounts involved, the one you answer once (step 7 of
@@ -61,7 +65,7 @@ What git already knows comes first; the host is asked only when git can't say.
    - A sign-in or a pasted token that comes back as another account says so; its token is kept only if you choose to
      review as that account. Switching is yours. Adding an account from the menu (it keeps the one you review as) is a
      later piece; the prototype's menu has no such item yet.
-   - A company server's kind is saved with its token (the token card's choice), so a signed-in server is never asked.
+   - A company server's kind is kept before its token is, so a signed-in server is never asked.
 
 A fork lists its parent's merge requests as in the README's [Forks](README.md#forks); GitLab names the parent
 `forked_from_project` (GitLab's docs; no fork was measured on gitlab.com). Not built yet: a GitLab fork lists its own
@@ -71,7 +75,7 @@ Self-managed GitLab works the same way: the host is whatever `origin` points at.
 
 ## Setting up a project
 
-The rule for remotes on one host, the question for two, the line afterwards and the page for a first sign-in on a public server are built, the rest isn't yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
+The rule for remotes on one host, the question for two, the line afterwards, the page for a first sign-in and a company's server are built, the rest isn't yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
 reviews for <project>", that asks in this order and skips what is already known: **Where is the code? Who are you there?
 Which repository is it?** (only when the project has no remote) and then the list. No text says "remote" or "origin".
 Afterwards the list has one line on top, "Repository: <repository> on <host>", plain text; it is a menu only when there is
@@ -82,7 +86,7 @@ badge a "?". While branches stand in for the list it is the project's own reposi
 remote that names a repository on a server. The page also takes the place of the sign-in card above the branches ([Signing in](#signing-in)) while
 this project was never reviewed with an account: the card is its second step, from the offer to how the sign-in ended,
 and "Review a branch instead" shows or hides the branches under it. A reason for having no account that you can act on
-("Update gh …") is said under the title. An account signed out, ended or to be chosen keeps its own card above the branches.
+("gh didn't answer …") is said under the title. An account signed out, ended or to be chosen keeps its own card above the branches.
 
 - **One remote**, whatever its name: it is the project's. **Several on one host**: `origin`, else of
   those whose URL names a repository on a server (a backup on a disk is passed over) `upstream`, else the first by name.
@@ -98,6 +102,17 @@ and "Review a branch instead" shows or hides the branches under it. A reason for
   - Each website keeps its own account, Sign out, fork's pick and stack notes, so going there and back changes none of them.
 - **A company's server**: its kind as in step 4 of [Picking the host](#picking-the-host), then a pasted token. A button opens the server's own
   token page. The token is kept in the IDE's password store, never in the project.
+  - The page opens with the token's name and scope filled in: GitLab's `/-/user_settings/personal_access_tokens?name=…&scopes=api`
+    (seen on 18.5; the older `/-/profile/…` is a 404 there), GitHub's `/settings/tokens/new?description=…&scopes=repo` (its parameters
+    survive the sign-in, measured; not in GitHub's docs). The card names the scope in words too, for a server that fills in nothing.
+  - "Connect" asks the server whose the token is and what it may do, before anything is kept. GitLab's `personal_access_tokens/self` names
+    its scopes (a `read_api` token lists merge requests but can't post, and `/user` alone answers it, measured); one without `api` is refused. GitHub's
+    `X-OAuth-Scopes` header names a classic token's; a fine-grained one has none and is taken.
+  - A pasted token is an account like any other (step 7 of [Signing in](#signing-in)): one for every project on that server, its Sign out the same.
+    It can't be renewed. After a 401 the server is asked whose it is: only a token it refuses there too is taken away (GitLab's last 365 days at most
+    by default) and the card asks for a new one; else it refused the call alone, and the token, which no page shows again, stays.
+  - "Something else": says it isn't supported yet and lists the branches; "Back" asks again.
+  - Not yet: a server on another HTTPS port, under a path, or without HTTPS. "Connect a new account…" isn't in the menu there.
 - **A host that is neither**: says it isn't supported yet, lists the branches, and offers "Request <host>": a new issue
   on Review Lens's own GitHub page, opened in the browser with the website's name filled in and nothing of the project;
   you submit it there. A company server's name is never put in it.
@@ -116,7 +131,7 @@ and "Review a branch instead" shows or hides the branches under it. A reason for
 ## Signing in
 
 Review Lens signs in itself, so neither `gh` nor `glab` is needed. This covers `github.com` and `gitlab.com`; a company
-server takes a pasted token (next piece). A repository goes as one account, through one sign-in of it: Review Lens's own,
+server takes a pasted token ([A company's server](#setting-up-a-project)). A repository goes as one account, through one sign-in of it: Review Lens's own,
 `gh`'s or `glab`'s (step 7). When none gives a token for it, or the host refuses it (a 401 with nothing to renew), the list
 offers the sign-in card above the branches; any other failure (offline, a 5xx) keeps its own reason and no card, whatever
 else went wrong before it (a keychain that didn't answer, a tool standing in). Never another account in silence.
@@ -264,10 +279,9 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
      and a check that gets no answer (or one naming no account) is said, with no card, never read as signed out. A gh
      or glab stuck on a keychain prompt couldn't be asked: said the same way, and with an account remembered, or standing in
      for Review Lens's ended sign-in of it, never the card naming it signed out. A renewal after a 401 takes the same rule, unless the host still
-     says whose the refused token is (it refused the call: its own words stand) or under 2 s was left to ask (no keychain is blamed). One not installed or too old has no token, like one signed out: the card where Review
-     Lens can sign in itself, else what to do ("Install gh and sign in (gh auth login)"); both kinds take this one rule.
-     With no token for it, the card says "<account> is signed out" (prototype: lostCard), offering a sign-in only where
-     Review Lens can sign in itself, else the note names the tool's own sign-in; a sign-in as another account leaves it
+     says whose the refused token is (it refused the call: its own words stand) or under 2 s was left to ask (no keychain is blamed). One not installed or too old has no token, like one signed out: the card, on
+     every server; both kinds take this one rule.
+     With no token for it, the card says "<account> is signed out" (prototype: lostCard), offering a sign-in; a sign-in as another account leaves it
      there, and only the switch moves the repository on. The first list's own pick was made before the file existed:
      writing the file drops it, so the next call picks as the remembered account. An `account.json` that is there but can't be
      read is said ("Couldn't read this repository's account (.git/review-lens/account.json)"), nobody asked and nothing written over it.
@@ -395,9 +409,8 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
 Calls go over HTTPS as on GitHub (`https://<host>/api/v4/…`, GraphQL at `https://<host>/api/graphql`), signed with
 `Authorization: Bearer <token>`. The token is the sign-in's in use (step 7). `glab`'s is `glab config get token --host <host>`
 (an OAuth token works as a Bearer one, measured); a call answered 401 on it runs one `glab` call (`glab api --hostname <host>
-user`, which renews an expired OAuth token) and reads the token again. No `glab`, or no token: the branch list, saying
-"Install glab and sign in (glab auth login)" or "Sign in to GitLab with glab auth login" (the same words for any call
-that needs the account, as they say what to run, not what failed). The facts below were measured through `glab api`; the ones about `glab` itself apply only to it.
+user`, which renews an expired OAuth token) and reads the token again. No `glab`, or no token: the branch list, with
+the sign-in card. The facts below were measured through `glab api`; the ones about `glab` itself apply only to it.
 
 - GraphQL numbers an MR's `iid` as a string (`"iid": "3"`, measured); a project the token can't see answers
   `project: null`, not an error (measured).

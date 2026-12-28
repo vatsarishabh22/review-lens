@@ -20,6 +20,7 @@ import java.net.SocketAddress
 import java.net.URI
 import java.net.UnknownHostException
 import java.net.http.HttpClient
+import java.net.http.HttpHeaders
 import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -64,11 +65,11 @@ class HostHttp(
     /**
      * Sends one call, stopped after [waitMs] however the answer trickles in (spec rule 7: [timeoutMs] is the limit it says).
      * Every failure is one of three: never sent (nothing happened on the host), refused (the host said no), or `timedOut` (it
-     * may have reached the host and no whole answer came back, so a write is read back before anything is undone).
+     * may have reached the host and no whole answer came back, so a write is read back before anything is undone). A good answer's [headers] are handed over too.
      */
-    fun send(request: HttpRequest.Builder, timeoutMs: Int, waitMs: Int = timeoutMs): JsonElement = attempt(request, timeoutMs, waitMs, again = false)
+    fun send(request: HttpRequest.Builder, timeoutMs: Int, waitMs: Int = timeoutMs, headers: (HttpHeaders) -> Unit = {}): JsonElement = attempt(request, timeoutMs, waitMs, again = false, headers)
 
-    private fun attempt(request: HttpRequest.Builder, timeoutMs: Int, waitMs: Int, again: Boolean): JsonElement {
+    private fun attempt(request: HttpRequest.Builder, timeoutMs: Int, waitMs: Int, again: Boolean, headers: (HttpHeaders) -> Unit): JsonElement {
         // this call's own token and deadline: another call may swap the token meanwhile, and a re-send waits only what is left
         val sent = token
         val deadline = System.nanoTime() + waitMs * 1_000_000L
@@ -87,12 +88,7 @@ class HostHttp(
         } catch (e: ExecutionException) {
             val cause = e.cause
             logger<HostHttp>().info("${dialect.name} call failed: $cause")
-            // never sent: no connection, or no secure one (an untrusted certificate, often a company proxy's)
-            if (cause is ConnectException || cause is HttpConnectTimeoutException || cause is UnknownHostException || cause?.cause is UnresolvedAddressException) throw CliException("Can't reach $host", unsent = true)
-            if (cause is SSLHandshakeException) throw CliException("Can't connect securely to $host: the IDE doesn't trust its certificate", unsent = true)
-            // a proxy that refused the tunnel never passed the call on (the JDK's words, measured on a 403 to CONNECT)
-            if (cause?.message.orEmpty().startsWith("Tunnel failed")) throw CliException("Your proxy refused the connection to $host", unsent = true)
-            throw stopped("${dialect.name}'s answer was cut off")
+            throw neverSent(cause, host) ?: stopped("${dialect.name}'s answer was cut off")
         }
         val body = response.body()
         // the host failed or its gateway gave up waiting: the call may have done its work, or still finish there
@@ -107,7 +103,7 @@ class HostHttp(
         if (response.statusCode() == 401 && !again && reading > 0) synchronized(renewing) {
             token.takeIf { it != sent } ?: renewal(sent, reading) { other = it }?.takeIf { it != sent }?.also { token = it }
         }?.let {
-            left().let { resend -> if (resend > 0) return attempt(request, timeoutMs, resend, again = true) } // else never sent again: nothing happened
+            left().let { resend -> if (resend > 0) return attempt(request, timeoutMs, resend, again = true, headers) } // else never sent again: nothing happened
         }
         if (response.statusCode() == 407) throw CliException("Your proxy asks for a password: set it in the IDE's proxy settings", unsent = true) // the proxy's, before any call (measured)
         // a 401 still here got no other token: marked, so the list can offer a sign-in where one exists; the words stay the host's.
@@ -116,6 +112,7 @@ class HostHttp(
         val refusal = response.statusCode() == 401 && token == sent && (again || reading > 0)
         refused = refusal || refused && response.statusCode() == 401 && token == sent
         if (response.statusCode() !in 200..299) throw CliException(other ?: dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body, refused = refusal)
+        headers(response.headers())
         return runCatching { JsonParser.parseString(body) }.getOrNull()?.takeUnless { it.isJsonNull } ?: throw unread()
     }
 
@@ -154,13 +151,23 @@ class HostHttp(
     fun unread() = stopped("${dialect.name}'s answer couldn't be read")
 
     companion object {
+        /** The failure of a call that never reached [host]: no connection, or no secure one (an untrusted certificate, often a company proxy's); null when it may have. */
+        internal fun neverSent(cause: Throwable?, host: String): CliException? = when {
+            cause is ConnectException || cause is HttpConnectTimeoutException || cause is UnknownHostException || cause?.cause is UnresolvedAddressException -> "Can't reach $host"
+            cause is SSLHandshakeException -> "Can't connect securely to $host: the IDE doesn't trust its certificate"
+            // a proxy that refused the tunnel never passed the call on (the JDK's words, measured on a 403 to CONNECT)
+            cause?.message.orEmpty().startsWith("Tunnel failed") -> "Your proxy refused the connection to $host"
+            else -> null
+        }?.let { CliException(it, unsent = true) }
+
         // the IDE installs its proxy settings as the JDK defaults (measured in the sandbox), and the shell's proxy stands in
         // when they name none; its authenticator answers a proxy's 407 only, as GitHub's 401 carries no challenge (measured)
         /** The client every host's calls go through. */
-        val ideClient: HttpClient by lazy {
-            HttpClient.newBuilder().proxy(ShellProxySelector(ProxySelector.getDefault(), EnvironmentUtil::getValue)).apply { Authenticator.getDefault()?.let(::authenticator) }
-                .sslContext(CertificateManager.getInstance().sslContext).connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build()
-        }
+        val ideClient: HttpClient by lazy { builder().apply { Authenticator.getDefault()?.let(::authenticator) }.build() }
+
+        /** The IDE's proxy and trusted certificates, signing in to nothing. */
+        internal fun builder(): HttpClient.Builder = HttpClient.newBuilder().proxy(ShellProxySelector(ProxySelector.getDefault(), EnvironmentUtil::getValue))
+            .sslContext(CertificateManager.getInstance().sslContext).connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL)
     }
 }
 

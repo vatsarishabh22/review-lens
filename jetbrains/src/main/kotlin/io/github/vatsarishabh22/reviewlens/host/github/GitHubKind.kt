@@ -7,7 +7,8 @@ import io.github.vatsarishabh22.reviewlens.host.signin.Lender
 import io.github.vatsarishabh22.reviewlens.host.signin.OwnAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.TokenAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.chooseAccount
-import io.github.vatsarishabh22.reviewlens.host.signin.ownAccount
+import io.github.vatsarishabh22.reviewlens.host.signin.ownOn
+import java.net.http.HttpHeaders
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -33,17 +34,36 @@ object GitHubKind : HostKind {
     private class Looked(val fork: Fork?)
     private val forks = ConcurrentHashMap<String, Looked>()
 
-    /** On every server: gh says whether it knows one, as before GitLab (spec/gitlab.md, Picking the host). */
-    override fun claims(server: String, on: Machine) = true
-    override fun knows(server: String, on: Machine) = appOn(server) != null || held(server, on).isNotEmpty()
+    /** By name, or a server gh holds an account on. */
+    override fun claims(server: String, on: Machine) = appOn(server) != null || held(server, on).isNotEmpty()
+    override val serverName = "GitHub Enterprise"
+
+    /** Every answer names the request, a 404 too (github.com, measured; an Enterprise server's `meta` from GitHub's docs). */
+    override val sign = ServerSign("/api/v3/meta") { it.header("X-GitHub-Request-Id") != null }
+
+    override val tokens = object : PersonalTokens {
+        override fun on(server: String) = PastedToken(server, "ghp_…", SCOPE, "https://$server/settings/tokens/new?description=Review+Lens&scopes=$SCOPE", "https://$server/settings/tokens")
+        override fun loginOf(server: String, token: String) = loginOf(GitHubApi(server, token), server)
+    }
+
+    /** The scope a review is listed and posted with. */
+    private const val SCOPE = "repo"
+
+    /** Whose [api]'s token is on [server], a classic one only with [SCOPE]: the header names its scopes; a fine-grained one has none (GitHub's docs, no server to try). */
+    internal fun loginOf(api: GitHubApi, server: String): String {
+        var scopes: List<String>? = null
+        val login = GhToken.loginOf(api, 15_000) { h -> scopes = h.firstValue("X-OAuth-Scopes").orElse(null)?.split(",")?.map(String::trim)?.filter(String::isNotEmpty) }
+        scopes?.let { if (SCOPE !in it) throw CliException("That token can't post your review: it has ${it.joinToString(" and ").ifEmpty { "no scope" }}, and Review Lens needs $SCOPE") }
+        return login ?: throw CliException("$server didn't say whose that token is")
+    }
 
     /** The [remembered] account on [server] (else gh's), on gh's repository; for a [list], on the repository it lists, with origin's fork. */
     override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick =
-        connect(git, server, marked(remotes, git.remoteSettings(MARKER)), list, remembered, { appOn(server)?.let { ownAccount(it, remembered = remembered) } }, { login -> GhToken(git, server, login) }, via)
+        connect(git, server, marked(remotes, git.remoteSettings(MARKER)), list, remembered, { ownOn(server, remembered) }, { login -> GhToken(git, server, login) }, via)
 
     /** [connect] as the account [chooseAccount] picks from Review Lens's own ([ownRead]) and gh's by the login given ([cli]). */
     internal fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource, via: String? = null): Pick =
-        chooseAccount(appOn(server), remembered, ownRead, Lender("gh", cli, why = { noTokenWhy(it) ?: noAccount(remembered) }, noAccount = noAccount(remembered)), via) { token, tokens, found ->
+        chooseAccount(server, remembered, ownRead, Lender("gh", cli), via) { token, tokens, found ->
             val gh = ghDefaultRepo(remotes) ?: return@chooseAccount Pick(null) // no remote names a repository: the branches, no card
             val api = GitHubApi(server, token, tokens = tokens)
             if (!list) return@chooseAccount found.copy(host = GitHubClient(api, gh))
@@ -141,21 +161,6 @@ object GitHubKind : HostKind {
         if (chose || fork == null) return gh
         return fork.parent?.let(GitHubRepo::of) ?: gh
     }
-
-    /** What to do where gh holds no account and Review Lens can't sign in itself. */
-    private fun noAccount(remembered: String?) = remembered?.let { "$it isn't signed in to gh: sign in with gh auth login" } ?: "Sign in with gh auth login"
-
-    /**
-     * Why `gh auth token` gave no token, when the user can act on it; null for no account, so sign in. A gh before 2.17
-     * has no `auth token --hostname` ("unknown flag: --hostname", or "unknown command" for `token`, measured on 2.103).
-     */
-
-    internal fun noTokenWhy(e: Exception): String? = when {
-        e.message.orEmpty().startsWith("unknown ") -> "Update gh to 2.17 or later to reach GitHub"
-        e.message.orEmpty().startsWith("Cannot run program") -> "Install gh and sign in (gh auth login)"
-        (e as? CliException)?.timedOut == true -> TokenAccount.stuckWhy(e) // a prompt nobody answers
-        else -> null
-    }
 }
 
 /**
@@ -208,8 +213,8 @@ class GhToken(git: GitClient, private val host: String, private val login: Strin
         private fun now() = System.nanoTime() / 1_000_000
 
         /** The account GitHub's `user` read names; null when its answer names none. */
-        internal fun loginOf(api: GitHubApi, timeoutMs: Int): String? =
-            (api.get("user", timeoutMs) as? JsonObject)?.get("login")?.takeIf { it.isJsonPrimitive }?.asString
+        internal fun loginOf(api: GitHubApi, timeoutMs: Int, headers: (HttpHeaders) -> Unit = {}): String? =
+            (api.get("user", timeoutMs, headers) as? JsonObject)?.get("login")?.takeIf { it.isJsonPrimitive }?.asString
     }
 }
 

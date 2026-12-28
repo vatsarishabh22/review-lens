@@ -495,22 +495,21 @@ class SwitchTest {
         fun source(answer: () -> String?) = object : TokenSource { override fun token(timeoutMs: Int) = answer(); override fun renewed(refused: String, timeoutMs: Int): String? = null }
         fun shown(p: Pick) = listOfNotNull("card".takeIf { p.signIn != null }, "said".takeIf { p.why != null }, p.remembered ?: "-").joinToString(" ")
         // the rule (spec/gitlab.md, Signing in, step 7): stuck is said, never the card naming a remembered account; another
-        // account is said with the card where Review Lens signs in (nothing holds the account); couldn't tell is said; no
-        // token at all (none, not installed, too old) is the card where Review Lens signs in, else said
-        fun rule(answer: String, signsIn: Boolean, remembered: String?) = when {
-            answer == "stuck" -> listOfNotNull("card".takeIf { signsIn && remembered == null }, "said", remembered ?: "-").joinToString(" ")
+        // account is said with the card (nothing holds the account); couldn't tell is said; no token at all (none, not
+        // installed, too old) is the card, on a company's server too, whose token is pasted
+        fun rule(answer: String, remembered: String?) = when {
+            answer == "stuck" -> listOfNotNull("card".takeIf { remembered == null }, "said", remembered ?: "-").joinToString(" ")
             answer == "couldn't tell" -> "said ${remembered ?: "-"}"
-            answer == "another account" -> listOfNotNull("card".takeIf { signsIn }, "said", remembered ?: "-").joinToString(" ")
-            signsIn -> "card ${remembered ?: "-"}"
-            else -> "said ${remembered ?: "-"}"
+            answer == "another account" -> "card said ${remembered ?: "-"}"
+            else -> "card ${remembered ?: "-"}"
         }
         val got = mutableListOf<String>(); val want = mutableListOf<String>()
-        for ((answer, read) in answers) for (signsIn in listOf(true, false)) for (remembered in listOf(null, "octo")) {
-            val gh = GitHubKind.connect(git, if (signsIn) "github.com" else "example.invalid", emptyList(), true, remembered, { null }, { source(read) })
-            val gl = GitLabKind.connect(git, if (signsIn) "gitlab.com" else "gitlab.example.invalid", remembered, { null }, { source(read) })
-            val cell = "$answer, ${if (signsIn) "signs in" else "can't"}, ${remembered ?: "none"}"
+        for ((answer, read) in answers) for (public in listOf(true, false)) for (remembered in listOf(null, "octo")) {
+            val gh = GitHubKind.connect(git, if (public) "github.com" else "example.invalid", emptyList(), true, remembered, { null }, { source(read) })
+            val gl = GitLabKind.connect(git, if (public) "gitlab.com" else "gitlab.example.invalid", remembered, { null }, { source(read) })
+            val cell = "$answer, ${if (public) "public" else "company"}, ${remembered ?: "none"}"
             got += "$cell: gh ${shown(gh)} | glab ${shown(gl)}"
-            want += "$cell: gh ${rule(answer, signsIn, remembered)} | glab ${rule(answer, signsIn, remembered)}"
+            want += "$cell: gh ${rule(answer, remembered)} | glab ${rule(answer, remembered)}"
         }
         assertEquals(want.joinToString("\n"), got.joinToString("\n"))
     }

@@ -11,9 +11,9 @@ data class HostBadge(val text: String, val color: Int)
 
 /**
  * A website the project is on (spec/gitlab.md, Setting up a project): where it is there, the [remote] that reaches it, and what its
- * kind of host calls itself ([name]) and a review ([unit]).
+ * kind of host calls itself ([name], null while no kind is known) and a review ([unit]).
  */
-data class Website(val remote: String, val server: String, val place: Place, val name: String, val unit: ReviewUnit) {
+data class Website(val remote: String, val server: String, val place: Place, val name: String?, val unit: ReviewUnit) {
     /** Its address in words: `github.com/acme/shop`. */
     val address get() = "$server/${place.repository}"
 }

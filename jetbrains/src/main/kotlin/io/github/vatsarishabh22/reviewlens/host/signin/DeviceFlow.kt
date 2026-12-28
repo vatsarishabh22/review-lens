@@ -10,11 +10,12 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 
-/** How a renewal ended: a new pair, a refusal (the refresh token is spent or revoked), or no answer (the pair is kept). */
+/** How a renewal ended: a new pair, a refusal (the refresh token is spent or revoked), no answer, or the host still taking the pair, as it refused the call alone (it is kept in both). */
 sealed interface Renewal {
     data class Renewed(val tokens: Tokens) : Renewal
     data object Refused : Renewal
     data object NoAnswer : Renewal
+    data object StillTaken : Renewal
 }
 
 /**
@@ -74,6 +75,9 @@ class DeviceFlow(
             }
         }
     }
+
+    /** [pair] renewed; one without a refresh token can't be, so a 401 on it is a refusal. */
+    fun renewal(pair: Tokens): Renewal = pair.refresh?.let(::refresh) ?: Renewal.Refused
 
     /** One renewal with [refresh] and the client id alone (no secret: 200 on both hosts, measured). */
     fun refresh(refresh: String): Renewal {

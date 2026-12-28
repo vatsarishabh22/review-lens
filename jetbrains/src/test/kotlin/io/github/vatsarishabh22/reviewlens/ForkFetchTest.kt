@@ -230,7 +230,7 @@ class ForkFetchTest {
         try {
             assertSame(host, ReviewHosts.of(work, target))
             // a call picks again, and nobody is signed in to fakehost: the mirror's isn't taken
-            assertEquals("Sign in to this repository's host", assertThrows(CliException::class.java) { ReviewHosts.forReview(work, mine) }.message)
+            assertEquals("This review is on gitlab.com, but no remote is any more: add one there, or exit the review", assertThrows(CliException::class.java) { ReviewHosts.forReview(work, mine) }.message)
         } finally { ReviewHosts.kinds = kinds; ReviewHosts.picked.remove(work.root) }
     }
 

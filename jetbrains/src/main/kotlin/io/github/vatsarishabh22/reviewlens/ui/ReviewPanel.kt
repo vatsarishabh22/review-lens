@@ -46,7 +46,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         onBack = { login, code -> use(login, null) { read -> sayNotice(read); code() } }, signIn = signIn, onFailed = { t, w -> signInFailed(project, t, w) })
     /** The first open's question (spec/gitlab.md, Signing in, step 7), above the list and a pull request's page alike. */
     private val asks: SignInCard = SignInCard({ project.isDisposed }, { s, l, t -> signedIn(s, l, t, answers = l.equals(listing?.question?.takeUnless { it.beforeList }?.git?.login, ignoreCase = true)) }, ::answer, ::storedAs, heard = { s, l -> signInChanged(s, l, git) }, onFailed = { t, w -> signInFailed(project, t, w) }, onConnect = ::connectNew)
-    private val list = PrListView(::openDetail, ::loadList, listCard, project.name, ::reviewOn)
+    private val list = PrListView(::openDetail, ::loadList, listCard, project.name, ::reviewOn, ::serverRuns, { says(null) })
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
     /** A review that couldn't be opened: why, and Exit ([unopenedCard]). */
@@ -72,9 +72,9 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private var counted = Waiters()
     /** Whether the list on its way was asked for before a sign-in since: the one it offers is done, and it is read again. */
     private var readBefore = false
-    /** Whether the list on its way was asked for before you picked another website: never shown, the new one's is. */
+    /** Whether the list on its way was asked for before you picked another website, or said what its server runs: never shown, the new one's is. */
     private var readElsewhere = false
-    /** How many websites were picked: a list read before the last one is another website's. */
+    /** How many such answers were given: a list read before the last one is another website's. */
     private var websitePicks = 0
 
     init {
@@ -114,7 +114,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Shows [listing]'s question, none for null: nothing else while it is asked before the list, the branches once an answer was refused; Start waits for either. */
     private fun question(listing: Listing?) {
         val q = listing?.question
-        asks.ask(q, listing?.unit ?: unit(), listing?.repository ?: listing?.listed)
+        asks.ask(q, listing?.unit ?: unit(), listing?.repository ?: listing?.listed, listing?.runs)
         cards.isVisible = q?.beforeList != true || asks.refusing
         detail.asked = q != null
     }
@@ -183,16 +183,26 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     /** Your answer to which website you review on, or the menu's pick (spec/gitlab.md, Setting up a project): remembered, then its list. */
     private fun reviewOn(website: Website) {
+        val answers = listing?.websites?.answered == false
+        settle("Switching to ${website.place.host}", "Changing the website", { service.reviewOn(it, website) }) {
+            if (!answers) notify(project, "Reviewing on ${website.place.host}", "Remembered for this project.")
+        }
+    }
+
+    /** Your answer to what a company's [server] runs, a kind's name or null for none of them (spec/gitlab.md, Setting up a project): remembered for every project on it, then its list. */
+    private fun serverRuns(server: String, kind: String?) = settle("Remembering what $server runs", "Changing what $server runs", { service.serverRuns(it, server, kind) })
+
+    /** One of the setup page's answers, [doing] it off EDT with [take] (false: a review or a switch holds it, said as [what]), [then] the list it leads to. */
+    private fun settle(doing: String, what: String, take: (GitClient) -> Boolean, then: () -> Unit = {}) {
         val git = git ?: return
         if (service.isActive) return // a review began since the menu opened
-        val answers = listing?.websites?.answered == false
-        background(project, "Switching to ${website.place.host}", { service.reviewOn(git, website) }, current = { true }) { picked ->
+        background(project, doing, { take(git) }, current = { true }) { picked ->
             if (!picked) {
                 // what held it may be done by now: then the pick goes through, as a click never vanishes without a word
-                if (!service.isActive && !refusedBusy(project, "Changing the website")) reviewOn(website)
+                if (!service.isActive && !refusedBusy(project, what)) settle(doing, what, take, then)
                 return@background
             }
-            if (!answers) notify(project, "Reviewing on ${website.place.host}", "Remembered for this project.")
+            then()
             readElsewhere = waiting.busy; websitePicks++
             if (service.isActive) return@background
             listCard.offer(null, null, unit()); question(null) // the other website's; a sign-in under way goes on, its end a balloon
@@ -351,7 +361,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
                 list.show(listing, progress); if (service.active == null) sayNotice(listing)
                 if (readBefore && listing.signIn != null) { listCard.offer(null, null, unit()); list.loading(unit()) }
                 readBefore = false
-                if (service.active == null) { says(listing.place.takeUnless { listing.settingUp }); accountRow.show(listing.row); question(listing); sayHandover(listing.inUse) }
+                if (service.active == null) { says(listing.place.takeUnless { list.settingUp }); accountRow.show(listing.row); question(listing); sayHandover(listing.inUse) }
                 show(card) // the header's words follow the host just picked
                 fillStackCounts(git, listing)
                 waiting.settle(true)

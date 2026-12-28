@@ -263,13 +263,13 @@ class LostSignInTest {
             override fun token(timeoutMs: Int): String? = fail?.let { throw it }
             override fun renewed(refused: String, timeoutMs: Int): String? = null } }
         val rows = mapOf("timed out" to CliException("gh didn't answer in 10 s", timedOut = true), "couldn't tell" to UncheckedAccount("couldn't tell whose"), "no token" to null).map { (k, e) ->
-            // a company server: no card, so holding no token reads "not signed in"
+            // a company server: holding no token is signed out there too, as its token is pasted again
             val p = io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(GitClient(dir), "ghe.example.com", listOf(Remote("origin", "git@ghe.example.com:me/shop.git")), false,
                 "me", { null }, gh(e)).copy(server = "ghe.example.com")
             val now = p.inUse(emptyList())!!
             "$k -> lost=${ReviewHosts.lostOf(p) != null} | ${MenuText.plain(AccountRow.menuItems(now).first().text)}"
         }
-        assertEquals(listOf("timed out -> lost=false | ✓ me couldn't check", "couldn't tell -> lost=false | ✓ me couldn't check", "no token -> lost=false | ✓ me not signed in"), rows)
+        assertEquals(listOf("timed out -> lost=false | ✓ me couldn't check", "couldn't tell -> lost=false | ✓ me couldn't check", "no token -> lost=true | ✓ me not signed in"), rows)
         // glab the same: a token GitLab couldn't say whose is no loss either
         val gl = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(GitClient(dir), "gitlab.example.com", "me", { null }, gh(UncheckedAccount("couldn't tell whose")))
             .copy(server = "gitlab.example.com")

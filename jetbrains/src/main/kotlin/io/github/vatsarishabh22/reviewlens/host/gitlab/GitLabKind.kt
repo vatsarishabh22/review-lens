@@ -1,17 +1,18 @@
 package io.github.vatsarishabh22.reviewlens.host.gitlab
 
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.signin.Lender
 import io.github.vatsarishabh22.reviewlens.host.signin.OwnAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.TokenAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.chooseAccount
-import io.github.vatsarishabh22.reviewlens.host.signin.ownAccount
+import io.github.vatsarishabh22.reviewlens.host.signin.ownOn
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * GitLab as a [HostKind] (spec/gitlab.md, Picking the host): gitlab.com by name, any other server but github.com when
- * glab holds a token for it; glab's account, on origin's project. GitLab forks list their own MRs for now.
+ * glab holds a token for it, or it answers as GitLab does; the account chosen, on origin's project. GitLab forks list their own MRs for now.
  */
 object GitLabKind : HostKind {
     override val unit = ReviewUnit.MR
@@ -22,10 +23,32 @@ object GitLabKind : HostKind {
     override val sshNames = mapOf("altssh.gitlab.com" to "gitlab.com")
     override val tokenStart = Regex("glpat-|gloas-")
 
+    /** Its own version call: 401 signed out (five servers, measured). The status counts, as another's API answers 404 there with a `message` too. */
+    override val sign = ServerSign("/api/v4/version") { a -> a.status in setOf(200, 401) && runCatching { JsonParser.parseString(a.body).asJsonObject }.getOrNull()?.let { it.has("message") || it.has("version") } == true }
+
+    override val tokens = object : PersonalTokens {
+        override fun on(server: String) = "https://$server/-/user_settings/personal_access_tokens".let { PastedToken(server, "glpat-…", signInApp.scope, "$it?name=Review+Lens&scopes=${signInApp.scope}", it) }
+        override fun loginOf(server: String, token: String) = loginOf(GitLabApi(server, token))
+    }
+
+    /** Whose [api]'s token is, once GitLab says it holds the scope a review is posted with: its `user` read answers a read-only token too (measured). */
+    internal fun loginOf(api: GitLabApi): String {
+        // a GitLab too old to have the call says 404: its scopes can't be told, so they are not held against it
+        val self = try { api.get("personal_access_tokens/self", TOKEN_MS) as? JsonObject } catch (e: CliException) { if (e.refused || e.unsent || e.timedOut) throw e else null }
+        val scopes = self?.get("scopes")?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }
+        if (scopes != null && signInApp.scope !in scopes) throw CliException("That token can't post your review: it has ${scopes.joinToString(" and ")}, and Review Lens needs ${signInApp.scope}")
+        return whose(api, TOKEN_MS) ?: throw CliException("${api.host} didn't say whose that token is")
+    }
+
+    /** The account GitLab's `user` read names; null when its answer names none. */
+    internal fun whose(api: GitLabApi, timeoutMs: Int): String? = (api.get("user", timeoutMs) as? JsonObject)?.get("username")?.takeIf { it.isJsonPrimitive }?.asString
+
+    /** How long a pasted token's check may take. */
+    private const val TOKEN_MS = 15_000
+
     /**
-     * Each server's answer this session, by the computer whose glab gave it. ponytail: a glab sign-in to a new server shows after an IDE restart, and a glab that
-     * fails (a stuck prompt past 3 s) leaves a company GitLab to GitHub's words until the next pick; both end with the sign-in,
-     * whose signed-out `/api/v4/version` probe tells the server's kind apart from whether an account is signed in.
+     * Each server's answer this session, by the computer whose glab gave it. ponytail: a glab sign-in to a server that names no kind ([sign])
+     * shows after an IDE restart; until then the page asks.
      */
     private val known = ConcurrentHashMap<Machine, MutableMap<String, Boolean>>()
 
@@ -43,13 +66,12 @@ object GitLabKind : HostKind {
     }
 
     /**
-     * Review Lens's own account on [server] (gitlab.com), else glab's, on origin's project; no token: the branch list, with
-     * the sign-in card where Review Lens signs in itself, else glab's words.
+     * Review Lens's own account on [server], else glab's, on origin's project; no token: the branch list, with the sign-in card.
      */
     override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick =
         // a list compares glab's account itself, with its words, so only a review's pick checks the first token; a token
         // renewed after a 401 is checked for every pick, a list's included, as a review goes on with the list's pick
-        clis(git.machine, server, remembered, list).let { (cli, checked) -> listPick(connect(git, server, remembered, { appOn(server)?.let { ownAccount(it, remembered = remembered) } }, cli, checked, via), list) }
+        clis(git.machine, server, remembered, list).let { (cli, checked) -> listPick(connect(git, server, remembered, { ownOn(server, remembered) }, cli, checked, via), list) }
 
     /** glab's token as a pick asks it, and checked: one and the same for a review, so it is asked once and never taken unchecked. */
     internal fun clis(on: Machine, server: String, remembered: String?, list: Boolean): Pair<(String?) -> GlabToken, (String?) -> GlabToken> =
@@ -69,17 +91,10 @@ object GitLabKind : HostKind {
      * so whose it is the list's read says, except with our own store unread ([checked]: another's would show as signed out).
      */
     internal fun connect(git: GitClient, server: String, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource, checked: (String?) -> TokenSource = cli, via: String? = null): Pick =
-        chooseAccount(appOn(server), remembered, ownRead, Lender("glab", cli, checked, ::noTokenWhy, "Sign in to GitLab with glab auth login"), via) { token, tokens, found ->
+        chooseAccount(server, remembered, ownRead, Lender("glab", cli, checked), via) { token, tokens, found ->
             val project = git.originUrl()?.let(::remotePath) ?: return@chooseAccount Pick(null)
             found.copy(host = GitLabClient(GitLabApi(server, token, tokens = tokens), project))
         }
-
-    /** Why glab gave no token: not installed, or stuck on a prompt; else its own words. */
-    internal fun noTokenWhy(e: Exception): String = when {
-        e.message.orEmpty().contains("Cannot run program") -> "Install glab and sign in (glab auth login)"
-        (e as? CliException)?.timedOut == true -> TokenAccount.stuckWhy(e)
-        else -> "glab gave no token: ${e.message}"
-    }
 }
 
 /**
@@ -93,7 +108,7 @@ class GlabToken(
     private val login: String? = null,
     /** Whether the first token is checked too, not only a renewed one: a list's read checks it itself, with its own words. */
     internal val checkFirst: Boolean = true,
-    private val who: (String, Int) -> String? = { token, ms -> (GitLabApi(host, token).get("user", ms) as? JsonObject)?.get("username")?.takeIf { it.isJsonPrimitive }?.asString },
+    private val who: (String, Int) -> String? = { token, ms -> GitLabKind.whose(GitLabApi(host, token), ms) },
     /** glab's token, read within the milliseconds given. */
     private val read: (Int) -> String = { ms -> runCli(on.path(on.home), "glab", "config", "get", "token", "--host", host, timeoutMs = ms) },
     /** One glab call that renews an expired OAuth token, within the milliseconds given. */

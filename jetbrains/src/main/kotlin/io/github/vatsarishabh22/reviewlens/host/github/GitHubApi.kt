@@ -9,6 +9,7 @@ import io.github.vatsarishabh22.reviewlens.host.http.HostDialect
 import io.github.vatsarishabh22.reviewlens.host.http.HostHttp
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 
 /**
@@ -68,7 +69,7 @@ class GitHubApi(
         transport.pages(timeoutMs, { it.at(connection)?.getAsJsonObject("pageInfo") }) { after, left -> graphql(graphqlBody(query, variables + ("endCursor" to after)), timeoutMs, left) }
 
     /** A REST read, [path] under the API root (`repos/acme/shop/compare/a...b`). */
-    fun get(path: String, timeoutMs: Int): JsonElement = transport.send(HttpRequest.newBuilder(URI("$rest/$path")).GET(), timeoutMs)
+    fun get(path: String, timeoutMs: Int, headers: (HttpHeaders) -> Unit = {}): JsonElement = transport.send(HttpRequest.newBuilder(URI("$rest/$path")).GET(), timeoutMs, headers = headers)
 }
 
 /** GitHub's headers and refusal words on the shared transport. */

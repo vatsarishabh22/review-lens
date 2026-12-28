@@ -213,6 +213,7 @@ class LostRaceTest : BasePlatformTestCase() {
         ReviewMeta.change(git, target.key) { ReviewMeta(target, ScopeRange(base, head), "All", emptyMap()) }
         AccountFile(git).rememberIfNone("github.com", "me", null)
         ReviewHosts.kinds = listOf(kind)
+        ReviewHosts.askServer = { _, path -> serverSays(path) }; ReviewHosts.serverKinds = io.github.vatsarishabh22.reviewlens.host.signin.ServerKinds { repo.resolve(".git/ide/servers.json") }
         ReviewHosts.picked.clear()
         ReviewHosts.gitSays.clear(); ReviewHosts.greet = { _, _ -> greeted.incrementAndGet(); greets?.let { "Hi $it! You've successfully authenticated" }.orEmpty() }
         ReviewService.of(project).git = git
@@ -235,7 +236,7 @@ class LostRaceTest : BasePlatformTestCase() {
         } finally {
             // a write still out keeps the fake kind, the service's checkout and the repository: restored, it would run the real gh
             try {
-                ReviewHosts.greet = greet; ReviewHosts.gitSays.clear()
+                ReviewHosts.greet = greet; ReviewHosts.gitSays.clear(); ReviewHosts.askServer = askServer; ReviewHosts.serverKinds = serverKinds
                 if (drained) { ReviewHosts.kinds = kinds; ReviewHosts.picked.clear(); service.git = null; repo.toFile().deleteRecursively() }
             } finally { super.tearDown() }
         }
@@ -1413,7 +1414,6 @@ class LostRaceTest : BasePlatformTestCase() {
             override val badge = HostBadge(called.filter { it.isUpperCase() }, 0)
             override val signInApp = if (site == "gitlab.com") GitLabKind.signInApp else kind.signInApp
             override fun claims(server: String, on: Machine) = server == site
-            override fun knows(server: String, on: Machine) = server == site
             override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick {
                 if (site == "gitlab.com" && !glSignedIn) return Pick(null, signIn = server)
                 val real = host(0)
@@ -1489,6 +1489,118 @@ class LostRaceTest : BasePlatformTestCase() {
         ReviewLifecycle(git).start(target, head); val n = service.loads; load(); assertTrue(waitUntil { service.loads > n && service.isActive }); pump(500)
         open.pick(); pump(300)
         assertEquals("origin [true, true, true, true]", "${WebsiteChoice(git).remote()} ${rows().map { it.endsWith("greyed") }}")
+    }
+
+    fun `test a token on its way when its card goes is still said, taken or refused`() {
+        val ends = java.util.concurrent.CopyOnWriteArrayList<String>(); var go = java.util.concurrent.CountDownLatch(1)
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, title -> ends += title }, {}, { _, _ -> }, signIn = { null },
+            paste = { token, _, _, _ -> go.waited(); if (token == "bad") throw CliException("refused that token") else "asha" }, onFailed = { t, w -> ends += "$t: $w" })
+        for (token in listOf("good", "bad")) {
+            card.offer("git.acme.test", null, ReviewUnit.MR, runs = ServerRuns("git.acme.test", emptyList(), "GitLab", PastedToken("git.acme.test", "x", "api", "n", "l")))
+            com.intellij.util.ui.UIUtil.findComponentOfType(card, javax.swing.JPasswordField::class.java)!!.text = token
+            com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JButton::class.java).single { it.text == "Connect" }.doClick()
+            card.offer(null, null, ReviewUnit.MR); go.countDown(); assertTrue(waitUntil { ends.size == if (token == "good") 1 else 2 }); go = java.util.concurrent.CountDownLatch(1)
+        }
+        assertEquals(listOf("Signed in to git.acme.test as asha", "Couldn't connect to git.acme.test: refused that token."), ends)
+    }
+
+    fun `test a question on a company's server takes a new account's token too, and Cancel stops one on its way`() {
+        val ends = java.util.concurrent.CopyOnWriteArrayList<String>(); val go = java.util.concurrent.CountDownLatch(1); val stops = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, title -> ends += title }, {}, { _, _ -> }, signIn = { null },
+            paste = { _, _, _, stopped -> if (go.count > 0) { go.waited(); stops += stopped(); null } else "asha" }, onFailed = { t, w -> ends += "$t: $w" })
+        fun buttons() = com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JButton::class.java)
+        fun click(t: String) = buttons().single { it.text == t }.doClick()
+        fun type() { com.intellij.util.ui.UIUtil.findComponentOfType(card, javax.swing.JPasswordField::class.java)!!.text = "t" }
+        val q = FirstQuestion("git.acme.test", listOf("ann", "ben").map { HeldAccount(it, listOf("gh")) }, null); val runs = ServerRuns("git.acme.test", emptyList(), "GitLab", PastedToken("git.acme.test", "x", "api", "n", "l"))
+        card.ask(q, ReviewUnit.MR, "acme/shop"); assertEquals("none where no token is taken", listOf("Review as ann"), buttons().map { it.text })
+        card.ask(null, ReviewUnit.MR, null); card.ask(q, ReviewUnit.MR, "acme/shop", runs)
+        click("Connect a new account…"); type(); click("Connect"); click("Cancel"); go.countDown()
+        assertTrue(waitUntil { stops.isNotEmpty() }); pump(300)
+        assertEquals("back at the question, nothing said", "[true] [] [Review as ann, Connect a new account…]", "$stops $ends ${buttons().map { it.text }}")
+        click("Connect a new account…"); type(); click("Connect"); assertTrue(waitUntil { ends.isNotEmpty() })
+        assertEquals(listOf("Signed in to git.acme.test as asha"), ends)
+    }
+
+    fun `test the client that asks a server signed out has no proxy password to give, or a 401 without a challenge is lost`() {
+        java.net.Authenticator.getDefault().let { before ->
+            java.net.Authenticator.setDefault(object : java.net.Authenticator() {})
+            try { assertEquals(java.util.Optional.empty<java.net.Authenticator>(), io.github.vatsarishabh22.reviewlens.host.http.SignedOutCall.client.authenticator()) } finally { java.net.Authenticator.setDefault(before) }
+        }
+    }
+
+    /** What a company's server answers, signed out: nothing that tells what it runs. */
+    @Volatile private var serverSays: (String) -> ServerAnswer? = { null }
+    private val askServer = ReviewHosts.askServer
+    private val serverKinds = ReviewHosts.serverKinds
+
+    fun `test a company's server is asked what it runs, then you, and its token is pasted on the page`() {
+        loadWorking(); exit(); pump(200); listedAs = "asha"; ghAccounts = emptyList()
+        noAccount()
+        sh("remote", "set-url", "origin", "https://git.acme.test/acme/shop.git"); sh("update-ref", "refs/remotes/origin/feat/x", "HEAD")
+        var token: String? = null; val checks = java.util.concurrent.CopyOnWriteArrayList<String>(); var gate2: java.util.concurrent.CountDownLatch? = null
+        val pasted = object : PersonalTokens {
+            override fun on(server: String) = PastedToken(server, "glpat-…", "api", "https://$server/new", "https://$server/list")
+            override fun loginOf(server: String, token: String): String { checks += "$server $token"; gate2?.waited(); if (token == "glpat-read") throw CliException("That token can't post your review"); return "asha" }
+        }
+        fun on(called: String, own: String, u: ReviewUnit) = object : HostKind by kind {
+            override val unit = u; override val name = called; override val serverName = own; override val tokens = pasted; override val signInApp = null
+            override val badge = HostBadge(called.filter { it.isUpperCase() }, 0)
+            override val sign = ServerSign("/$called") { it.body == called }
+            override fun claims(server: String, on: Machine) = false
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick {
+                val site = server
+                if (token == null) return Pick(null, signIn = server, account = remembered, remembered = remembered)
+                val real = host(0)
+                return Pick(object : ReviewHost by real { override val name = called; override val server = site; override fun openPullRequests() = OpenReviews(emptyList(), viewer = "asha") }, account = "asha", remembered = remembered, signIn = server)
+            }
+        }
+        ReviewHosts.kinds = listOf(on("GitLab", "GitLab", ReviewUnit.MR), on("GitHub", "GitHub Enterprise", ReviewUnit.PR))
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        fun shown(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) shown(it) else emptyList() }
+        fun words() = shown(list).mapNotNull { when (it) { is javax.swing.JPasswordField -> "(token ${String(it.password)})"; is javax.swing.text.JTextComponent -> it.text; is javax.swing.JLabel -> it.text; is javax.swing.AbstractButton -> "[${it.text}]" + if (it.isEnabled) "" else " off"; else -> null }?.ifEmpty { null } }
+        fun click(text: String) = shown(list).filterIsInstance<javax.swing.AbstractButton>().single { it.text == text }.doClick()
+        fun relist() { var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again }); pump(300) }
+        fun type(text: String) { shown(list).filterIsInstance<javax.swing.JPasswordField>().single().text = text }
+        fun blue() = shown(list).filterIsInstance<javax.swing.JButton>().filter { com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI.isDefaultButton(it) }.map { it.text }
+        val head = listOf("Set up reviews for ${project.name}", "You do this once for this project.", "Where is the code?")
+        val branch = listOf("No account?", "[Review a branch instead]")
+        val asks = listOf("[GitLab]", "[GitHub Enterprise]", "[Something else]", "Who are you there?", "Start reviewing", "Reviews waiting for you show here.") + branch
+        assertEquals("${head + listOf("What does git.acme.test run?", "Review Lens couldn't tell. Your team's review page shows it.") + asks} null", "${words()} ${line(panel)}")
+        serverSays = { throw CliException("Can't reach git.acme.test", unsent = true) }; relist()
+        assertTrue("${words()}", "Can't reach git.acme.test. Your team's review page shows it." in words())
+
+        // none of them: the branches, and a way back
+        click("Something else"); assertTrue(waitUntil { "This website isn't supported yet" in words() }); pump(200)
+        assertTrue("${words()}", words().containsAll(listOf("Review Lens works with GitLab and GitHub today. git.acme.test's branches are below.", "feat/x", "[Back]")) && "Where is the code?" !in words())
+        assertEquals("Repository: acme/shop on git.acme.test", line(panel))
+        click("Back"); assertEquals("asked again, the branches away", "${head + listOf("What does git.acme.test run?", "Your team's review page shows it.") + asks} null", "${words()} ${line(panel)}")
+        relist(); assertEquals("a list read again leaves the question, no line above it", "true null", "${"What does git.acme.test run?" in words()} ${line(panel)}")
+        click("GitHub Enterprise"); assertTrue(waitUntil { "Connect to git.acme.test to see pull requests" in words() }); pump(200)
+        click("Not GitHub?"); relist(); click("GitLab"); assertTrue(waitUntil { "Connect to git.acme.test to see merge requests" in words() }); pump(200)
+        fun form(typed: String) = listOf("First, create a token there. The page opens with the right settings filled in: the api scope.", "[Open git.acme.test]", "Then paste it here", "(token $typed)", "[Connect]")
+        assertEquals(head + listOf("acme/shop", "on git.acme.test (GitLab)", "[Not GitLab?]", "Who are you on git.acme.test?", "Connect to git.acme.test to see merge requests") + form("") +
+            listOf("Kept in your IDE's password store, never in the project.", "Start reviewing", "Merge requests waiting for you show here.") + branch, words())
+        assertEquals(listOf("Open git.acme.test"), blue())
+
+        click("Connect"); assertTrue("Paste a token first." in words()); assertEquals("nothing asked", emptyList<String>(), checks)
+        type("glpat-read"); assertEquals("the button to press next", listOf("Connect"), blue()); click("Connect")
+        assertTrue("${words()}", waitUntil { "That token can't post your review." in words() }); assertTrue("the token stays to be seen to", "(token glpat-read)" in words())
+        relist(); assertTrue("a list read again leaves the token", "(token glpat-read)" in words())
+        // the server is asked once however often it is clicked
+        checks.clear(); gate2 = java.util.concurrent.CountDownLatch(1); type("glpat-good"); assertTrue("what was said of the last one is gone", words().none { "can't post" in it })
+        val store = ideRows.read(); click("Connect"); assertTrue("${words()}", "[Connect] off" in words() && "Asking git.acme.test…" in words())
+        shown(list).filterIsInstance<javax.swing.JPasswordField>().single().postActionEvent(); token = "in"; gate2!!.countDown()
+        try {
+            assertTrue("${words()}", waitUntil { line(panel) == "Repository: acme/shop on git.acme.test (GitLab)" }); pump(300)
+            assertEquals("[git.acme.test glpat-good] Signed in to git.acme.test as asha", "$checks ${notes.last { "Signed in" in it.title }.title}")
+            assertEquals("asha", AccountFile(git).login("git.acme.test")); assertFalse("the page is behind you", "Where is the code?" in words())
+            assertEquals("held by Review Lens", listOf("asha" to listOf("Review Lens")), (field(panel, "listing") as io.github.vatsarishabh22.reviewlens.services.Listing).held.map { it.login to it.from })
+            assertEquals("no token in the project or the list of accounts", listOf(false, false), listOf(git.gitDir.resolve("review-lens/account.json"), com.intellij.openapi.application.PathManager.getConfigDir().resolve("review-lens/accounts.json")).map { "glpat" in Files.readString(it) })
+            // the token ran out: its account is asked for by name, with a new one
+            token = null; relist(); assertTrue("${words()}", "asha is signed out" in words()); click("Sign in again as asha")
+            assertTrue("${words()}", words().containsAll(listOf("Connect to git.acme.test as asha", "[Cancel]"))); click("Cancel"); assertTrue("asha is signed out" in words())
+        } finally { io.github.vatsarishabh22.reviewlens.host.signin.Accounts.ide.signOut("git.acme.test", "asha"); assertEquals(store, ideRows.read()) }
     }
 
     /** Lets what a click just started reach its end, from a thread that isn't the EDT. */

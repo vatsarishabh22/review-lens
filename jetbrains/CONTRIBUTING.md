@@ -39,9 +39,10 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | Layer (package) | Files | Owns |
 |---|---|---|
 | **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (the server and repository every call names, the same account on another repository, list, head ref, a stacked review's own file count) and the groups a host has or leaves null: `threads` (`ThreadSync`), `finish` (`FinishSync`: slot, one-call Finish), `checks` (`ChecksSource`), `viewed` (`ViewedSync`); its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
-| | `HostKind`, `TokenSource` | One kind of host (GitHub, GitLab): which servers it claims, how it connects a checkout (`Pick`), and what only it has, each with a default (its sign-in app, its names for SSH, how git names an account there, how its tokens start); where an account's token comes from and what replaces one the server refused (gh's, glab's or Review Lens's own sign-in) |
+| | `HostKind`, `TokenSource` | One kind of host (GitHub, GitLab): which servers it claims, how it connects a checkout (`Pick`), and what only it has, each with a default (its sign-in app, how a company's server shows it is this kind (`ServerSign`) and takes a pasted token (`PersonalTokens`), its names for SSH, how git names an account there, how its tokens start); where an account's token comes from and what replaces one the server refused (gh's, glab's or Review Lens's own sign-in) |
 | | `ProjectFile` | The one way `website.json`, `account.json`, `listed.json` and `stacks.json` are read and written: one change at a time, each from what the file holds then. Each has one owner below, which says what it means and what to do when it can't be read |
 | | `WebsiteChoice` | Which website a project on two is reviewed on. `website.json` |
+| | `ServerRuns` | What a company's own server runs, as the setup page shows or asks it, and the token it takes |
 | | `AccountFile` | The account this checkout uses on each server, through which sign-in, or that you signed out here. `account.json` |
 | | `FirstOpen` | The question a repository's first open asks: which account reviews it (`firstQuestion`) |
 | | `ReviewLifecycle` | Park → check out `review/<key>` → exit and restore. `active.json` |
@@ -53,9 +54,11 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | **Host** `host/` | `ReviewHosts` | Picks `origin`'s host ([spec/gitlab.md](../spec/gitlab.md)) from the registered `HostKind`s: the only file that imports a host's package |
 | | `GitAccount` | Whom git connects to origin as: the SSH greeting, or the user in an HTTPS URL |
 | | `http/HostHttp` | The HTTPS transport every host shares: one bounded `send` (the JDK client, which never re-sends a write), every failure never sent, refused or may have landed, one re-send on a 401 with the `TokenSource`'s replacement, the IDE's proxy (else the shell's) and certificates. A host's own headers and refusal words are its `HostDialect` |
+| | `http/SignedOutCall` | A server asked what it is, naming no account, on a client without the IDE's proxy password (the JDK drops a 401 with no challenge when it has one) |
 | | `github/GitHubKind`, `github/GitHubClient`, `github/GitHubApi`, `github/GitHubWire` | GitHub's host: how it connects (gh's token, gh's repository, a fork's switch), its calls, its GraphQL rules on `HostHttp`, its Finish rules (`GitHubSlot`), and its GraphQL and parsers |
 | | `gitlab/GitLabKind`, `gitlab/GitLabClient`, `gitlab/GitLabApi`, `gitlab/GitLabWire` | GitLab's host, the same four parts ([spec/gitlab.md](../spec/gitlab.md)): how it connects (glab's token), its calls, what in an answer is a refusal and what may have landed, its GraphQL and parsers |
 | | `signin/DeviceFlow`, `signin/Accounts`, `signin/SignedInToken`, `signin/AccountChoice` | Review Lens's own sign-in ([spec/gitlab.md](../spec/gitlab.md), Signing in): the device code flow; this IDE's accounts, several per server, their list in a file and each token pair in the password store; one renewal at a time; the one choice of account for every kind of host |
+| | `signin/ServerKinds`, `signin/PastedSignIn` | What each company server runs, as it or you said, for every project (`servers.json` in the IDE's config folder, never a token); a pasted token's sign-in, checked by its server before it is kept |
 | **Services** `services/` | `ReviewSession` | Fetch a target (a PR via the host's head ref, or a branch), start or re-scope a review |
 | | `ReviewService` | Project service: the review in progress, its changed files, ticks and badges |
 | | `HostViewed` | The host's Viewed checkboxes: folded in at load, each tick sent, failures queued |
@@ -68,7 +71,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | **Impact map** `impact/` ([spec/impact.md](../spec/impact.md)) | `ImpactLanguage`, `PythonImpact`, `JavaImpact`, `KotlinImpact` | One extension per language: what a function is, its header, its name |
 | | `FunctionScanner`, `ChangedFunctions`, `ImpactSearch`, `CodeFiles` | Changed functions in the scope, the places that use them, which files are code |
 | **UI** `ui/` | `ReviewFlow` | Glue: background tasks, begin and exit, open file, diff (balloons are `Balloons`, in Services) |
-| | `ReviewPanel`, `RepositoryLine` (the first line and its menu, a part for each choice), `SetupPage` with `Steps` and `WebsiteCard` (a project's first minute), `AccountRow`, `ConnectScreen`, `SignInRun` (one sign-in, for either screen), `PrListView`, `PrDetailView`, `ChangedFilesView` | The Review tool window |
+| | `ReviewPanel`, `RepositoryLine` (the first line and its menu, a part for each choice), `SetupPage` with `Steps`, `WebsiteCard`, `ServerCard` and `TokenCard` (a project's first minute), `AccountRow`, `ConnectScreen`, `SignInRun` (one sign-in, for either screen), `PrListView`, `PrDetailView`, `ChangedFilesView` | The Review tool window |
 | | `ReviewBanner`, `FinishReviewPopup`, `CommentInlays`, `ImpactChip`, `ImpactInlays`, `ReviewGutter`, `PrDescription`, `StackCard`, `ReviewDiffEditor` | The review bar, Finish popup, inline comments, impact chips and peeks, gutter marks, PR description |
 | | `TreeBadges`, `InlineBlame`, `ReviewStatusWidget`, `ReadOnlyGuard`, `ReviewActions`, `ReviewPrAction`, `ReviewStartup`, `UnopenedReview` | Other platform surfaces |
 | | `ReviewUi` | `ReviewColors`, the **single colour source** (lazy `JBColor`s, so theme switches need no code), and shared widgets |

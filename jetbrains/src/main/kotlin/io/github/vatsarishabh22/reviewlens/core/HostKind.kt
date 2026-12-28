@@ -34,7 +34,9 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
                 /** What a list's first open asks, known once read ([FirstQuestion]); with no [host], asked before any account was used. */
                 val question: Lazy<FirstQuestion?>? = null,
                 /** For a list, the websites there are to choose from; null with one. Not answered: asked before any account was used. */
-                val websites: Websites? = null) {
+                val websites: Websites? = null,
+                /** On a company's own server, what it runs, known or to be asked; null on a public one. */
+                val runs: ServerRuns? = null) {
     /** Why a call finds no host, in the words the list would use. */
     val said: String? get() = why ?: notice
 
@@ -58,7 +60,7 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
 
 /**
  * One kind of code host (GitHub, GitLab): the picker asks each registered kind in turn whether it [claims] origin's
- * server, and the first that does [connect]s the checkout (spec/gitlab.md, Picking the host).
+ * server, and the one that does [connect]s the checkout (spec/gitlab.md, Picking the host).
  */
 interface HostKind {
     /** What this kind of host calls one review (`#7` pull request, `!5` merge request). */
@@ -70,11 +72,17 @@ interface HostKind {
     /** Its mark before the repository's name. */
     val badge: HostBadge
 
-    /** Whether [server] (origin's host, an SSH alias resolved) is this kind's, as the CLIs [on] the project's computer know it. */
+    /** Whether [server] (origin's host, an SSH alias resolved) is surely this kind's, as the CLIs [on] the project's computer know it: never a guess, as the UI says so. */
     fun claims(server: String, on: Machine): Boolean
 
-    /** Whether [server] is surely this kind's, so the UI may say so: what it [claims], unless it claims more than it knows. */
-    fun knows(server: String, on: Machine): Boolean = claims(server, on)
+    /** Its name on a company's own server, where that is another product. */
+    val serverName: String get() = name
+
+    /** How a company's server is told to be this kind's, signed out; null: only you or a CLI can say. */
+    val sign: ServerSign? get() = null
+
+    /** How a company's server of this kind takes a pasted token; null: the CLI's sign-in only. */
+    val tokens: PersonalTokens? get() = null
 
     /**
      * The host for [git] on [server], whose [remotes] are the ones on that server: the account's token, the repository

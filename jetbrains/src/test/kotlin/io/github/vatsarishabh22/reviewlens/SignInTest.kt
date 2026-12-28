@@ -100,7 +100,7 @@ class SignInTest {
     }
 
     private fun signedIn(vault: MapVault, access: String = "a1") = Accounts(vault).save("github.com", "octo", Tokens(access, "r1"))
-    private fun token(root: String, vault: MapVault) = SignedInToken("github.com", "octo", flow(root, vault, GitHubKind.signInApp), Accounts(vault)) { Thread(it).start() }
+    private fun token(root: String, vault: MapVault) = SignedInToken("github.com", "octo", flow(root, vault, GitHubKind.signInApp)::renewal, Accounts(vault)) { Thread(it).start() }
 
     @Test
     fun `a refused token is renewed once and the new pair stored at once`() {
@@ -179,8 +179,8 @@ class SignInTest {
         assertEquals(listOf(
             "github.com never -> gh/glab", "github.com pair -> own token of me", "github.com account only -> card: sign in as me",
             "gitlab.com never -> gh/glab", "gitlab.com pair -> own token of me", "gitlab.com account only -> card: sign in as me",
-            // a company server: Review Lens can't sign in there itself (a pasted token, next piece)
-            "git.acme.dev never -> gh/glab", "git.acme.dev pair -> gh/glab", "git.acme.dev account only -> gh/glab",
+            // a company server: a pasted token's account, as any other
+            "git.acme.dev never -> gh/glab", "git.acme.dev pair -> own token of me", "git.acme.dev account only -> card: sign in as me",
         ), rows)
     }
 
@@ -496,7 +496,7 @@ class SignInTest {
             val store = RefusingStore(); val accounts = store.accounts(timeoutMs = 1_000)
             accounts.save("github.com", "octo", Tokens("a", "r"))
             when (row) { "refused" -> store.refuses = "account "; "no answer" -> store.hangsMs = 2_000; else -> accounts.drop("github.com", "octo") }
-            val source = SignedInToken("github.com", "octo", DeviceFlow(GitHubKind.signInApp, accounts, HttpClient.newHttpClient()), accounts) { Thread(it).start() }
+            val source = SignedInToken("github.com", "octo", DeviceFlow(GitHubKind.signInApp, accounts, HttpClient.newHttpClient())::renewal, accounts) { Thread(it).start() }
             val http = io.github.vatsarishabh22.reviewlens.host.http.HostHttp("127.0.0.1", "a", bearer, source, HttpClient.newHttpClient())
             val e = org.junit.Assert.assertThrows(CliException::class.java) { http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:${s.address.port}/")), 5_000) }
             "$row: ${e.message}, sign-in refused ${e.refused} ${http.refused}"
@@ -741,7 +741,7 @@ class SignInTest {
     @Test
     fun `a renewal that can't be scheduled leaves nothing waiting for later calls`() {
         val vault = MapVault().also { signedIn(it) }
-        val refused = SignedInToken("github.com", "octo", flow(server(200 to "{}"), vault, GitHubKind.signInApp), Accounts(vault)) { throw java.util.concurrent.RejectedExecutionException() }
+        val refused = SignedInToken("github.com", "octo", flow(server(200 to "{}"), vault, GitHubKind.signInApp)::renewal, Accounts(vault)) { throw java.util.concurrent.RejectedExecutionException() }
         assertNull(refused.renewed("a1", 2_000))
         // a later call schedules its own: the map was left empty
         assertEquals("a2", token(server(200 to """{"access_token":"a2","refresh_token":"r2"}"""), vault).renewed("a1", 5_000))
@@ -881,4 +881,4 @@ class SignInTest {
 
 /** [ownAccount] by the app of the kind that signs in to [server], as each kind asks it. */
 internal fun ownAccount(server: String, accounts: Accounts = Accounts.ide, remembered: String? = null): OwnAccount? =
-    listOf(GitHubKind, GitLabKind).firstNotNullOfOrNull { it.appOn(server) }?.let { ownAccount(it, accounts, remembered) }
+    listOf(GitHubKind, GitLabKind).firstNotNullOfOrNull { it.appOn(server) }.let { app -> ownAccount(server, { pair -> app?.let { DeviceFlow(it, accounts).renewal(pair) } ?: Renewal.Refused }, accounts, remembered) }

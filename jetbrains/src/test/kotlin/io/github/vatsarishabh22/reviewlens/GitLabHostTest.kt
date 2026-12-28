@@ -27,12 +27,6 @@ class GitLabHostTest {
         assertEquals("and no answer is kept: the next pick asks again, after the prompt is allowed", true, GitLabKind.claims("x.io", kept) { true })
     }
 
-    @Test
-    fun `no glab, or stuck on a prompt, says what to do`() {
-        assertEquals("Install glab and sign in (glab auth login)", GitLabKind.noTokenWhy(CliException("Cannot run program \"glab\": error=2")))
-        assertEquals("glab didn't answer in 10 s; check for a keychain prompt", GitLabKind.noTokenWhy(CliException("glab didn't answer in 10 s", timedOut = true)))
-    }
-
     private val client = GitLabClient(GitLabApi("gitlab.com", "", http = java.net.http.HttpClient.newHttpClient()), "group/sub/app")
 
     @Test

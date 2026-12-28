@@ -3,6 +3,7 @@ package io.github.vatsarishabh22.reviewlens
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubKind
+import io.github.vatsarishabh22.reviewlens.host.signin.ServerKinds
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -25,7 +26,11 @@ class WebsitesTest {
     /** How often a provider was asked whether a server is its own, which may run its tool. */
     private var askedKnown = 0
 
-    @After fun clean() { ReviewHosts.kinds = kinds; ReviewHosts.picked.remove(git.root); dir.toFile().deleteRecursively() }
+    private val asks = ReviewHosts.askServer; private val said = ReviewHosts.serverKinds
+    /** The servers asked what they run, signed out: none answers. */
+    private val probed = mutableListOf<String>()
+    @org.junit.Before fun offline() { ReviewHosts.askServer = { s, _ -> probed += s; null }; ReviewHosts.serverKinds = ServerKinds { state.resolve("../ide/servers.json") } }
+    @After fun clean() { ReviewHosts.kinds = kinds; ReviewHosts.askServer = asks; ReviewHosts.serverKinds = said; ReviewHosts.picked.remove(git.root); dir.toFile().deleteRecursively() }
 
     /** A provider as a package of its own would add one: nothing else in the plugin knows it. */
     private fun provider(called: String, on: String, letters: String) = object : HostKind {
@@ -33,8 +38,7 @@ class WebsitesTest {
         override val name = called
         override val badge = HostBadge(letters, 0)
         override val signInApp = SignInApp(on, called, "https://$on", "https://$on/api", "/code", "/token", "id", "api", "username", "https://$on/apps", picksAccount = false)
-        override fun claims(server: String, on2: Machine) = called == "GitHub" || server == on
-        override fun knows(server: String, on2: Machine) = (server == on).also { askedKnown++ }
+        override fun claims(server: String, on2: Machine) = (server == on).also { askedKnown++ }
         override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick {
             connected += "$server ${remotes.map { it.name }} $remembered"
             return Pick(java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ReviewHost::class.java)) { _, m, _ -> when (m.name) { "getServer" -> server; "getRefused" -> false; "getName" -> called; else -> null } } as ReviewHost, remembered = remembered)

@@ -42,6 +42,8 @@ class SignInCard(
     private val onStoredAs: (server: String, login: String) -> Unit,
     /** The server's own sign-in, if Review Lens has one there. */
     private val signIn: (String) -> SignIn? = ReviewHosts::signIn,
+    /** Signs in to a company's server with a pasted token: the token, the server, the kind it runs, whether Cancel was pressed ([ReviewHosts.signInWith]). */
+    private val paste: (token: String, server: String, kind: String, stopped: () -> Boolean) -> String? = ReviewHosts::signInWith,
     /** A sign-in stored after the project closed: the other windows' reviews hear it, as the panel would have told them. */
     private val heard: (server: String, login: String) -> Unit = { s, l -> ReviewPanel.signInChanged(s, l, null) },
     /** "Sign in as <whom you signed out as>": the switch back, or the code given when no sign-in of it works. */
@@ -56,6 +58,10 @@ class SignInCard(
     private var repository: String? = null
     private var others: List<String> = emptyList()
     private var signedOut: String? = null
+    /** On a company's server, what it runs: its token is pasted here, instead of a code. */
+    private var runs: ServerRuns? = null
+    /** The form for that token, while it shows. */
+    private var form: TokenCard? = null
     /** The first open's question this card asks ([ask]), the account selected, and why the one last picked can't be used. */
     private var question: FirstQuestion? = null
     private var chosen: String? = null
@@ -74,28 +80,29 @@ class SignInCard(
 
     /**
      * Shows the offer for [server] (null hides the card); [account], the one it asks for, as the row would name it
-     * ([InUse]), or [signedOut], whom you signed out as here; and [others], held beside that one, to switch to.
+     * ([InUse]), or [signedOut], whom you signed out as here; and [others], held beside that one, to switch to; [runs] on a company's server.
      */
-    fun offer(server: String?, account: String?, unit: ReviewUnit, repository: String? = null, others: List<String> = emptyList(), signedOut: String? = null) {
+    fun offer(server: String?, account: String?, unit: ReviewUnit, repository: String? = null, others: List<String> = emptyList(), signedOut: String? = null, runs: ServerRuns? = null) {
         // a reload with the same offer keeps what the card shows (the code, "The code ran out", "Couldn't sign in"); a new
         // repository name only redraws the offer itself, never a wait in flight
-        if (server != null && server == this.server && account == this.account && others == this.others && signedOut == this.signedOut && isVisible) {
+        if (server != null && server == this.server && account == this.account && others == this.others && signedOut == this.signedOut && runs == this.runs && isVisible) {
             if (repository != this.repository) { this.repository = repository; if (atOffer) showOffer() }
             return
         }
         question = null
-        run?.hide() // never ends it
-        this.server = server; this.account = account; this.unit = unit; this.repository = repository; this.others = others; this.signedOut = signedOut
+        run?.hide(); form?.leave(); form = null // never ends it: its end is a balloon
+        this.server = server; this.account = account; this.unit = unit; this.repository = repository; this.others = others; this.signedOut = signedOut; this.runs = runs
         isVisible = server != null
         if (server != null) showOffer()
     }
 
     /** Asks a repository's first open's [q] (spec/gitlab.md, step 7), null for none; the same accounts again change nothing shown, though git's became known: the selection, a refusal and a code stay. */
-    fun ask(q: FirstQuestion?, unit: ReviewUnit, repository: String?) {
+    fun ask(q: FirstQuestion?, unit: ReviewUnit, repository: String?, runs: ServerRuns? = null) {
         if (q == question) return
         if (q?.beforeList == true && q.copy(git = null) == question?.copy(git = null)) { question = q; return }
         offer(null, null, unit)
         question = q ?: return
+        this.runs = runs
         if (q.copy(git = null) != asked1st?.copy(git = null)) {
             // an account connected meanwhile joins the list: the one selected stays selected, with why it was refused
             val stays = asked1st?.let { it.beforeList && it.server == q.server } == true && q.held.any { it.login == chosen }
@@ -137,11 +144,11 @@ class SignInCard(
         }
         show(card(bold("Which account reviews this repository?"), fine("You're signed in to more than one. Review Lens remembers your answer for this repository; change it any time in \"Reviewing as\"."),
             *why.toTypedArray(), vgap(4), *rows.toTypedArray(), vgap(5),
-            buttons(*listOfNotNull(go, flow?.let { JButton("Connect a new account…").apply { isOpaque = false; addActionListener { onConnect(q.server) } } }).toTypedArray())), below)
+            buttons(*listOfNotNull(go, JButton("Connect a new account…").apply { isOpaque = false; addActionListener { if (runs?.token != null) showForm() else onConnect(q.server) } }.takeIf { flow != null || runs?.token != null }).toTypedArray())), below)
     }
 
     private val flow get() = server?.let(signIn)
-    private val hostName get() = flow?.hostName ?: "the host"
+    private val hostName get() = flow?.hostName ?: server ?: "the host"
     /** The account this card asks for; null when any will do. */
     private val asked get() = account ?: signedOut
 
@@ -160,11 +167,13 @@ class SignInCard(
         if (login != null) return show(card(bold("$login is signed out"),
             fine("You review ${repository ?: "this repository"} as $login. Sign in again to see its ${unit.noun}s."),
             vgap(5), buttons(primary("Sign in again as $login") { begin() }, *use)), below)
+        if (runs?.token != null) return showForm()
         val why = "Review Lens lists the ${unit.short}s waiting on you and posts your review as you${if (unit.viewedOnHost) ", and syncs Viewed" else ""}."
         show(card(bold("Sign in to $hostName to see ${unit.noun}s"), fine(why), vgap(8), row(primary("Sign in with $hostName") { begin() })))
     }
 
     private fun begin() {
+        if (runs?.token != null) return showForm()
         val at = server ?: return
         val flow = flow ?: return
         atOffer = false
@@ -178,6 +187,19 @@ class SignInCard(
             override fun failed(title: String, text: String) = onFailed(title, text)
             override fun heard(login: String) = heard(at, login)
         }).also { it.begin() }
+    }
+
+    /** The token's form (spec/gitlab.md, Setting up a project, A company's server), for the account asked for when there is one. */
+    private fun showForm() {
+        val runs = runs ?: return; val token = runs.token ?: return
+        atOffer = false
+        val at = runs.server; val asked = asked
+        show(TokenCard(token, if (asked == null) "Connect to $at to see ${unit.noun}s" else "Connect to $at as $asked", plain = asked == null && question == null, { pasted, stopped -> paste(pasted, at, runs.kind!!, stopped) }, gone, object : TokenCard.Events {
+            override fun signedIn(login: String, shown: Boolean) = if (shown) signedIn(login) else onSignedIn(at, login, title(at, login, asked))
+            override fun heard(login: String) = heard(at, login)
+            override fun failed(why: String) = onFailed("Couldn't connect to $at", "$why.")
+            override val back = { showOffer() }.takeIf { asked != null || question != null }
+        }))
     }
 
     private fun showCode(flow: SignIn, code: DeviceCode) {
@@ -206,7 +228,7 @@ class SignInCard(
 
     /** "You signed in as <got>, not <wanted>": sign in again as [wanted], or use [got] on purpose (the switch). */
     private fun mismatch(wanted: String, got: String) = show(card(bold("You signed in as $got, not $wanted"),
-        fine("The browser was signed in to $got. ${if (question != null) "git uses $wanted for this repository" else "You review ${repository ?: "this repository"} as $wanted"}. Sign in again as $wanted, or use $got on purpose."),
+        fine("${if (runs == null) "The browser was signed in to $got" else "That token is $got's"}. ${if (question != null) "git uses $wanted for this repository" else "You review ${repository ?: "this repository"} as $wanted"}. Sign in again as $wanted, or use $got on purpose."),
         vgap(5), buttons(primary("Sign in again as $wanted") { begin() }, JButton("Use $got here").apply { isOpaque = false; addActionListener { onUse(got) } })))
 
     /** Ends this card's sign-in, shown or not (Cancel, or a new one). */
@@ -214,12 +236,12 @@ class SignInCard(
 
     private fun cancelButton() = JButton("Cancel").apply { isOpaque = false; addActionListener { stop(); showOffer() } }
     private fun bold(text: String) = wrappingText(text, JBFont.label().asBold())
-    private fun fine(text: String) = wrappingText(text, JBFont.small()).apply { foreground = ReviewColors.muted }
     private fun line(text: String) = JBLabel(text).apply { font = JBFont.small(); foreground = ReviewColors.muted }
     // a step of the setup page asks for any account: plain, as nothing is wrong yet
     private fun card(vararg parts: JComponent) = framed(*parts, plain = asked == null && question == null)
 
     private fun show(card: JComponent, below: String? = null) {
+        form?.leave(); form = card as? TokenCard
         removeAll()
         add(stack(card, *(below?.let { arrayOf(vgap(6), fine(it)) } ?: emptyArray())))
         revalidate(); repaint()

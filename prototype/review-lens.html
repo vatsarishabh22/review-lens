@@ -1251,7 +1251,7 @@ function companyCard() {
   if (!kind) return `<div class="detail signin"><div class="card"><b>What does ${SELF} run?</b><span class="fineprint">${S.reask ? "" : "Review Lens couldn't tell. "}Your team's review page shows it.</span>
       <div class="btns"><button class="primary" data-act="runs" data-v="gitlab">GitLab</button><button class="primary" data-act="runs" data-v="github">GitHub Enterprise</button><button class="secondary" data-act="runs" data-v="other">Something else</button></div></div></div>`;
   return `<div class="detail signin"><div class="card"><b>Connect to ${SELF} to see ${units}</b>
-      <div class="num"><div><span class="fineprint">First, create a token there. The page opens with the right settings filled in.</span><div class="btns"><button class="${S.tokText ? "secondary" : "primary"}" data-act="token-page">Open ${SELF}</button></div></div></div>
+      <div class="num"><div><span class="fineprint">First, create a token there. The page opens with the right settings filled in: the ${kind === "GitLab" ? "api" : "repo"} scope.</span><div class="btns"><button class="${S.tokText ? "secondary" : "primary"}" data-act="token-page">Open ${SELF}</button></div></div></div>
       <div class="num"><div><label class="f">Then paste it here<input id="tok" type="password" value="${S.tokText || ""}" placeholder="${kind === "GitLab" ? "glpat-…" : "ghp_…"}"></label>
       ${S.tokenErr ? `<span class="err">${esc(S.tokenErr)}</span>` : ""}<div class="btns"><button class="${S.tokText ? "primary" : "secondary"}" data-act="token-save">Connect</button></div></div></div>
       <span class="fineprint">Kept in your IDE's password store, never in the project.</span></div></div>`;

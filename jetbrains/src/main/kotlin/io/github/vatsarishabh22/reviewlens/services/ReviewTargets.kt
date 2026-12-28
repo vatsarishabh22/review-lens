@@ -15,7 +15,7 @@ data class ListedTarget(val target: ReviewTarget, val title: String, val pr: Pul
 data class Listing(
     val targets: List<ListedTarget>, val branchesOnly: Boolean, val hostName: String,
     val stacks: List<List<ListedTarget>> = emptyList(), val stackKeys: Map<Int, String> = emptyMap(),
-    /** Why the host listed nothing, when the user can act on it ("Update gh …"). */
+    /** Why the host listed nothing, when the user can act on it ("… check for a keychain prompt"). */
     val why: String? = null,
     /** Said once above the card ([Pick.notice]). */
     val notice: String? = null,
@@ -43,19 +43,21 @@ data class Listing(
     val place: Place? = null,
     /** The websites this project can be reviewed on ([Pick.websites]); null with one. */
     val websites: Websites? = null,
+    /** What a company's own server runs, known or to be asked ([Pick.runs]); null on a public one. */
+    val runs: ServerRuns? = null,
 ) {
     /**
      * The row above the list: none while the card offers a sign-in (the prototype's list draws one or the other), nor with
-     * no host (a server Review Lens can't sign in to, a CLI that didn't answer: the list's own words say why), nor while the
+     * no host (a server no kind is known for, a CLI that didn't answer: the list's own words say why), nor while the
      * [question] stands, as the account isn't settled; else [inUse].
      */
     val row: InUse? get() = inUse.takeIf { signIn == null && host != null && question == null }
 
     /**
-     * Whether the panel is still the setup page (spec/gitlab.md, Setting up a project): which website is still to be said, or a sign-in is offered and no account
+     * Whether the panel is still the setup page (spec/gitlab.md, Setting up a project): which website, or what its server runs, is still to be said, or a sign-in is offered and no account
      * was ever this repository's. One signed out, ended or to be chosen has its own card.
      */
-    val settingUp: Boolean get() = websites?.answered == false || signIn != null && place != null && inUse == null && signedOut == null && question == null
+    val settingUp: Boolean get() = websites?.answered == false || runs?.asks == true && place != null || signIn != null && place != null && inUse == null && signedOut == null && question == null
 
     /** Whether this list knows [login] works here: listed as it (true), or its card shows (false); null when it can't say. */
     fun worksAs(login: String): Boolean? = if (signIn != null && inUse?.login.equals(login, ignoreCase = true)) false else true.takeIf { row?.let { it.signedIn && it.login.equals(login, ignoreCase = true) } == true }
@@ -99,7 +101,7 @@ class ReviewTargets(
     fun list(): Listing {
         fun once() = pick().let { it to load(it) }
         val (picked, load) = once().let { first -> if (first.second.again) once() else first }
-        return load.listing.let { it.copy(place = ReviewHosts.place(git, picked, it.listed.takeUnless { _ -> it.branchesOnly }), websites = picked.websites) }
+        return load.listing.let { it.copy(place = ReviewHosts.place(git, picked, it.listed.takeUnless { _ -> it.branchesOnly }), websites = picked.websites, runs = picked.runs) }
     }
 
     private class Load(val listing: Listing, val again: Boolean)
