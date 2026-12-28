@@ -139,8 +139,9 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
    kept only while its id is still listed: a Sign out, or a newer sign-in as that account, while it was on its
    way wins; another account's changes nothing. Nothing is read before that save, so a keychain that stops answering
    meanwhile loses no renewed pair.
-5. **Sign out**, from the account menu ("Reviewing as <account> ▾"): one line, "Sign out of this repository", whichever
-   sign-in the repository uses, Review Lens's own, gh's or glab's. It ends the account here only:
+5. **Sign out**, from the account menu ("Reviewing as <account> ▾"): one line, "Sign <account> out of this
+   repository", naming the one in use as the menu may list several, whichever sign-in the repository uses, Review Lens's
+   own, gh's or glab's. It ends the account here only:
    - **This repository** remembers it is signed out, and as whom (`out` in `account.json`), so neither a restart nor gh or
      glab brings the account back: nothing is asked of the host, and the panel comes back to the list, the branches under the card "You're
      signed out here", with "Sign in as <account>" (at once through the sign-in it had, kept as `via`, or the account's other

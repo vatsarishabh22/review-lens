@@ -83,11 +83,11 @@ class SwitchTest {
             "<html>✓&nbsp;<b>me</b>&nbsp;&nbsp;<small>from Review Lens</small></html>",
             "<html>&nbsp;&nbsp;&nbsp;<b>other</b>&nbsp;&nbsp;<small>from gh</small></html>",
             "<html>&nbsp;&nbsp;&nbsp;<b>me</b>&nbsp;&nbsp;<small>from gh</small></html>",
-            "Sign out of this repository",
+            "Sign me out of this repository",
         ), rows(InUse("github.com", "me", null, held)))
         assertEquals("the account in use is listed even when nothing else held it", listOf(
             "<html>✓&nbsp;<b>glabber</b>&nbsp;&nbsp;<small>from glab</small></html>",
-            "Sign out of this repository",
+            "Sign glabber out of this repository",
         ), rows(InUse("gitlab.com", "glabber", "glab", emptyList())))
         // a pick says the account and which sign-in of it
         assertEquals(listOf("me Review Lens", "other gh", "me gh"), AccountRow.menuItems(InUse("github.com", "me", null, held)).filter { it.use != null }.map { "${it.use} ${it.via}" })
@@ -103,7 +103,7 @@ class SwitchTest {
             "✓ x · signed out in this review [off] / Exit and continue as x [exit] | x is signed in again, but this review started before that. Exit to continue.",
             "✓ x · signed out [off] / Exit and sign in as x [exit] | Keep reviewing. Nothing is sent until you sign in.").joinToString("\n"),
             listOf(lost(), lost(z), lost(own("X")), lost(HeldAccount("x", listOf("gh")))).joinToString("\n"))
-        assertEquals("the sign-in that couldn't be asked is one line, the account's other one still offered", listOf("✓ x couldn't check / x from Review Lens / Sign out of this repository", "✓ x couldn't check / x from gh / Sign out of this repository"),
+        assertEquals("the sign-in that couldn't be asked is one line, the account's other one still offered", listOf("✓ x couldn't check / x from Review Lens / Sign x out of this repository", "✓ x couldn't check / x from gh / Sign x out of this repository"),
             listOf("gh", null).map { cli -> AccountRow.menuItems(InUse("github.com", "x", cli, listOf(HeldAccount("x", listOf("Review Lens", "gh"))), false, unanswered = true)).joinToString(" / ") { MenuText.plain(it.text) } })
         assertEquals("no note outside a review", null, AccountRow.menuNote(InUse("gitlab.com", "x", null, emptyList()), false, false))
         val table = listOf(true, false).flatMap { signedIn -> listOf(true, false).flatMap { holds -> listOf(null, "gh", "glab").map { cli ->
@@ -111,18 +111,18 @@ class SwitchTest {
             "signedIn=$signedIn holds=$holds cli=$cli | " + AccountRow.menuItems(InUse("gitlab.com", "x", cli, held, signedIn)).joinToString(" / ") { MenuText.plain(it.text) + if (it.enabled) "" else " [off]" }
         } } }
         assertEquals(listOf(
-            "signedIn=true holds=true cli=null | ✓ x from Review Lens / x from gh / z from glab / Sign out of this repository",
-            "signedIn=true holds=true cli=gh | ✓ x from gh / z from glab / Sign out of this repository",
-            "signedIn=true holds=true cli=glab | ✓ x from glab / x from gh / z from glab / Sign out of this repository",
-            "signedIn=true holds=false cli=null | ✓ x from Review Lens / z from glab / Sign out of this repository",
-            "signedIn=true holds=false cli=gh | ✓ x from gh / z from glab / Sign out of this repository",
-            "signedIn=true holds=false cli=glab | ✓ x from glab / z from glab / Sign out of this repository",
-            "signedIn=false holds=true cli=null | ✓ x not signed in / x from gh / z from glab / Sign out of this repository",
-            "signedIn=false holds=true cli=gh | ✓ x not signed in / z from glab / Sign out of this repository",
-            "signedIn=false holds=true cli=glab | ✓ x not signed in / x from gh / z from glab / Sign out of this repository",
-            "signedIn=false holds=false cli=null | ✓ x not signed in / z from glab / Sign out of this repository",
-            "signedIn=false holds=false cli=gh | ✓ x not signed in / z from glab / Sign out of this repository",
-            "signedIn=false holds=false cli=glab | ✓ x not signed in / z from glab / Sign out of this repository",
+            "signedIn=true holds=true cli=null | ✓ x from Review Lens / x from gh / z from glab / Sign x out of this repository",
+            "signedIn=true holds=true cli=gh | ✓ x from gh / z from glab / Sign x out of this repository",
+            "signedIn=true holds=true cli=glab | ✓ x from glab / x from gh / z from glab / Sign x out of this repository",
+            "signedIn=true holds=false cli=null | ✓ x from Review Lens / z from glab / Sign x out of this repository",
+            "signedIn=true holds=false cli=gh | ✓ x from gh / z from glab / Sign x out of this repository",
+            "signedIn=true holds=false cli=glab | ✓ x from glab / z from glab / Sign x out of this repository",
+            "signedIn=false holds=true cli=null | ✓ x not signed in / x from gh / z from glab / Sign x out of this repository",
+            "signedIn=false holds=true cli=gh | ✓ x not signed in / z from glab / Sign x out of this repository",
+            "signedIn=false holds=true cli=glab | ✓ x not signed in / x from gh / z from glab / Sign x out of this repository",
+            "signedIn=false holds=false cli=null | ✓ x not signed in / z from glab / Sign x out of this repository",
+            "signedIn=false holds=false cli=gh | ✓ x not signed in / z from glab / Sign x out of this repository",
+            "signedIn=false holds=false cli=glab | ✓ x not signed in / z from glab / Sign x out of this repository",
         ).joinToString("\n"), table.joinToString("\n"))
     }
 
@@ -264,22 +264,22 @@ class SwitchTest {
             "$p, $r -> $row"
         } }
         assertEquals(listOf(
-            "own me, read as itself -> me | ✓ me from Review Lens / Sign out of this repository",
-            "own me, read as bob -> me (not signed in) | ✓ me not signed in / Sign out of this repository",
-            "own me, read names nobody -> me | ✓ me from Review Lens / Sign out of this repository",
-            "own me, offline -> me | ✓ me from Review Lens / Sign out of this repository",
-            "gh, none remembered, read as itself -> alice | ✓ alice from gh / Sign out of this repository",
-            "gh, none remembered, read as bob -> bob | ✓ bob from gh / alice from gh / Sign out of this repository",
+            "own me, read as itself -> me | ✓ me from Review Lens / Sign me out of this repository",
+            "own me, read as bob -> me (not signed in) | ✓ me not signed in / Sign me out of this repository",
+            "own me, read names nobody -> me | ✓ me from Review Lens / Sign me out of this repository",
+            "own me, offline -> me | ✓ me from Review Lens / Sign me out of this repository",
+            "gh, none remembered, read as itself -> alice | ✓ alice from gh / Sign alice out of this repository",
+            "gh, none remembered, read as bob -> bob | ✓ bob from gh / alice from gh / Sign bob out of this repository",
             "gh, none remembered, read names nobody -> no row",
             "gh, none remembered, offline -> no row",
-            "gh as alice, read as itself -> alice | ✓ alice from gh / Sign out of this repository",
-            "gh as alice, read as bob -> alice (not signed in) | ✓ alice not signed in / bob from gh / Sign out of this repository",
-            "gh as alice, read names nobody -> alice | ✓ alice from gh / Sign out of this repository",
-            "gh as alice, offline -> alice | ✓ alice from gh / Sign out of this repository",
-            "glab as alice, unchecked, read as itself -> alice | ✓ alice from glab / Sign out of this repository",
-            "glab as alice, unchecked, read as bob -> alice (not signed in) | ✓ alice not signed in / bob from glab / Sign out of this repository",
-            "glab as alice, unchecked, read names nobody -> alice | ✓ alice from glab / Sign out of this repository",
-            "glab as alice, unchecked, offline -> alice | ✓ alice from glab / Sign out of this repository",
+            "gh as alice, read as itself -> alice | ✓ alice from gh / Sign alice out of this repository",
+            "gh as alice, read as bob -> alice (not signed in) | ✓ alice not signed in / bob from gh / Sign alice out of this repository",
+            "gh as alice, read names nobody -> alice | ✓ alice from gh / Sign alice out of this repository",
+            "gh as alice, offline -> alice | ✓ alice from gh / Sign alice out of this repository",
+            "glab as alice, unchecked, read as itself -> alice | ✓ alice from glab / Sign alice out of this repository",
+            "glab as alice, unchecked, read as bob -> alice (not signed in) | ✓ alice not signed in / bob from glab / Sign alice out of this repository",
+            "glab as alice, unchecked, read names nobody -> alice | ✓ alice from glab / Sign alice out of this repository",
+            "glab as alice, unchecked, offline -> alice | ✓ alice from glab / Sign alice out of this repository",
         ).joinToString("\n"), table.joinToString("\n"))
     }
 

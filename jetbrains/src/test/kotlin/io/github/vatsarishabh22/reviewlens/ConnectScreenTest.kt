@@ -144,7 +144,7 @@ class ConnectScreenTest : BasePlatformTestCase() {
 
     fun `test the menu offers a new account at home, above Sign out, never in a signed-out review nor where none can be connected`() {
         val now = here!!
-        fun items(lost: Boolean, host: String?) = AccountRow.menuItems(now, lost, connects = host).map { it.text }.filter { "Connect" in it || "Sign out" in it || "Exit" in it }
-        assertEquals(listOf(listOf("+ Connect a new GitHub account…", "Sign out of this repository"), listOf("Sign out of this repository"), listOf("Exit and sign in as me")), listOf(items(false, "GitHub"), items(false, null), items(true, "GitHub")))
+        fun items(lost: Boolean, host: String?) = AccountRow.menuItems(now, lost, connects = host).map { it.text }.filter { "Connect" in it || "out of" in it || "Exit" in it }
+        assertEquals(listOf(listOf("+ Connect a new GitHub account…", "Sign me out of this repository"), listOf("Sign me out of this repository"), listOf("Exit and sign in as me")), listOf(items(false, "GitHub"), items(false, null), items(true, "GitHub")))
     }
 }

@@ -329,10 +329,10 @@ class LostSignInTest {
     @Test
     fun `a waiting Sign out is greyed with what to do, and a late click says the same`() {
         val panel = io.github.vatsarishabh22.reviewlens.ui.ReviewPanel
-        val rows = listOf(false, true).map { opening -> AccountRow.signOutItem(panel.waitLine(opening)).let { "${it.text}${if (it.enabled) "" else " [off]"} | ${panel.waitText(opening)}" } }
-        assertEquals(listOf("Sign out of this repository · exit this review first [off] | Exit this review first.",
-            "Sign out of this repository · a review is opening here [off] | A review is opening here. Try again in a moment."), rows)
-        assertEquals("Sign out of this repository", AccountRow.menuItems(InUse("github.com", "me", null, emptyList())).last().text)
+        val rows = listOf(false, true).map { opening -> AccountRow.signOutItem("me", panel.waitLine(opening)).let { "${it.text}${if (it.enabled) "" else " [off]"} | ${panel.waitText(opening)}" } }
+        assertEquals(listOf("Sign me out of this repository · exit this review first [off] | Exit this review first.",
+            "Sign me out of this repository · a review is opening here [off] | A review is opening here. Try again in a moment."), rows)
+        assertEquals("Sign me out of this repository", AccountRow.menuItems(InUse("github.com", "me", null, emptyList())).last().text)
     }
 
     @Test

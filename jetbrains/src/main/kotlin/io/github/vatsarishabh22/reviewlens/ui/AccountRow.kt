@@ -120,8 +120,8 @@ class AccountRow(
     }
 
     companion object {
-        /** The menu's Sign out (spec/gitlab.md, step 5): this repository only, whichever sign-in it uses; greyed with its reason while a review holds it ([waits]). */
-        internal fun signOutItem(waits: String? = null) = Item("Sign out of this repository${waits?.let { " · $it" }.orEmpty()}", signOut = true, enabled = waits == null)
+        /** The menu's Sign out (spec/gitlab.md, step 5) of [login], named as the menu may list several: this repository only, whichever sign-in it uses; greyed with its reason while a review holds it ([waits]). */
+        internal fun signOutItem(login: String, waits: String? = null) = Item("Sign $login out of this repository${waits?.let { " · $it" }.orEmpty()}", signOut = true, enabled = waits == null)
 
         /**
          * The menu's lines for [now]: the account in use first, ticked; signed out only when the review [lost] it, never
@@ -139,7 +139,7 @@ class AccountRow(
             val others = now.held.flatMap { a -> a.from.map { HeldAccount(a.login, listOf(it)) } }.filterNot { mine(it) && (lost || it.from.single() == via) }
             return listOf(first) + others.map { Item(heldLine(it, false), use = it.login, via = it.from.single()) } +
                 listOfNotNull(connects?.takeUnless { lost }?.let { Item("+ Connect a new $it account…", connect = true) }) +
-                if (lost) Item(if (back(now)) "Exit and continue as ${now.login}" else "Exit and sign in as ${now.login}", exit = true) else signOutItem(signOutWaits)
+                if (lost) Item(if (back(now)) "Exit and continue as ${now.login}" else "Exit and sign in as ${now.login}", exit = true) else signOutItem(now.login, signOutWaits)
         }
 
         /** Whether Review Lens holds [now]'s account again though this review is signed out of it: only its own store says so without a call. */

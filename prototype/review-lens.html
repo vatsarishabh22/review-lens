@@ -1121,7 +1121,7 @@ function acctPop() {
   const rows = list.map(t => `<button class="item" data-act="acct-use" ${data(t)}><span class="tick">${t === cur ? "✓" : ""}</span><span><b>${esc(t.login)}</b> <span class="who">· ${stuck && t === cur && ["gh", "glab"].includes(howOf(t)) ? "couldn't check" : !sees(S, t.login) ? `can't see ${repoOf(S)}` : `from ${howOf(t)}`}</span></span></button>`).join("");
   // one Sign out, for this repository only, whichever sign-in it uses
   const waits = signOutWaits();
-  const out = now && !lost() ? `<button class="item" data-act="signout" ${waits ? "disabled" : ""}><span class="tick"></span><span>Sign out of this repository${waits ? ` <span class="who">· ${waits}</span>` : ""}</span></button>` : "";
+  const out = now && !lost() ? `<button class="item" data-act="signout" ${waits ? "disabled" : ""}><span class="tick"></span><span>Sign ${esc(now)} out of this repository${waits ? ` <span class="who">· ${waits}</span>` : ""}</span></button>` : "";
   const add = S.self || inReview ? "" : `<button class="item" data-act="add"><span class="tick">+</span><span>Connect a new ${hostKind()} account…</span></button>`;
   return `<div class="pop acct-pop"><div class="pop-label">${lost() ? hostName() : `Signed in to ${hostName()}`}</div>${gone}${rows}${leave}
     <div class="why fineprint">${cameBack() ? `${esc(now)} is signed in again, but this review started before that. Exit to continue` : lost() && !rows ? "Keep reviewing. Nothing is sent until you sign in" : inReview ? "Switching keeps this review: files viewed at today's version go with the new account, and drafts post as it" : esc(whyOf(S))}.</div>${add || out ? `${add && `<hr>${add}`}${out && `<hr>${out}`}` : ""}</div>`;
