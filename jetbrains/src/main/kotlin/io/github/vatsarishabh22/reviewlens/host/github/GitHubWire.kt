@@ -128,26 +128,18 @@ internal const val CHECKS_QUERY = "query(\$owner:String!,\$name:String!,\$number
     "{commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ...on StatusContext{state} ...on CheckRun{status conclusion}}}}}}}}}}"
 
 /**
- * One line for a PR's checks, the rollup's [contexts] in [CHECKS_QUERY]'s answer (none when GitHub has no rollup). GitHub
- * mixes two kinds: check runs carry `status` + `conclusion`, commit statuses carry `state`. Any failure wins over
- * running, running over passed.
+ * A PR's checks, the rollup's [contexts] in [CHECKS_QUERY]'s answer (none when GitHub has no rollup). GitHub mixes two
+ * kinds: check runs carry `status` + `conclusion`, commit statuses carry `state`.
  */
-fun summarizeChecks(contexts: JsonArray?): Checks {
-    val outcomes = contexts.orEmpty().map { it.asJsonObject }.map { check ->
-        val status = check.string("status").orEmpty()
-        when {
-            status.isNotEmpty() && status != "COMPLETED" -> "PENDING"
-            else -> check.string("conclusion").orEmpty().ifEmpty { check.string("state").orEmpty() }
-        }
+fun summarizeChecks(contexts: JsonArray?): Checks = Checks.of(contexts.orEmpty().map { it.asJsonObject }.map { check ->
+    val status = check.string("status").orEmpty()
+    val word = check.string("conclusion").orEmpty().ifEmpty { check.string("state").orEmpty() }
+    when {
+        status.isNotEmpty() && status != "COMPLETED" || word in RUNNING -> CheckResult.RUNNING
+        word in FAILED -> CheckResult.FAILED
+        else -> CheckResult.PASSED
     }
-    val failing = outcomes.count { it in FAILED }
-    return when {
-        outcomes.isEmpty() -> Checks(ChecksState.NONE)
-        failing > 0 -> Checks(ChecksState.FAILING, failing)
-        outcomes.any { it in RUNNING } -> Checks(ChecksState.RUNNING)
-        else -> Checks(ChecksState.PASSED)
-    }
-}
+})
 
 /** One GraphQL call's body: its query and variables. */
 fun graphqlBody(query: String, variables: Map<String, Any?>): String = Gson().toJson(mapOf("query" to query, "variables" to variables))

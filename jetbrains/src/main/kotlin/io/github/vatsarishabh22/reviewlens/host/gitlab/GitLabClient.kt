@@ -6,10 +6,10 @@ import io.github.vatsarishabh22.reviewlens.core.*
 import java.net.URLEncoder
 
 /**
- * GitLab over its API ([api]) for [project] (`group/sub/app`): origin's, or a review's own through [on]. Finish and checks
- * come in later pieces (spec/gitlab.md), so they are null and the services read them as not read.
+ * GitLab over its API ([api]) for [project] (`group/sub/app`): origin's, or a review's own through [on]. Finish
+ * comes in a later piece (spec/gitlab.md), so it is null and the services read it as not read.
  */
-class GitLabClient(private val api: GitLabApi, private val project: String) : ReviewHost, ThreadSync {
+class GitLabClient(private val api: GitLabApi, private val project: String) : ReviewHost, ThreadSync, ChecksSource {
     override val name get() = GitLabKind.name
     override val repository get() = project
     override val server get() = api.host
@@ -44,12 +44,14 @@ class GitLabClient(private val api: GitLabApi, private val project: String) : Re
 
     override val threads: ThreadSync get() = this
     override val finish: FinishSync? get() = null
-    override val checks: ChecksSource? get() = null
+    override val checks: ChecksSource get() = this
     override val viewed: ViewedSync? get() = null
 
     /** Everyone's threads on the diff of MR [number], every page. */
     override fun reviewThreads(number: Int): List<ReviewThread> =
         parseDiscussions(api.pages(DISCUSSIONS_QUERY, mapOf("p" to project, "n" to "$number"), READ_TIMEOUT_MS, ::discussionsPage))
+
+    override fun checks(number: Int): Checks = parsePipeline(api.query(PIPELINE_QUERY, mapOf("p" to project, "n" to "$number"), READ_TIMEOUT_MS))
 
     override fun resolveThread(threadId: String, resolved: Boolean) = api.mutate("discussionToggleResolve", RESOLVE, mapOf("id" to threadId, "resolve" to resolved), WRITE_TIMEOUT_MS)
     override fun editComment(commentId: String, body: String) = api.mutate("updateNote", EDIT_NOTE, mapOf("id" to commentId, "body" to body), WRITE_TIMEOUT_MS)

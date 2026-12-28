@@ -45,8 +45,7 @@ class GitLabHostTest {
     }
 
     @Test
-    fun `Finish and checks are not there yet, and Viewed never is`() =
-        assertEquals(listOf(null, null, null), listOf(client.finish, client.checks, client.viewed))
+    fun `Finish is not there yet, and Viewed never is`() = assertEquals(listOf(null, null), listOf(client.finish, client.viewed))
 
     private var server: HttpServer? = null
     private val asked = mutableListOf<String>()
@@ -84,6 +83,13 @@ class GitLabHostTest {
         assertEquals(2, c.changedFiles("a1", "b2"))
         assertEquals("GET /api/v4/projects/group%2Fsub%2Fapp/repository/compare?from=a1&to=b2 Bearer tok", asked.single())
         assertEquals("GitLab's compare was cut short", assertThrows(CliException::class.java) { c.changedFiles("a1", "b2") }.message)
+    }
+
+    @Test
+    fun `an MR's checks are its own pipeline's, and one the account can't see is a failed read`() {
+        val c = GitLabClient(serve(200 to """{"data":{"project":{"mergeRequest":{"headPipeline":{"status":"SUCCESS","jobs":{"nodes":[]}}}}}}""", 200 to """{"data":{"project":{"mergeRequest":null}}}"""), "acme/shop")
+        assertEquals("Checks passed", c.checks!!.checks(5).text)
+        assertEquals("GitLab did not return this merge request", assertThrows(CliException::class.java) { c.checks!!.checks(6) }.message)
     }
 
     @Test

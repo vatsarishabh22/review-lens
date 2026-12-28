@@ -63,6 +63,24 @@ internal const val DISCUSSIONS_QUERY = "query(\$p:ID!,\$n:String!,\$endCursor:St
     "discussions(first:100,after:\$endCursor){pageInfo{hasNextPage endCursor} nodes{id resolvable resolved resolvedBy{username} notes{nodes{id system url body author{username} " +
     "userPermissions{adminNote resolveNote} position{oldPath newPath oldLine newLine diffRefs{headSha}}}}}}}}}"
 
+/** The pipeline of an MR's latest push, with its jobs that failed or were cancelled and weren't run again. ponytail: the first 100. */
+internal const val PIPELINE_QUERY = "query(\$p:ID!,\$n:String!){project(fullPath:\$p){mergeRequest(iid:\$n){headPipeline{status jobs(statuses:[FAILED,CANCELED],retried:false){nodes{allowFailure}}}}}}"
+
+/**
+ * [PIPELINE_QUERY]'s answer as an MR's checks (spec/gitlab.md, Checks): a job allowed to fail is no failure, as GitLab
+ * passes over it, and a failed pipeline that lists no other is one. A status not known here is never said as passed.
+ */
+fun parsePipeline(data: JsonObject): Checks {
+    val mr = data.obj("project")?.obj("mergeRequest") ?: throw CliException("GitLab did not return this merge request")
+    val pipeline = mr.obj("headPipeline") ?: return Checks.of(emptyList())
+    val failed = pipeline.obj("jobs")?.nodes().orEmpty().filter { it.get("allowFailure")?.asBoolean != true }.map { CheckResult.FAILED }
+    return Checks.of(when (pipeline.str("status")) {
+        "SUCCESS", "SKIPPED" -> listOf(CheckResult.PASSED)
+        "FAILED", "CANCELED" -> failed.ifEmpty { listOf(CheckResult.FAILED) }
+        else -> failed + CheckResult.RUNNING
+    })
+}
+
 internal const val RESOLVE = "mutation(\$id:DiscussionID!,\$resolve:Boolean!){discussionToggleResolve(input:{id:\$id,resolve:\$resolve}){errors}}"
 internal const val EDIT_NOTE = "mutation(\$id:NoteID!,\$body:String!){updateNote(input:{id:\$id,body:\$body}){errors}}"
 internal const val DELETE_NOTE = "mutation(\$id:NoteID!){destroyNote(input:{id:\$id}){errors}}"

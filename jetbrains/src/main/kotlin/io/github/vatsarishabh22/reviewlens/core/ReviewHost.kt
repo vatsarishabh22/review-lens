@@ -91,12 +91,28 @@ interface ReviewSlot {
 
 enum class ChecksState { NONE, RUNNING, FAILING, PASSED }
 
+/** One check as every host's is read: each host only says which of its own words mean which (spec/README.md, Checks). */
+enum class CheckResult { FAILED, RUNNING, PASSED }
+
 data class Checks(val state: ChecksState, val failing: Int = 0) {
     val text get() = when (state) {
         ChecksState.NONE -> ""
         ChecksState.RUNNING -> "Checks running"
         ChecksState.FAILING -> if (failing == 1) "1 check failing" else "$failing checks failing"
         ChecksState.PASSED -> "Checks passed"
+    }
+
+    companion object {
+        /** The one line for a review's checks, the same on every host: any failure wins over running, running over passed. */
+        fun of(results: List<CheckResult>): Checks {
+            val failing = results.count { it == CheckResult.FAILED }
+            return when {
+                results.isEmpty() -> Checks(ChecksState.NONE)
+                failing > 0 -> Checks(ChecksState.FAILING, failing)
+                CheckResult.RUNNING in results -> Checks(ChecksState.RUNNING)
+                else -> Checks(ChecksState.PASSED)
+            }
+        }
     }
 }
 

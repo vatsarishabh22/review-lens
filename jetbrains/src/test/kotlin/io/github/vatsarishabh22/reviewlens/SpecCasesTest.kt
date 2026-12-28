@@ -114,6 +114,7 @@ class SpecCasesTest(private val rule: String) {
             },
             "github/refusal" to { g -> tree(githubRefusal(g.str("body")!!)) },
             "github/checks" to { g -> tree(summarizeChecks(g["contexts"].asJsonArray).text) },
+            "gitlab/checks" to { g -> tree(parsePipeline(JsonObject().apply { add("project", JsonObject().apply { add("mergeRequest", JsonObject().apply { add("headPipeline", g["pipeline"]) }) }) }).text) },
             "gitlab/list-answer" to { g ->
                 fun data(key: String) = g[key]?.takeIf { it.isJsonObject }?.asJsonObject
                 runCatching { gitlabList(data("list")!!, data("commits"), data("counts"), data("reviewers")) }.fold({ read ->
