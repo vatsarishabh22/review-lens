@@ -11,12 +11,12 @@ fun parseRemotes(urls: String): List<Remote> =
 
 /**
  * The project's own remote among [remotes] (spec/gitlab.md, Setting up a project), whose repository is listed and reviewed:
- * the one [chosen] between two websites while it is there, else [GitClient.REMOTE] when there is one, else of those naming a repository on a server `upstream`, else the first by name
+ * [GitClient.REMOTE] when there is one, else of those naming a repository on a server `upstream`, else the first by name
  * (a deploy remote sorts before it); else the first.
  */
-fun ownRemote(remotes: List<Remote>, chosen: String? = null): Remote? {
+fun ownRemote(remotes: List<Remote>): Remote? {
     val onServer = remotes.filter { remotePath(it.url) != null }
-    return remotes.firstOrNull { it.name == chosen } ?: remotes.firstOrNull { it.name == GitClient.REMOTE } ?: onServer.firstOrNull { it.name == "upstream" } ?: onServer.firstOrNull() ?: remotes.firstOrNull()
+    return remotes.firstOrNull { it.name == GitClient.REMOTE } ?: onServer.firstOrNull { it.name == "upstream" } ?: onServer.firstOrNull() ?: remotes.firstOrNull()
 }
 
 /** The repository path in a remote URL (`acme/shop` from `git@github.com:acme/shop.git`), or null for a local path. */
@@ -25,3 +25,24 @@ fun remotePath(url: String): String? {
         ?: Regex("^(?:[^@/]+@)?[^/:]+:(?![/\\\\])(.+)$").find(url)?.groupValues?.get(1) ?: return null
     return path.trim('/').removeSuffix(".git").ifEmpty { null }
 }
+
+/** A remote's host [name], and whether it is reached over SSH (so it may be an `~/.ssh/config` alias). */
+data class RemoteHost(val name: String, val ssh: Boolean)
+
+/**
+ * The host in a remote URL as written: `https://`, `ssh://` and scp-like `git@host:owner/repo`; null for a local path
+ * or `file://`. Its case is kept, as ssh matches an alias's `Host` line case-sensitively (measured: `GitHub-Work`
+ * resolved, `github-work` didn't); [resolvedHost] lowercases.
+ */
+fun remoteHost(url: String): RemoteHost? {
+    // file:///path has no host to match; a scp-like URL is `host:path` with no slash after the colon (`C:/` and `C:\` are paths)
+    Regex("^([a-z+]+)://(?:[^@/]*@)?([^/:]+)").find(url)?.let { return RemoteHost(it.groupValues[2], it.groupValues[1].contains("ssh")) }
+    return Regex("^(?:[^@/]+@)?([^/:]+):(?![/\\\\])").find(url)?.let { RemoteHost(it.groupValues[1], true) }
+}
+
+/** The host [remote] reaches, an SSH alias resolved by [ssh] as written, then in lower case, as gh reads one (`GitHub.com` is github.com). */
+fun resolvedHost(remote: RemoteHost, ssh: (String) -> String): String = (if (remote.ssh) ssh(remote.name) else remote.name).lowercase()
+
+/** The `hostname` line of `ssh -G` output. */
+fun parseSshHostname(output: String): String? =
+    output.lineSequence().firstOrNull { it.startsWith("hostname ") }?.removePrefix("hostname ")?.trim()?.ifEmpty { null }

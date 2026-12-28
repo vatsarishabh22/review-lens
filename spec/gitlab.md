@@ -94,6 +94,9 @@ and "Review a branch instead" shows or hides the branches under it. A reason for
   those whose URL names a repository on a server (a backup on a disk is passed over) `upstream`, else the first by name.
 - **Remotes on GitHub and on GitLab**: asked once, "Which one do you review on?", remembered for this checkout
   (`website.json`), changeable in the line's menu, and by "Change" in the page's first step. Every read, fetch and account then follows that remote, not the name `origin`.
+  - The picked remote goes on whatever remotes are added, until `origin` is on its website too, in another repository: the project moved there,
+    so `origin` is the project's own again. While both name one repository the picked one goes on, as its reviews' drafts are kept under its name.
+    A picked remote that is on a disk now is no answer.
   - One row for each website, however many remotes it has: the rule above picks one of them. Websites are told apart
     once an SSH alias is resolved, so two aliases of github.com are one. The one that rule would use with no question comes selected.
   - Only websites whose kind is known count, and the one the rule above picks, whatever it is, so there is always a way

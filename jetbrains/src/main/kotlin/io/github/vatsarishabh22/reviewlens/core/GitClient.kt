@@ -29,8 +29,22 @@ class GitClient(val root: Path) {
         return ref
     }
 
-    /** The project's own remote [among] all of them, or some, usually `origin`; null without remotes. */
-    fun ownRemote(among: List<Remote> = parseRemotes(remoteUrls())): Remote? = ownRemote(among, if (among.size > 1) WebsiteChoice(this).remote() else null)
+    /**
+     * The project's own remote [among] all of them, or some, usually `origin`; null without remotes. The one you picked between two websites, until
+     * `origin` is on that website too, in another repository: the project moved there. In the same one your pick goes on, as its reviews' drafts are kept under its name.
+     */
+    fun ownRemote(among: List<Remote> = parseRemotes(remoteUrls())): Remote? {
+        val name = if (among.size > 1) WebsiteChoice(this).remote() else null
+        val picked = among.firstOrNull { it.name == name && remotePath(it.url) != null } ?: return ownRemote(remotes = among)
+        val origin = among.firstOrNull { it.name == REMOTE } ?: return picked
+        return if (!remotePath(origin.url).equals(remotePath(picked.url), ignoreCase = true) && serverOf(origin) == serverOf(picked)) origin else picked
+    }
+
+    /** The server [remote] is on; null for a local path. ponytail: a name for SSH over port 443 (`ssh.github.com`) is another server here, as only its kind of host knows it. */
+    private fun serverOf(remote: Remote): String? = remoteHost(remote.url)?.let { resolvedHost(it, ::sshHostname) }
+
+    /** What ssh connects to for [alias]: an `~/.ssh/config` Host alias (`github-personal`) names its real HostName. No network. */
+    fun sshHostname(alias: String): String = runCatching { parseSshHostname(runCli(root, "ssh", "-G", alias, timeoutMs = 10_000)) }.getOrNull() ?: alias
 
     /** [ownRemote]'s URL: "origin" in this code's words is the project's own remote, whatever its name. */
     fun originUrl(): String? = ownRemote()?.url

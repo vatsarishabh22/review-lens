@@ -69,6 +69,30 @@ class WebsitesTest {
         assertEquals("a remote that is gone is no answer", "*GitHub github.com/acme/invoices origin, GitLab gitlab.com/acme/invoices copy ?", ReviewHosts.forList(git).websites.said())
     }
 
+    private fun point(remote: String, url: String) = check(ProcessBuilder("git", "remote", "set-url", remote, url).directory(dir.toFile()).start().waitFor() == 0)
+
+    @Test
+    fun `what you picked is a website, so a project that moves there whole is reviewed on origin, not the old copy`() {
+        remotes("origin" to "git@github.com:acme/shop.git", "lab" to "https://gitlab.com/old/shop.git", "heroku" to "https://git.heroku.com/app.git")
+        fun now() = ReviewHosts.forList(git).let { "${git.ownRemoteName()} ${it.host?.server} ${it.websites.said()}" }
+        ReviewHosts.reviewOn(git, website("gitlab.com")); remotes("alice" to "https://gitlab.com/alice/shop.git")
+        assertEquals("a colleague's fork beside it changes nothing", "lab gitlab.com GitHub github.com/acme/shop origin, *GitLab gitlab.com/old/shop lab", now())
+        check(ProcessBuilder("git", "remote", "remove", "alice").directory(dir.toFile()).start().waitFor() == 0)
+        val two = "lab gitlab.com GitHub github.com/acme/shop origin, *GitLab gitlab.com/old/shop lab"; assertEquals(two, now())
+        for (url in listOf("https://gitlab.com/acme/shop.git", "git@GitLab.com:acme/shop.git")) { // the team moves
+            point("origin", url); assertEquals("origin", git.ownRemoteName())
+        }
+        point("origin", "git@gitlab.com:Old/shop.git"); assertEquals("one repository: its drafts are kept under the remote you picked", "lab gitlab.com null", now())
+        point("origin", "https://gitlab.com/acme/shop.git"); assertEquals("origin gitlab.com null", now())
+        remotes("hub" to "git@github.com:me/shop.git")
+        assertEquals("the same with two websites left, in the menu too", "origin gitlab.com GitHub github.com/me/shop hub, *GitLab gitlab.com/acme/shop origin", now())
+        check(ProcessBuilder("git", "remote", "remove", "hub").directory(dir.toFile()).start().waitFor() == 0)
+        point("origin", "git@github.com:acme/shop.git"); assertEquals("moved back: your answer was never lost", two, now())
+        point("lab", "https://github.com/old/shop.git"); assertEquals("the other way round", "origin github.com null", now())
+        point("lab", "/Volumes/usb/shop.git"); assertEquals("your pick is a copy on a disk now", "origin github.com null", now())
+        remotes("two" to "https://gitlab.com/acme/shop.git"); assertEquals("asked again, never moved in silence", "origin null GitHub github.com/acme/shop origin, GitLab gitlab.com/acme/shop two ?", now().replace("*", ""))
+    }
+
     @Test
     fun `a project on one website asks no provider's tool about it`() {
         remotes("origin" to "git@github.com:acme/invoices.git", "mine" to "https://github.com/me/invoices.git", "backup" to "/Volumes/usb/b.git")

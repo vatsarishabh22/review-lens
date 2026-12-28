@@ -157,7 +157,7 @@ object ReviewHosts {
      */
     fun place(git: GitClient, target: ReviewTarget): Place? {
         val on = if (target.reviewable) parseRemotes(git.remoteUrls()).firstOrNull { it.name == target.ownRemote } else git.remoteOf(target.head)
-        val server = target.server ?: on?.let { remoteHost(it.url) }?.let { h -> resolvedHost(h) { sshHostname(git.root, it) } } ?: return null
+        val server = target.server ?: on?.let { remoteHost(it.url) }?.let { h -> resolvedHost(h) { sshHost(git.sshHostname(it)) } } ?: return null
         // a saved review's words say its kind, whatever a CLI knows now
         val kind = kinds.filter { !target.reviewable || it.unit == target.unit }.let { it.singleOrNull() ?: kindOf(server, git.machine, it) }
         return place(server, if (target.reviewable) repositoryOf(git, target) else on?.let { remotePath(it.url) }, kind)
@@ -423,7 +423,7 @@ object ReviewHosts {
     /** Every remote of [git] and its server, an SSH alias resolved to its real name; null for a local path. */
     private fun servers(git: GitClient): Map<Remote, String?> {
         val aliases = HashMap<String, String>()
-        return parseRemotes(git.remoteUrls()).associateWith { r -> remoteHost(r.url)?.let { at -> resolvedHost(at) { alias -> aliases.getOrPut(alias) { sshHostname(git.root, alias) } } } }
+        return parseRemotes(git.remoteUrls()).associateWith { r -> remoteHost(r.url)?.let { at -> resolvedHost(at) { alias -> aliases.getOrPut(alias) { sshHost(git.sshHostname(alias)) } } } }
     }
 
     /**
@@ -457,7 +457,7 @@ object ReviewHosts {
             Website(remote.name, server, place(server, remotePath(remote.url), kind)!!, kind?.name, kind?.unit ?: ReviewUnit.PR)
         }.sortedBy { it.server }
         if (all.size < 2) return null
-        return Websites(all, all.firstOrNull { it.server == own } ?: all.first(), answered = WebsiteChoice(git).remote().let { it != null && on.keys.any { r -> r.name == it } })
+        return Websites(all, all.firstOrNull { it.server == own } ?: all.first(), answered = WebsiteChoice(git).remote().let { it != null && on.any { (r, server) -> r.name == it && server != null } })
     }
 
     /** [connected]'s pick; for a [list], with the websites to choose from, and none made while you are still to say which. */
@@ -523,31 +523,10 @@ object ReviewHosts {
         val website = UnsupportedWebsites.nameOf(server)
         return ServerRuns(server, kinds.filter { it.tokens != null }.map { KindName(it.name, it.serverName) }, kind?.name, kind?.tokens?.on(server), other = kind == null && (website != null || serverKinds.of(server) == ServerKinds.OTHER), website, why)
     }
-
-    /** What ssh connects to for [alias]: an `~/.ssh/config` Host alias (`github-personal`) names its real HostName. */
-    private fun sshHostname(root: Path, alias: String): String =
-        runCatching { parseSshHostname(runCli(root, "ssh", "-G", alias, timeoutMs = 10_000)) }.getOrNull()?.let(::sshHost) ?: alias
 }
 
 /** The failure of a call that needs a host none was picked for: [why] when the pick said one (an old `gh`), else sign in. */
 fun noHost(why: String?) = CliException(why ?: "Sign in to this repository's host", unsent = true)
-
-/** A remote's host [name], and whether it is reached over SSH (so it may be an `~/.ssh/config` alias). */
-data class RemoteHost(val name: String, val ssh: Boolean)
-
-/**
- * The host in a remote URL as written: `https://`, `ssh://` and scp-like `git@host:owner/repo`; null for a local path
- * or `file://`. Its case is kept, as ssh matches an alias's `Host` line case-sensitively (measured: `GitHub-Work`
- * resolved, `github-work` didn't); [resolvedHost] lowercases.
- */
-fun remoteHost(url: String): RemoteHost? {
-    // file:///path has no host to match; a scp-like URL is `host:path` with no slash after the colon (`C:/` and `C:\` are paths)
-    Regex("^([a-z+]+)://(?:[^@/]*@)?([^/:]+)").find(url)?.let { return RemoteHost(it.groupValues[2], it.groupValues[1].contains("ssh")) }
-    return Regex("^(?:[^@/]+@)?([^/:]+):(?![/\\\\])").find(url)?.let { RemoteHost(it.groupValues[1], true) }
-}
-
-/** The host [remote] reaches, an SSH alias resolved by [ssh] as written, then in lower case, as gh reads one (`GitHub.com` is github.com). */
-fun resolvedHost(remote: RemoteHost, ssh: (String) -> String): String = (if (remote.ssh) ssh(remote.name) else remote.name).lowercase()
 
 /**
  * The repository a list of [repository]'s PRs keeps in its targets: null when it is [originUrl]'s own (any case, a
@@ -570,7 +549,3 @@ fun withPath(url: String, path: String): String? {
 
 /** The host an SSH HostName serves: a kind's own name for SSH over port 443 is its server ([HostKind.sshNames]). */
 fun sshHost(hostname: String): String = ReviewHosts.kinds.firstNotNullOfOrNull { it.sshNames[hostname] } ?: hostname
-
-/** The `hostname` line of `ssh -G` output. */
-fun parseSshHostname(output: String): String? =
-    output.lineSequence().firstOrNull { it.startsWith("hostname ") }?.removePrefix("hostname ")?.trim()?.ifEmpty { null }
