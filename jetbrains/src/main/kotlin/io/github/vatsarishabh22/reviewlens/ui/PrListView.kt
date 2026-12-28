@@ -29,8 +29,10 @@ import javax.swing.event.DocumentEvent
  */
 class PrListView(
     private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Unit,
-    /** The sign-in card, when Review Lens can sign in to origin's server itself. */
+    /** The sign-in card, when Review Lens can sign in to origin's server itself; in the setup page before a first account. */
     private val signInCard: SignInCard,
+    /** The project's name, in the setup page's title. */
+    project: String,
 ) : JPanel(BorderLayout()) {
 
     /** What the last listing's host calls a review: the list's words follow it. */
@@ -55,6 +57,13 @@ class PrListView(
         foreground = ReviewColors.muted; border = JBUI.Borders.empty(8, 12, 0, 12); isVisible = false
     }
 
+    private val page: SetupPage
+    /** "Review a branch instead": the branches show under the setup page. */
+    private var branches = false
+    private val bar = JPanel(BorderLayout(JBUI.scale(4), 0))
+    /** What stands above the rows: fixed over a list, scrolling with the taller setup page. */
+    private val head: JComponent
+
     init {
         // IntelliJ's own toolbar button (hover highlight, tooltip): a bare icon was easy to miss
         val action = object : DumbAwareAction("Refresh", "List the pull requests again", AllIcons.Actions.Refresh) {
@@ -64,16 +73,16 @@ class PrListView(
         }
         refresh = ActionButton(action, action.templatePresentation.clone(), ActionPlaces.TOOLWINDOW_CONTENT, ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE)
             .apply { cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) }
-        val bar = JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
-            border = JBUI.Borders.empty(6, 10, 6, 6)
-            add(search); add(refresh, BorderLayout.EAST)
-        }
-        add(stack(notice, signInCard, bar, fallbackNote), BorderLayout.NORTH)
+        page = SetupPage(project, signInCard, refresh) { branches = !branches; lay() }
+        bar.border = JBUI.Borders.empty(6, 10, 6, 6)
+        bar.add(search)
+        head = stack(notice, page, bar, fallbackNote)
+        add(head, BorderLayout.NORTH)
         add(ScrollPaneFactory.createScrollPane(rows, true).apply { horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER })
         search.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = rebuild()
         })
-        showEmpty()
+        lay()
     }
 
     /** The list's words follow [unit]: the search box, Refresh's tooltip, the empty line. */
@@ -84,14 +93,14 @@ class PrListView(
     fun loading(unit: ReviewUnit) {
         named(unit)
         all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; note(null)
-        empty.text = "Loading ${unit.noun}s…"; showEmpty()
+        empty.text = "Loading ${unit.noun}s…"; page.leaveIfDone(); lay()
     }
 
     fun failed(unit: ReviewUnit) {
         named(unit)
         all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false
         note(null); signInCard.offer(null, null, unit) // an old offer never sits above a list that failed outright
-        empty.text = "Couldn't list ${unit.noun}s"; showEmpty()
+        empty.text = "Couldn't list ${unit.noun}s"; page.leaveIfDone(); lay()
     }
 
     /** [progress] per target key, for PRs this reviewer started before (the "Resume" pill). */
@@ -103,11 +112,12 @@ class PrListView(
         val login = listing.inUse?.login
         val others = if (login == null) emptyList() else listing.held.map { it.login }.filterNot { it.equals(login, ignoreCase = true) }
         signInCard.offer(listing.signIn, login.takeIf { listing.signedOut == null }, listing.unit, listing.repository, others, listing.signedOut)
-        // the card says why branches stand in; a reason it doesn't carry (an old gh) still shows
-        fallbackNote.isVisible = listing.branchesOnly && listing.question?.beforeList != true && (listing.signIn == null || listing.why != null)
+        page.show(listing)
+        // the card says why branches stand in; a reason it doesn't carry (an old gh) still shows, on the setup page itself
+        fallbackNote.isVisible = !page.settingUp && listing.branchesOnly && listing.question?.beforeList != true && (listing.signIn == null || listing.why != null)
         fallbackNote.text = "${listing.why ?: "Couldn't get ${unit.noun}s from ${listing.hostName}"} · showing branches"
         empty.text = if (listing.branchesOnly) "No branches to review" else "No open ${unit.noun}s"
-        rebuild()
+        lay()
     }
 
     /** [said] above the card ([Listing.notice]), or nothing (null), as each load starts. */
@@ -134,13 +144,20 @@ class PrListView(
     /** Whether the list counts [t]'s own files, not the host's: a PR still built on its parent's head. */
     fun stacked(t: ListedTarget) = t.pr?.number?.let { it in stackKeys } == true
 
-    private fun showEmpty() {
-        rows.removeAll(); rows.add(empty); rows.revalidate(); rows.repaint()
+    /** Puts [head] where the setup page or the list wants it, and the rows under it. */
+    private fun lay() {
+        bar.isVisible = !page.settingUp || branches
+        if (page.settingUp != (head.parent === rows)) { if (page.settingUp) rows.add(head, 0) else add(head, BorderLayout.NORTH) }
+        if (!page.settingUp && refresh.parent !== bar) bar.add(refresh, BorderLayout.EAST) // the page had it by its title
+        revalidate(); repaint() // the rows' own ends at their scroll pane
+        rebuild()
     }
 
     private fun rebuild() {
         scrolled = scrolled + rows.components.filterIsInstance<StackCard>().mapNotNull { c -> c.scrolled?.let { c.bottom to it } }
-        rows.removeAll()
+        rows.components.filter { it !== head }.forEach(rows::remove)
+        if (page.settingUp && !branches) { rows.revalidate(); rows.repaint(); return }
+        val above = rows.componentCount
         listSections(all, stacks, search.text).forEach { section ->
             rows.add(row(sectionLabel(section.title)).apply { border = JBUI.Borders.empty(10, 12, 4, 12) })
             section.stacks.forEach { stack ->
@@ -148,7 +165,8 @@ class PrListView(
             }
             section.rows.forEach { rows.add(PrRow(it, progress[it.target.key], ownFiles(it), onPick)) }
         }
-        if (rows.componentCount == 0) showEmpty() else { rows.revalidate(); rows.repaint() }
+        if (rows.componentCount == above) rows.add(empty)
+        rows.revalidate(); rows.repaint()
     }
 }
 

@@ -1398,9 +1398,61 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test the card names the account the row would, one gh stood in for too`() {
         fun host() = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ReviewHost::class.java)) { _, m, _ -> when (m.name) { "openPullRequests" -> throw CliException("Bad credentials", refused = true); "getServer" -> "github.com"; "getRepository" -> "me/shop"; "getName" -> "GitHub"; else -> null } } as ReviewHost
         val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, {}, { _, _ -> }, signIn = { null }, onFailed = { _, _ -> })
-        val list = io.github.vatsarishabh22.reviewlens.ui.PrListView({}, {}, card)
+        val list = io.github.vatsarishabh22.reviewlens.ui.PrListView({}, {}, card, "shop")
         list.show(io.github.vatsarishabh22.reviewlens.services.ReviewTargets(git, { Pick(host(), cli = "gh", standsIn = "octo", signIn = "github.com") }, { _, _, _ -> }, { _, _, _ -> emptyList() }).list(), emptyMap())
         assertEquals(listOf("Sign in again as octo"), com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JButton::class.java).map { it.text })
+    }
+
+    fun `test a first sign-in is a page of steps, the branches a click away, that goes with the approval, then the list`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        var signedIn = false; val answer = java.util.concurrent.CountDownLatch(1); val after = java.util.concurrent.CopyOnWriteArrayList<List<String>>(); var words = { emptyList<String>() }
+        ReviewHosts.kinds = listOf(object : HostKind by kind {
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) =
+                if (signedIn) { javax.swing.SwingUtilities.invokeAndWait { after += words() }; kind.connect(git, server, remotes, list, remembered, via) } else Pick(null, why = "Update gh", signIn = server)
+        })
+        val fake = object : SignIn {
+            override val hostName = "GitHub"; override val scope = "repo read:org"; override val picksAccount = true
+            override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
+            override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd { answer.await(); return SignInEnd.Stopped }
+        }
+        sh("update-ref", "refs/remotes/origin/feat/x", "HEAD")
+        val panel = panel { fake }; com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        fun shown(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) shown(it) else emptyList() }
+        words = { shown(list).mapNotNull { when (it) { is com.intellij.ui.SearchTextField -> "(search)"; is com.intellij.openapi.actionSystem.impl.ActionButton -> "(refresh)"; is javax.swing.text.JTextComponent -> it.text; is javax.swing.JLabel -> it.text; is javax.swing.AbstractButton -> "[${it.text}]"; else -> null }?.ifEmpty { null } } }
+        fun click(text: String) = shown(list).filterIsInstance<javax.swing.AbstractButton>().single { it.text == text }.doClick()
+        fun relist() { var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again }); pump(300) }
+        val top = listOf("Set up reviews for ${project.name}", "(refresh)", "You do this once for this project.", "Update gh.", "Where is the code?", "acme/shop", "on GitHub", "Who are you on GitHub?")
+        val end = listOf("Start reviewing", "Pull requests waiting for you show here.", "No account?", "[Review a branch instead]")
+        val offer = listOf("Sign in to GitHub to see pull requests", "Review Lens lists the PRs waiting on you and posts your review as you, and syncs Viewed.", "[Sign in with GitHub]")
+        try {
+            assertEquals("the page alone, no line above it", "${top + offer + end} null", "${words()} ${line(panel)}")
+            click("Review a branch instead"); val open = words(); relist(); val still = words(); click("Review a branch instead")
+            assertEquals("the branches under it, a list read again changing nothing", "[(search), BRANCHES, feat/x] true", "${open.drop(15)} ${open.take(15) == top + offer + end && open == still}")
+            assertEquals("closed again", top + offer + end, words())
+            click("Sign in with GitHub"); pump(500); relist(); val code = words()
+            assertEquals("the code is the same step, a list read meanwhile leaving it", listOf(true, true, true), listOf(code.take(8) == top, "AB12-CD34" in code, code.takeLast(4) == end))
+            fun lay(c: java.awt.Container) { c.doLayout(); c.components.filterIsInstance<java.awt.Container>().forEach(::lay) }
+            val card = field(list, "signInCard") as io.github.vatsarishabh22.reviewlens.ui.SignInCard
+            repeat(2) { card.setSize(280, 400); com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JComponent::class.java).forEach { it.invalidate() }; lay(card) }
+            val cut = shown(card).filterIsInstance<javax.swing.JButton>().map { b -> "${b.text} ${javax.swing.SwingUtilities.convertRectangle(b.parent, b.bounds, card).let { it.x + minOf(b.width, b.preferredSize.width) <= 280 - 12 && b.width >= b.preferredSize.width }}" }
+            assertEquals("no button is cut in a narrow page", listOf("Copy true", "Open example.test/device true", "Cancel true"), cut)
+            // a load that failed says nothing of the next one
+            val kinds = ReviewHosts.kinds; panel.javaClass.getDeclaredField("readBefore").apply { isAccessible = true }.set(panel, true)
+            ReviewHosts.kinds = listOf(object : HostKind by kind { override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick = throw IllegalStateException("git broke") })
+            var failed = false; panel.whenListed { failed = !it }; assertTrue(waitUntil { failed }); val broke = words(); ReviewHosts.kinds = kinds; relist()
+            assertEquals("[Couldn't list pull requests] true", "${broke.filter { "list" in it }} ${words().containsAll(top)}")
+            // approved while a list read signed out is on its way: what the card's own end does, looked at before anything is stored or read
+            val loads = field(panel, "waiting") as io.github.vatsarishabh22.reviewlens.ui.Waiters; val old = field(panel, "listing") as io.github.vatsarishabh22.reviewlens.services.Listing; loads.add {}
+            signedIn = true; card.offer(null, null, ReviewUnit.PR)
+            @Suppress("UNCHECKED_CAST") (field(card, "onSignedIn") as (String, String, String) -> Unit)("github.com", "me", "Signed in to GitHub as me"); after += words()
+            // it lands, those waiting for it (the list after the sign-in, if stored by now) hearing after
+            @Suppress("UNCHECKED_CAST") val queue = field(loads, "waiting") as MutableList<(Boolean) -> Unit>; val queued = queue.toList(); queue.clear()
+            panel.whenListed(old) { after += words(); queued.forEach { it(true) } }
+            assertTrue(waitUntil { line(panel) != null }); pump(300)
+            assertEquals("no step is left empty while the list is read, nor a sign-in offered again", List(3) { setOf("(search)", "(refresh)", "Loading pull requests…") }, after.take(3).map { it.toSet() })
+            assertEquals("Repository: acme/shop on GitHub", line(panel)); assertEquals(setOf("(search)", "(refresh)", "No open pull requests"), words().toSet())
+        } finally { answer.countDown() }
     }
 
     fun `test a sign-in approved after its window closed brings its signed-out repository back too`() {

@@ -43,10 +43,10 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         { ReviewService.signOutWaits(project)?.let(::waitLine) },
         connects = { server -> signIn(server)?.hostName?.takeUnless { service.isActive } }, onConnect = ::connectNew) { service.lost != null }
     private val listCard = SignInCard({ project.isDisposed }, ::signedIn, { use(it, null) }, ::storedAs, heard = { s, l -> signInChanged(s, l, git) },
-        onBack = { login, code -> use(login, null) { read -> sayNotice(read); code() } }, onFailed = { t, w -> signInFailed(project, t, w) })
+        onBack = { login, code -> use(login, null) { read -> sayNotice(read); code() } }, signIn = signIn, onFailed = { t, w -> signInFailed(project, t, w) })
     /** The first open's question (spec/gitlab.md, Signing in, step 7), above the list and a pull request's page alike. */
     private val asks: SignInCard = SignInCard({ project.isDisposed }, { s, l, t -> signedIn(s, l, t, answers = l.equals(listing?.question?.takeUnless { it.beforeList }?.git?.login, ignoreCase = true)) }, ::answer, ::storedAs, heard = { s, l -> signInChanged(s, l, git) }, onFailed = { t, w -> signInFailed(project, t, w) }, onConnect = ::connectNew)
-    private val list = PrListView(::openDetail, ::loadList, listCard)
+    private val list = PrListView(::openDetail, ::loadList, listCard, project.name)
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
     /** A review that couldn't be opened: why, and Exit ([unopenedCard]). */
@@ -70,6 +70,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Waiting on the listing in flight; once it is in, they wait on its host counts ([counted]), and a new load may start. */
     private val waiting = Waiters()
     private var counted = Waiters()
+    /** Whether the list on its way was asked for before a sign-in since: the one it offers is done, and it is read again. */
+    private var readBefore = false
 
     init {
         cards.add(list, LIST); cards.add(detail, DETAIL); cards.add(files, FILES); cards.add(unopened, UNOPENED)
@@ -235,10 +237,12 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun signedIn(server: String, login: String, title: String, answers: Boolean) {
         // what the load found, never what the click assumed: a Finish may have ended the review while it waited
         val git = gitHere()
+        readBefore = waiting.busy
+        if (listing?.settingUp == true) list.loading(unit()) // the page's last step is the list
         background(project, "Signing in to $server", {
             signInChanged(server, login, git) { p, lost, waited, left -> if (p == project) notify(project, title, signedInLine(ReviewService.of(p).isActive, lost, waited, left)) }
         },
-            current = { true }, failed = { askAgain() }) { (reviews, left) ->
+            current = { true }, failed = { askAgain(); if (listing?.signIn != null && !service.isActive) listAgain() }) { (reviews, left) ->
             if (project in reviews) return@background
             cards.isVisible = true // the question went with its sign-in
             notify(project, title, signedInLine(reviewing = false, lost = false, waited = 0, left))
@@ -303,7 +307,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             val source = ReviewTargets(git)
             val listing = listed ?: source.list()
             Triple(git, listing, listing.targets.mapNotNull { t -> source.progress(t)?.let { t.target.key to it } }.toMap())
-        }, current = { true }, failed = { if (service.active == null) { askAgain(); says(null) }; list.failed(unit()); waiting.settle(false) }) { (git, listing, progress) ->
+        }, current = { true }, failed = { readBefore = false; if (service.active == null) { askAgain(); says(null) }; list.failed(unit()); waiting.settle(false) }) { (git, listing, progress) ->
             this.git = git
             this.progress = progress
             // a pull request's page never stays under another repository's name (a pick, an account that sees another)
@@ -316,7 +320,9 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             val counts = Waiters().also { counted = it }
             try {
                 list.show(listing, progress); if (service.active == null) sayNotice(listing)
-                if (service.active == null) { says(listing.place); accountRow.show(listing.row); question(listing); sayHandover(listing.inUse) }
+                if (readBefore && listing.signIn != null) { listCard.offer(null, null, unit()); list.loading(unit()) }
+                readBefore = false
+                if (service.active == null) { says(listing.place.takeUnless { listing.settingUp }); accountRow.show(listing.row); question(listing); sayHandover(listing.inUse) }
                 show(card) // the header's words follow the host just picked
                 fillStackCounts(git, listing)
                 waiting.settle(true)
@@ -384,7 +390,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun show(card: String) {
         this.card = card
         (cards.layout as CardLayout).show(cards, card)
-        toolWindow.stripeTitle = if (connecting) "Connect a new account" else when (card) { LIST -> "${unit().heading}s"; DETAIL -> detail.heading; else -> "Review" }
+        toolWindow.stripeTitle = if (connecting) "Connect a new account" else when (card) { LIST -> if (listing?.settingUp == true) "Review" else "${unit().heading}s"; DETAIL -> detail.heading; else -> "Review" }
     }
 
     override fun dispose() = Unit

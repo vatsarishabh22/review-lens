@@ -71,7 +71,7 @@ Self-managed GitLab works the same way: the host is whatever `origin` points at.
 
 ## Setting up a project
 
-The rule for remotes on one host and the line afterwards are built, the rest isn't yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
+The rule for remotes on one host, the line afterwards and the page for a first sign-in on a public server are built, the rest isn't yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
 reviews for <project>", that asks in this order and skips what is already known: **Where is the code? Who are you there?
 Which repository is it?** (only when the project has no remote) and then the list. No text says "remote" or "origin".
 Afterwards the list has one line on top, "Repository: <repository> on <host>", plain text; it is a menu only when there is
@@ -79,8 +79,10 @@ something to choose (two hosts, or a fork), greyed during a review. In a fork th
 [Forks](README.md#forks) switch. `<host>` is the provider's name on its public server ("GitLab"), else the server with the
 provider ("git.acme.com (GitLab)"), else, when nobody holds an account there and none answered, the server alone, its
 badge a "?". While branches stand in for the list it is the project's own repository, as they are. In a review it is the review's own repository and server, whatever the project uses now. No line without a
-remote that names a repository on a server. The page also takes the place of the sign-in card above the branches ([Signing in](#signing-in)):
-the card is its second step, and "Review a branch instead" shows the branches.
+remote that names a repository on a server. The page also takes the place of the sign-in card above the branches ([Signing in](#signing-in)) while
+this project was never reviewed with an account: the card is its second step, from the offer to how the sign-in ended,
+and "Review a branch instead" shows or hides the branches under it. A reason for having no account that you can act on
+("Update gh …") is said under the title. An account signed out, ended or to be chosen keeps its own card above the branches.
 
 - **One remote**, whatever its name: it is the project's. **Several on one host**: `origin`, else of
   those whose URL names a repository on a server (a backup on a disk is passed over) `upstream`, else the first by name. Until the question for two hosts is built, the same rule picks there.

@@ -49,6 +49,12 @@ data class Listing(
      */
     val row: InUse? get() = inUse.takeIf { signIn == null && host != null && question == null }
 
+    /**
+     * Whether the panel is still the setup page (spec/gitlab.md, Setting up a project): a sign-in is offered and no account
+     * was ever this repository's. One signed out, ended or to be chosen has its own card.
+     */
+    val settingUp: Boolean get() = signIn != null && place != null && inUse == null && signedOut == null && question == null
+
     /** Whether this list knows [login] works here: listed as it (true), or its card shows (false); null when it can't say. */
     fun worksAs(login: String): Boolean? = if (signIn != null && inUse?.login.equals(login, ignoreCase = true)) false else true.takeIf { row?.let { it.signedIn && it.login.equals(login, ignoreCase = true) } == true }
 

@@ -160,8 +160,8 @@ class SignInCard(
         if (login != null) return show(card(bold("$login is signed out"),
             fine("You review ${repository ?: "this repository"} as $login. Sign in again to see its ${unit.noun}s."),
             vgap(5), buttons(primary("Sign in again as $login") { begin() }, *use)), below)
-        val why = "This repository's origin is on $server. Signed in, Review Lens lists the ${unit.short}s waiting on you and posts your review as you${if (unit.viewedOnHost) ", and syncs Viewed" else ""}."
-        show(card(bold("Sign in to $hostName to see ${unit.noun}s"), fine(why), vgap(8), row(primary("Sign in with $hostName") { begin() })), below)
+        val why = "Review Lens lists the ${unit.short}s waiting on you and posts your review as you${if (unit.viewedOnHost) ", and syncs Viewed" else ""}."
+        show(card(bold("Sign in to $hostName to see ${unit.noun}s"), fine(why), vgap(8), row(primary("Sign in with $hostName") { begin() })))
     }
 
     private fun begin() {
@@ -174,7 +174,7 @@ class SignInCard(
         run = SignInRun(flow, gone, object : SignInRun.Screen {
             override fun code(code: DeviceCode) = showCode(flow, code)
             override fun signedIn(login: String, shown: Boolean) = if (shown) signedIn(login) else onSignedIn(at, login, title(flow.hostName, login, asked)) // never a card over the newer one on screen
-            override fun ended(title: String, why: String, again: String) = show(card(bold(title), fine(why), vgap(8), row(primary(again) { begin() }, cancelButton())))
+            override fun ended(title: String, why: String, again: String) = show(card(bold(title), fine(why), vgap(5), buttons(primary(again) { begin() }, cancelButton())))
             override fun failed(title: String, text: String) = onFailed(title, text)
             override fun heard(login: String) = heard(at, login)
         }).also { it.begin() }
@@ -182,13 +182,14 @@ class SignInCard(
 
     private fun showCode(flow: SignIn, code: DeviceCode) {
         code.toClipboard()
-        val wait = line("The code is copied. It works for ${code.minutes} minutes.")
+        val wait = fine("The code is copied. It works for ${code.minutes} minutes.")
+        val spin = JBLabel(AnimatedIcon.Default()).apply { isVisible = false; verticalAlignment = SwingConstants.TOP }
         val open = primary("Open ${code.verificationUri.removePrefix("https://")}") {
             BrowserUtil.browse(code.verificationUri)
-            wait.icon = AnimatedIcon.Default(); wait.text = "Waiting for you to approve in the browser…"
+            spin.isVisible = true; wait.text = "Waiting for you to approve in the browser…"
         }
         val codeLine = JBLabel(code.userCode).apply { font = JBFont.create(Font(Font.MONOSPACED, Font.BOLD, 20)) }
-        show(card(bold("Enter this code on $hostName"), vgap(6), row(codeLine, copyButton(code)), vgap(8), row(open, cancelButton()), vgap(6), wait),
+        show(card(bold("Enter this code on $hostName"), vgap(3), buttons(codeLine, copyButton(code)), vgap(2), buttons(open, cancelButton()), vgap(3), JPanel(BorderLayout(JBUI.scale(4), 0)).apply { isOpaque = false; add(spin, BorderLayout.WEST); add(wait) }),
             below = asks(flow, unit))
     }
 
@@ -217,8 +218,10 @@ class SignInCard(
     private fun fine(text: String) = wrappingText(text, JBFont.small()).apply { foreground = ReviewColors.muted }
     private fun line(text: String) = JBLabel(text).apply { font = JBFont.small(); foreground = ReviewColors.muted }
     private fun card(vararg parts: JComponent) = stack(*parts).apply {
-        isOpaque = true; background = ReviewColors.review
-        border = JBUI.Borders.compound(RoundedLineBorder(ReviewColors.reviewLine, JBUI.scale(8)), JBUI.Borders.empty(10, 12))
+        // a step of the setup page asks for any account: plain, as nothing is wrong yet
+        val first = asked == null && question == null
+        isOpaque = true; background = if (first) ReviewColors.surface else ReviewColors.review
+        border = JBUI.Borders.compound(RoundedLineBorder(if (first) ReviewColors.line else ReviewColors.reviewLine, JBUI.scale(8)), JBUI.Borders.empty(10, 12))
     }
 
     private fun show(card: JComponent, below: String? = null) {
@@ -228,8 +231,8 @@ class SignInCard(
     }
 
     companion object {
-        /** Buttons side by side, the next line taking what the panel is too narrow for (prototype: .btns): two naming accounts often don't fit. */
-        internal fun buttons(vararg all: JButton) = JPanel(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
+        /** Buttons, or the code and its Copy, side by side, the next line taking what the panel is too narrow for (prototype: .btns): two naming accounts often don't fit. */
+        internal fun buttons(vararg all: JComponent) = JPanel(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
             isOpaque = false
             // the gaps are each button's own: the layout's would indent the first from the card's text
             all.forEach { b -> add(JPanel(BorderLayout()).apply { isOpaque = false; border = JBUI.Borders.empty(3, 0, 3, 8); add(b) }) }
