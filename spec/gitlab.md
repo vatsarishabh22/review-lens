@@ -24,10 +24,9 @@ flowchart LR
 
 What git already knows comes first; the host is asked only when git can't say.
 
-1. Read `origin`'s URL and take its host, an SSH alias resolved to its `HostName` (as for GitHub). No remote: the
-   panel says the project isn't on GitHub or GitLab yet, with one button, **Link a repository…**, that opens the IDE's
-   own Manage Remotes (`Git.Configure.Remotes`); the panel picks up the new remote by itself. Not a Git repository: it
-   says so, with no button (a repository made now has nothing to review).
+1. Read `origin`'s URL and take its host, an SSH alias resolved to its `HostName` (as for GitHub). No remote, or remotes
+   on two hosts: [Setting up a project](#setting-up-a-project) asks. Not a Git repository: the panel says so, with no
+   button (a repository made now has nothing to review).
 2. **Over SSH, the greeting names both the host's kind and the account git connects as** (whose key it is, not what it may do): `ssh -T git@<host or alias>`, the same key
    git connects with. GitHub answers `Hi <login>! You've successfully authenticated, but GitHub does not provide shell
    access.` (measured: an SSH alias and plain `github.com` greeted two different accounts, one per key); GitLab answers
@@ -45,7 +44,7 @@ What git already knows comes first; the host is asked only when git can't say.
    `message` or a `version` is GitLab (gitlab.com: **401** `{"message":"401 Unauthorized"}` in 0.56 s, measured;
    github.com: 404 plain text); `GET https://<host>/api/v3/meta` answering with an `X-GitHub-Request-Id` header is
    GitHub Enterprise (api.github.com/meta carries it, measured; an Enterprise server's answer is from GitHub's docs).
-   No answer within 5 s, or any other answer: the token card asks which the server runs. You can change the kind there.
+   No answer within 5 s, or any other answer: the setup page asks which the server runs, and "Not GitLab?" there changes it.
    Until the sign-in ships, `glab` stands in: a server other than these two is GitLab when `glab config get token --host
    <server>` gives a token (0.58 to 1.7 s, measured, a signed-in company server's included, tried on a throwaway
    config; an unknown server answers empty, also with `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN` or `OAUTH_TOKEN` set), its answer kept for the session (a `glab` sign-in to
@@ -69,6 +68,36 @@ A fork lists its parent's merge requests as in the README's [Forks](README.md#fo
 merge requests until the fork switch comes to GitLab.
 
 Self-managed GitLab works the same way: the host is whatever `origin` points at.
+
+## Setting up a project
+
+Not built yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
+reviews for <project>", that asks in this order and skips what is already known: **Where is the code? Who are you there?
+Which repository is it?** (only when the project has no remote) and then the list. No text says "remote" or "origin".
+Afterwards the list has one line on top, "Repository: <repository> on <host>", plain text; it is a menu only when there is
+something to choose (two hosts, or a fork), greyed during a review. In a fork it takes the place of the header line of
+README's [Forks](README.md#forks), with that line's menu as it is. The page also takes the place of the sign-in card above the branches ([Signing in](#signing-in)):
+the card is its second step, and "Review a branch instead" shows the branches.
+
+- **One remote**, whatever its name: it is the project's. **Several on one host**: `origin`, else the first by name.
+- **Remotes on GitHub and on GitLab**: asked once, "Which one do you review on?", remembered for this checkout,
+  changeable in the line's menu. Every read, fetch and account then follows that remote, not the name `origin`.
+- **A company's server**: its kind as in step 4 of [Picking the host](#picking-the-host), then a pasted token. A button opens the server's own
+  token page. The token is kept in the IDE's password store, never in the project.
+- **A host that is neither**: says it isn't supported yet, lists the branches, and offers "Request <host>": a new issue
+  on Review Lens's own GitHub page, opened in the browser with the website's name filled in and nothing of the project;
+  you submit it there. A company server's name is never put in it.
+- **No remote**: you pick the website, sign in, then pick one of your repositories there; one with the project's folder
+  name comes selected. "Connect" adds it as `origin` and uploads nothing. "Paste an address" takes any other.
+  A repository that holds other code (it isn't empty and shares no commit with the project) is not connected, and the page says why.
+- **Not on any website yet**: "Create on <host>" opens the host's own page for a new repository, as only that page asks
+  everything the host supports. GitHub's takes `name` and `visibility` from the address (GitHub's docs); GitLab's form
+  reads no name there (its source, not tried signed in). The card says to leave the README box off, which GitLab ticks by
+  default (its source): a repository with a README refuses the first push, and a pull then ends in "refusing to merge
+  unrelated histories" (measured on local repositories). Back in the panel, "I created it" lists your repositories again and offers the new one; none found names the
+  account signed in here; one that has files already offers another. A name that exists is refused by the host's page.
+- **Connected and empty**: "Upload your code" opens the IDE's own Push on the project's main branch, as an empty GitLab
+  project takes its first branch as the default. git uses its own sign-in there: Review Lens's token never goes to git.
 
 ## Signing in
 
