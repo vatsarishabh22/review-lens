@@ -165,7 +165,7 @@ class PrDetailView(private val project: Project, private val onBack: () -> Unit,
         content.add(row(Pill(target.target.head.removePrefix("${GitClient.REMOTE}/"), ReviewColors.chip, ReviewColors.text, mono = true),
             mutedLabel("into"), Pill(base, ReviewColors.chip, ReviewColors.text, mono = true), onTop, gap = 6))
         content.add(stackSlot)
-        pr?.body?.let(::markdownHtml)?.let { content.add(vgap(10)); content.add(PrDescription(it)) }
+        pr?.let { markdownHtml(it.body, it.files) }?.let { content.add(vgap(10)); content.add(PrDescription(it)) }
         if (pr != null) {
             content.add(vgap(10))
             content.add(statsSlot)

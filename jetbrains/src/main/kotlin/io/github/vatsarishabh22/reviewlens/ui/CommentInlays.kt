@@ -390,7 +390,7 @@ class CommentInlays(private val project: Project) : Disposable {
             }
             val tail = when {
                 open != null && open.posted == null -> boxPanel(open, "Reply").apply { border = JBUI.Borders.customLineTop(ReviewColors.line) }
-                thread.state == ThreadState.OPEN -> replyBar { open(editor, line, null, thread) }
+                !thread.resolved -> replyBar { open(editor, line, null, thread) }
                 else -> null
             }
             stack(stack(head, vgap(2), postedBody(editor, thread, line, thread.comments[0], open, JBUI.scale(24)), *listOfNotNull(confirmRow(thread, thread.comments[0])).toTypedArray())
@@ -416,23 +416,22 @@ class CommentInlays(private val project: Project) : Disposable {
 
     /** A comment's text, or the box editing it. */
     private fun postedBody(editor: Editor, thread: ReviewThread, line: Int, comment: ThreadComment, open: Box?, inset: Int): JComponent =
-        if (open?.posted?.id == comment.id) boxPanel(open, "Save") else commentBody(editor, comment.body, thread.startLine, line, inset)
+        if (open?.posted?.id == comment.id) boxPanel(open, "Save") else commentBody(editor, comment.body, thread.startLine, line, inset, thread.files)
 
     /**
-     * A comment's body: its text, and each suggestion as the lines it covers ([startLine]..[line] of this file) removed and
+     * A comment's body: its text, and each suggestion as the lines it covers ([startLine]..[line] of this file, or those its header says) removed and
      * the suggested ones added. [plain] for your drafts, written as plain text.
      */
-    private fun commentBody(editor: Editor, body: String, startLine: Int?, line: Int, inset: Int, plain: Boolean = false): JComponent {
-        fun prose(text: String): JComponent = if (plain) text(text).apply { foreground = ReviewColors.editorText } else markdown(text, inset)
+    private fun commentBody(editor: Editor, body: String, startLine: Int?, line: Int, inset: Int, files: String? = null, plain: Boolean = false): JComponent {
+        fun prose(text: String): JComponent = if (plain) text(text).apply { foreground = ReviewColors.editorText } else markdown(text, inset, files)
         val parts = bodyParts(body)
         if (parts.none { it is BodyPart.Suggestion }) return prose(body)
         val document = editor.document
-        val old = ((startLine ?: line)..line).filter { it in 1..document.lineCount }
-            .map { document.getText(TextRange(document.getLineStartOffset(it - 1), document.getLineEndOffset(it - 1))) }
+        fun old(lines: IntRange) = lines.filter { it in 1..document.lineCount }.map { document.getText(TextRange(document.getLineStartOffset(it - 1), document.getLineEndOffset(it - 1))) }
         return stack(*parts.flatMapIndexed { i, part ->
             val shown = when (part) {
                 is BodyPart.Text -> prose(part.markdown)
-                is BodyPart.Suggestion -> suggestion(editor, old, part.lines, span(startLine, line))
+                is BodyPart.Suggestion -> part.replaces(startLine, line).let { r -> suggestion(editor, old(r), part.lines, span(r.first.takeIf { it != r.last }, r.last)) }
             }
             if (i == 0) listOf(shown) else listOf(vgap(6), shown)
         }.toTypedArray())
@@ -682,24 +681,24 @@ class CommentInlays(private val project: Project) : Disposable {
         box?.saved = was.saved
     }
 
-    /** A comment body as GitHub renders it (markdown, links open in the browser), sized to the card's width less [inset]. */
-    private fun markdown(body: String, inset: Int) = JEditorPane().apply {
+    /** A comment body as GitHub renders it (markdown, links open in the browser), sized to the card's width less [inset]; its attached files are under [files]. */
+    private fun markdown(body: String, inset: Int, files: String?) = JEditorPane().apply {
         putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
         font = JBFont.label(); foreground = ReviewColors.editorText
         isEditable = false; isOpaque = false; isFocusable = false; border = null
         addHyperlinkListener(BrowserHyperlinkListener.INSTANCE)
-        editorKit = markdownKit(); text = markdownHtml(body).orEmpty()
+        editorKit = markdownKit(); text = markdownHtml(body, files).orEmpty()
         setSize(WIDTH - inset, Short.MAX_VALUE.toInt())
     }
 
-    /** Above line 1: the threads on this file the version shown can't place (outdated, on removed lines, or on a newer push). */
+    /** Above line 1: the threads on this file the version shown can't place (on another push, on removed lines or on the whole file). */
     private fun outdatedStrip(count: Int): JComponent {
         val threads = if (count == 1) "1 thread on this file isn't" else "$count threads on this file aren't"
         val show = ActionLink("Show in Comments") {
             val window = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID) ?: return@ActionLink
             window.activate { UIUtil.findComponentOfType(window.component, ChangedFilesView::class.java)?.showComments() }
         }.apply { font = JBFont.small() }
-        val strip = row(JBLabel("$threads on this version: written on an older push or on removed lines.", AllIcons.General.Balloon, JBLabel.LEFT)
+        val strip = row(JBLabel("$threads on a line of this version.", AllIcons.General.Balloon, JBLabel.LEFT)
             .apply { foreground = ReviewColors.muted; font = JBFont.small() }, show).apply {
             border = JBUI.Borders.empty(4, 10)
             isOpaque = true; background = ReviewColors.surface

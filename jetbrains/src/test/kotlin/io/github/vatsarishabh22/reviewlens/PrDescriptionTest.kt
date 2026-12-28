@@ -1,6 +1,7 @@
 package io.github.vatsarishabh22.reviewlens
 
 import io.github.vatsarishabh22.reviewlens.ui.*
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -21,6 +22,13 @@ class PrDescriptionTest {
         val html = markdownHtml("<!-- describe your change -->\nSee ![the new bar](https://github.com/user-attachments/assets/x.png) and ![](https://x/y.png)")!!
         assertFalse(html, "describe your change" in html || "<img" in html)
         assertTrue(html, "the new bar" in html)
+    }
+
+    @Test
+    fun `an attached file links to where its host keeps it, and every other link stays`() {
+        fun links(files: String?) = Regex("href=\"([^\"]*)\"").findAll(markdownHtml("[a](/uploads/h1/trace.txt) [b](https://x.io/uploads/h1/b) [c](/docs/uploads/c)", files)!!).map { it.groupValues[1] }.toList()
+        assertEquals(listOf("https://gitlab.com/-/project/7/uploads/h1/trace.txt", "https://x.io/uploads/h1/b", "/docs/uploads/c"), links("https://gitlab.com/-/project/7"))
+        assertEquals("GitHub's text is left alone", "/uploads/h1/trace.txt", links(null).first())
     }
 
     @Test

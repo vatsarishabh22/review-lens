@@ -4,6 +4,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.github.vatsarishabh22.reviewlens.core.*
+import java.net.URI
 
 // GitLab's wire: the GraphQL GitLabClient sends and how it reads GitLab's answers into the host-neutral types (spec/gitlab.md,
 // The flow). The list reads run alongside, as one with all of them took 4.8 to 6.4 s for 100 MRs and each alone about 3 s;
@@ -12,7 +13,7 @@ import io.github.vatsarishabh22.reviewlens.core.*
 private const val OPEN = "project(fullPath:\$p){mergeRequests(state:opened,first:100){nodes{iid"
 
 /** The open MRs. */
-internal const val MERGE_REQUESTS_QUERY = "query(\$p:ID!){currentUser{username} $OPEN title description updatedAt sourceBranch targetBranch diffHeadSha " +
+internal const val MERGE_REQUESTS_QUERY = "query(\$p:ID!){currentUser{username} $OPEN title description webUrl updatedAt sourceBranch targetBranch diffHeadSha " +
     "sourceProjectId targetProjectId author{username name}}}}}"
 
 /** Each MR's reviewers with their state: which wait on the viewer (the MRs' own read names who is asking). */
@@ -48,13 +49,64 @@ fun parseMergeRequests(list: JsonObject, commits: JsonObject?, counts: JsonObjec
             Person(login, author?.str("name")?.ifBlank { null } ?: login), mr.str("description").orEmpty(),
             size?.int("additions") ?: 0, size?.int("deletions") ?: 0, size?.int("fileCount") ?: 0, mr.str("updatedAt").orEmpty(),
             requested = waiting[iid] == true,
-            commits = ids[iid], fromFork = mr.get("sourceProjectId") != mr.get("targetProjectId"))
+            commits = ids[iid], fromFork = mr.get("sourceProjectId") != mr.get("targetProjectId"),
+            files = attachments(mr.str("webUrl"), mr.str("targetProjectId")))
     }
 }
 
 /** Each MR of a list read's [data], by iid, as [read] makes it; empty when the read failed. */
 private fun <T> byIid(data: JsonObject?, read: (JsonObject) -> T?): Map<Int, T> =
     data?.obj("project")?.obj("mergeRequests")?.nodes().orEmpty().mapNotNull { mr -> read(mr)?.let { v -> mr.str("iid")!!.toInt() to v } }.toMap()
+
+/** An MR's discussions, 100 a page; the viewer and the MR's latest push come with each. */
+internal const val DISCUSSIONS_QUERY = "query(\$p:ID!,\$n:String!,\$endCursor:String){currentUser{username} project(fullPath:\$p){id mergeRequest(iid:\$n){diffHeadSha " +
+    "discussions(first:100,after:\$endCursor){pageInfo{hasNextPage endCursor} nodes{id resolvable resolved resolvedBy{username} notes{nodes{id system url body author{username} " +
+    "userPermissions{adminNote resolveNote} position{oldPath newPath oldLine newLine diffRefs{headSha}}}}}}}}}"
+
+internal const val RESOLVE = "mutation(\$id:DiscussionID!,\$resolve:Boolean!){discussionToggleResolve(input:{id:\$id,resolve:\$resolve}){errors}}"
+internal const val EDIT_NOTE = "mutation(\$id:NoteID!,\$body:String!){updateNote(input:{id:\$id,body:\$body}){errors}}"
+internal const val DELETE_NOTE = "mutation(\$id:NoteID!){destroyNote(input:{id:\$id}){errors}}"
+
+private fun discussions(data: JsonObject) = data.obj("project")?.obj("mergeRequest")?.obj("discussions")
+
+/** The `pageInfo` of one [DISCUSSIONS_QUERY] answer. */
+internal fun discussionsPage(data: JsonObject): JsonObject? = discussions(data)?.obj("pageInfo")
+
+/**
+ * [DISCUSSIONS_QUERY]'s pages as threads: each discussion on the diff (its first note has a position). GitLab moves a
+ * thread's line with each push and leaves it on the older push once the line itself, or the file of one on the whole
+ * file, changed (measured), so one not on the MR's latest push is outdated (none is while GitLab still works that push
+ * out). One on a removed line has only its old line, one on the whole file or an image neither. Notes GitLab writes itself ("changed this line in version 3") are no comments. GraphQL has no first line of
+ * a thread on several lines, so it shows at its last.
+ */
+fun parseDiscussions(pages: List<JsonObject>): List<ReviewThread> = pages.flatMap { page ->
+    val me = page.obj("currentUser")?.str("username")
+    // an MR the viewer can't see answers null, not an error: read as "no threads", replies waiting on one would lose it
+    val list = discussions(page) ?: throw CliException("GitLab did not return this merge request")
+    val latest = page.obj("project")?.obj("mergeRequest")?.str("diffHeadSha")
+    list.nodes().mapNotNull { d ->
+        val notes = d.obj("notes")?.nodes().orEmpty().filter { it.get("system")?.asBoolean != true }
+        val first = notes.firstOrNull() ?: return@mapNotNull null
+        val at = first.obj("position") ?: return@mapNotNull null
+        val comments = notes.map { n ->
+            val author = n.obj("author")?.str("username")
+            val mayChange = n.allows("adminNote")
+            ThreadComment(author ?: "ghost", n.str("body").orEmpty(), n.str("id").orEmpty(), mayChange, mayChange, author != null && author == me)
+        }
+        val written = at.int("newLine") ?: at.int("oldLine")
+        val commit = at.obj("diffRefs")?.str("headSha")
+        val resolver = d.obj("resolvedBy")?.str("username")
+        val mayResolve = d.get("resolvable")?.asBoolean == true && first.allows("resolveNote")
+        ReviewThread(d.str("id").orEmpty(), at.str("newPath") ?: at.str("oldPath").orEmpty(), written, written, at.int("newLine") == null, commit,
+            d.get("resolved")?.asBoolean == true, resolver, first.str("url").orEmpty(), comments[0].mine, comments, mayResolve, mayResolve, resolver != null && resolver == me, outdated = latest != null && commit != latest,
+            files = attachments(first.str("url"), page.obj("project")?.str("id")?.substringAfterLast('/')))
+    }
+}
+
+/** Where project [id]'s attached files open, on the server of the page [url]: a text holds only `/uploads/<hash>/<name>`, and the project's own path answers 404 (measured). */
+private fun attachments(url: String?, id: String?) = if (url == null || id == null) null else "${URI(url).resolve("/-/project/$id")}"
+
+private fun JsonObject.allows(what: String) = obj("userPermissions")?.get(what)?.takeUnless(JsonElement::isJsonNull)?.asBoolean == true
 
 /**
  * GitLab's reason in an error [body], or null when it gave none: GraphQL's first error, REST's `message` (a string, or

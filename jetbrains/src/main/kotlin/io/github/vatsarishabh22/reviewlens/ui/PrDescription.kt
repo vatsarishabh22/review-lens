@@ -6,6 +6,7 @@ import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import io.github.vatsarishabh22.reviewlens.core.PullRequest
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.html.HtmlGenerator
 import org.intellij.markdown.ExperimentalApi
@@ -23,15 +24,16 @@ import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlin.math.min
 
-/** A PR body as HTML: HTML comments (PR templates) dropped, GitHub-flavoured markdown rendered; null when empty. */
+/** A PR body as HTML: HTML comments (PR templates) dropped, GitHub-flavoured markdown rendered, attached files linked under [files] ([PullRequest.files]); null when empty. */
 // CancellationToken is experimental in 2026.1 and stable from 2026.2; the opt-in is compile-time only
 @OptIn(ExperimentalApi::class)
-fun markdownHtml(markdown: String): String? {
+fun markdownHtml(markdown: String, files: String? = null): String? {
     val text = markdown.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "").replace("\r", "").trim()
     if (text.isEmpty()) return null
     val flavour = GFMFlavourDescriptor()
     val html = HtmlGenerator(text, markdownTree(MarkdownParser(flavour, false, CancellationToken.NonCancellable), text), flavour).generateHtml()
-    return html.replace(IMAGE) { it.groupValues[1] } // GitHub's attachments need a sign-in Swing can't give; the alt text stands in
+    val linked = if (files == null) html else html.replace("href=\"/uploads/", "href=\"$files/uploads/")
+    return linked.replace(IMAGE) { it.groupValues[1] } // GitHub's attachments need a sign-in Swing can't give; the alt text stands in
 }
 
 /**

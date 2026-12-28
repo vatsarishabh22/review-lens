@@ -20,10 +20,13 @@ fun span(startLine: Int?, line: Int) = if (startLine == null) "line $line" else 
 /** GitHub takes a comment on several lines only inside one block of the diff: every line within 3 of a [changed] one (1-based). */
 fun inOneDiffBlock(changed: Set<Int>, from: Int, to: Int) = (from..to).all { n -> changed.any { kotlin.math.abs(it - n) <= 3 } }
 
-/** A comment's body in order: its text, and each ` ```suggestion ` block's lines (GitHub's "suggested change"; none = delete the lines). */
+/** A comment's body in order: its text, and each ` ```suggestion ` block's lines (a "suggested change"; none = delete the lines), with the lines [Suggestion.reach] it replaces around the comment's own when its header says (GitLab's `suggestion:-2+0`). */
 sealed interface BodyPart {
     data class Text(val markdown: String) : BodyPart
-    data class Suggestion(val lines: List<String>) : BodyPart
+    data class Suggestion(val lines: List<String>, val reach: Pair<Int, Int>? = null) : BodyPart {
+        /** The lines it replaces, in a comment on [startLine] (null: one line) to [line]: a header counts from the last one. */
+        fun replaces(startLine: Int?, line: Int): IntRange = reach?.let { (up, down) -> maxOf(1, line - up)..line + down } ?: (startLine ?: line)..line
+    }
 }
 
 fun bodyParts(body: String): List<BodyPart> {
@@ -32,7 +35,10 @@ fun bodyParts(body: String): List<BodyPart> {
     fun text(until: Int) = body.substring(at, until).trim().takeIf { it.isNotEmpty() }?.let { parts += BodyPart.Text(it) }
     for (m in SUGGESTION.findAll(body)) {
         text(m.range.first)
-        parts += BodyPart.Suggestion(m.groupValues[1].takeIf { it.isNotEmpty() }?.split('\n').orEmpty())
+        val (up, down) = m.groupValues.slice(3..4).map(String::toIntOrNull)
+        val lines = m.groupValues[5].removeSuffix("\n").takeIf { it.isNotEmpty() }?.split('\n').orEmpty()
+        val inset = m.groupValues[1].length
+        parts += BodyPart.Suggestion(lines.map { l -> l.drop(l.take(inset).takeWhile { it == ' ' || it == '\t' }.length) }, if (up == null && down == null) null else (up ?: 0) to (down ?: 0))
         at = m.range.last + 1
     }
     text(body.length)
@@ -42,7 +48,8 @@ fun bodyParts(body: String): List<BodyPart> {
 /** The block Suggest a change puts in the box: the covered [lines] as they are now, for the reviewer to edit. */
 fun suggestionBlock(lines: List<String>) = "```suggestion\n" + lines.joinToString("\n") + "\n```"
 
-private val SUGGESTION = Regex("```suggestion[^\\n]*\\n(.*?)\\n?```", RegexOption.DOT_MATCHES_ALL)
+/** A fenced block as GitLab and GitHub read it: it ends at a line of at least as many backticks as began it, so it may hold a shorter one; either half of the header stands alone, and inside a list item its own indent is no part of its lines (measured on GitLab). ponytail: one 4 spaces in outside a list is code to them, a suggestion here. */
+private val SUGGESTION = Regex("^([ \\t]*)(`{3,})suggestion(?::(?:-(\\d{1,3}))?(?:\\+(\\d{1,3}))?)?[^\\n`]*\\n([\\s\\S]*?)^[ \\t]*\\2`*[ \\t]*$", RegexOption.MULTILINE)
 
 /**
  * The three ways a review can end; [done] how the PR list says it was posted, [posted] how the finish message does,

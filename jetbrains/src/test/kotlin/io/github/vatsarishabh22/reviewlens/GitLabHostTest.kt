@@ -45,8 +45,8 @@ class GitLabHostTest {
     }
 
     @Test
-    fun `list, open and read only, so threads, Finish, checks and Viewed are not there yet`() =
-        assertEquals(listOf(null, null, null, null), listOf(client.threads, client.finish, client.checks, client.viewed))
+    fun `Finish and checks are not there yet, and Viewed never is`() =
+        assertEquals(listOf(null, null, null), listOf(client.finish, client.checks, client.viewed))
 
     private var server: HttpServer? = null
     private val asked = mutableListOf<String>()
@@ -92,6 +92,8 @@ class GitLabHostTest {
         assertEquals("Field 'nope' doesn't exist on type 'Project'", assertThrows(CliException::class.java) { api.query("q", emptyMap(), 5_000) }.message)
         assertEquals("GitLab is limiting requests: try again in a minute", assertThrows(CliException::class.java) { api.query("q", emptyMap(), 5_000) }.message)
         assertEquals("POST /api/graphql Bearer tok", asked.first())
+        val quoted = serve(200 to """{"data":{"note":{"body":"on a 429, retry after 30 s"}},"errors":[{"message":"Timeout on a field"}]}""")
+        assertEquals("a comment's words are never GitLab's", "Timeout on a field", assertThrows(CliException::class.java) { quoted.query("q", emptyMap(), 5_000) }.message)
     }
 
     @Test

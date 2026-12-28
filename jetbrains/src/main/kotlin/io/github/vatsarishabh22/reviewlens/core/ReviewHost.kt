@@ -122,12 +122,12 @@ data class Person(val login: String, val name: String)
  * review"); [requested]: the host asks the viewer to review it ("Waiting on you"); [commits]: its commit ids, oldest
  * first, for finding its stack (null when the host didn't say: its lookup failed, or the PR is past what it lists);
  * [fromFork]: opened from another repository, so its [head] is a branch there, never one this repository's PRs can be
- * based on.
+ * based on; [files]: where an attached file's `/uploads/…` link in its text opens, null where the host writes whole links.
  */
 data class PullRequest(
     val number: Int, val title: String, val head: String, val headSha: String, val base: String, val author: Person,
     val body: String = "", val additions: Int = 0, val deletions: Int = 0, val changedFiles: Int = 0, val updatedAt: String = "",
-    val requested: Boolean = false, val commits: List<String>? = null, val fromFork: Boolean = false,
+    val requested: Boolean = false, val commits: List<String>? = null, val fromFork: Boolean = false, val files: String? = null,
 )
 
 /**

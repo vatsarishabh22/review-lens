@@ -6,11 +6,10 @@ import io.github.vatsarishabh22.reviewlens.core.*
 import java.net.URLEncoder
 
 /**
- * GitLab over its API ([api]) for [project] (`group/sub/app`): origin's, or a review's own through [on]. List, open and
- * read for now (spec/gitlab.md): threads, Finish, checks and Viewed come in later pieces, so they are null and the
- * services read them as not read.
+ * GitLab over its API ([api]) for [project] (`group/sub/app`): origin's, or a review's own through [on]. Finish and checks
+ * come in later pieces (spec/gitlab.md), so they are null and the services read them as not read.
  */
-class GitLabClient(private val api: GitLabApi, private val project: String) : ReviewHost {
+class GitLabClient(private val api: GitLabApi, private val project: String) : ReviewHost, ThreadSync {
     override val name get() = GitLabKind.name
     override val repository get() = project
     override val server get() = api.host
@@ -43,13 +42,22 @@ class GitLabClient(private val api: GitLabApi, private val project: String) : Re
         return answer.getAsJsonArray("diffs")?.size() ?: 0
     }
 
-    override val threads: ThreadSync? get() = null
+    override val threads: ThreadSync get() = this
     override val finish: FinishSync? get() = null
     override val checks: ChecksSource? get() = null
     override val viewed: ViewedSync? get() = null
 
+    /** Everyone's threads on the diff of MR [number], every page. */
+    override fun reviewThreads(number: Int): List<ReviewThread> =
+        parseDiscussions(api.pages(DISCUSSIONS_QUERY, mapOf("p" to project, "n" to "$number"), READ_TIMEOUT_MS, ::discussionsPage))
+
+    override fun resolveThread(threadId: String, resolved: Boolean) = api.mutate("discussionToggleResolve", RESOLVE, mapOf("id" to threadId, "resolve" to resolved), WRITE_TIMEOUT_MS)
+    override fun editComment(commentId: String, body: String) = api.mutate("updateNote", EDIT_NOTE, mapOf("id" to commentId, "body" to body), WRITE_TIMEOUT_MS)
+    override fun deleteComment(commentId: String) = api.mutate("destroyNote", DELETE_NOTE, mapOf("id" to commentId), WRITE_TIMEOUT_MS)
+
     private fun read(query: String) = api.query(query, mapOf("p" to project), READ_TIMEOUT_MS)
 }
 
-/** Spec rule 7: a read waits 30 s at most. */
+/** Spec rule 7: a read waits 30 s at most, a write 60 s. */
 private const val READ_TIMEOUT_MS = 30_000
+private const val WRITE_TIMEOUT_MS = 60_000

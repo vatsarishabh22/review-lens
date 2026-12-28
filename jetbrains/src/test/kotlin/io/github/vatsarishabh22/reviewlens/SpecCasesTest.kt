@@ -107,7 +107,7 @@ class SpecCasesTest(private val rule: String) {
                 }
             },
             "suggestion" to { g ->
-                tree(bodyParts(g.str("body")!!).map { part -> when (part) { is BodyPart.Text -> mapOf("text" to part.markdown); is BodyPart.Suggestion -> mapOf("suggestion" to part.lines) } })
+                tree(bodyParts(g.str("body")!!).map { part -> when (part) { is BodyPart.Text -> mapOf("text" to part.markdown); is BodyPart.Suggestion -> mapOf("suggestion" to part.lines) + part.reach?.let { (up, down) -> mapOf("above" to up, "below" to down) }.orEmpty() } })
             },
             "github/viewed-answer" to { g ->
                 parseViewedStates(g["pages"].asJsonArray.map { it.asJsonObject }).let { s -> JsonObject().apply { addProperty("pullRequestId", s.pullRequestId); add("files", tree(s.files.mapValues { it.value.name })) } }

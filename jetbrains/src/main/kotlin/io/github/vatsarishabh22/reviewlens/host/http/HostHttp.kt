@@ -1,6 +1,7 @@
 package io.github.vatsarishabh22.reviewlens.host.http
 
 import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.util.EnvironmentUtil
@@ -127,6 +128,24 @@ class HostHttp(
     private fun renewal(refused: String, ms: Int, said: (String?) -> Unit): String? = try { tokens?.renewed(refused, ms) }
         catch (e: OtherAccount) { said(e.message); null }
         catch (e: UncheckedAccount) { if (e.timedOut) null else { if (e.askAgain) this.refused = true; throw CliException(e.message.orEmpty(), unsent = e.askAgain) } } catch (e: Exception) { null }
+
+    /**
+     * Every page of a GraphQL read, all within one [timeoutMs] (spec rule 7: one read): [page] asks for the one after a
+     * cursor in the time left, [info] is the `pageInfo{hasNextPage endCursor}` in what it answered.
+     */
+    fun pages(timeoutMs: Int, info: (JsonObject) -> JsonObject?, page: (after: String?, leftMs: Int) -> JsonObject): List<JsonObject> {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        val pages = mutableListOf<JsonObject>()
+        var cursor: String? = null
+        do {
+            val left = ((deadline - System.nanoTime()) / 1_000_000).toInt()
+            if (left <= 0) throw stopped("${dialect.name} didn't answer in ${waited(timeoutMs)}")
+            pages += page(cursor, left)
+            val next = info(pages.last())
+            cursor = next?.get("endCursor")?.takeUnless { it.isJsonNull }?.asString
+        } while (next?.get("hasNextPage")?.asBoolean == true && cursor != null)
+        return pages
+    }
 
     /** A failure after the call may have reached the host. */
     fun stopped(reason: String) = CliException(reason, stderr = reason, timedOut = true)
