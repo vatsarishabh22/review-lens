@@ -7,6 +7,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.*
 import java.util.concurrent.ConcurrentHashMap
@@ -113,8 +114,8 @@ class HostThreads internal constructor(
         return threads.orEmpty().filter { it.path == change.path }.map { it to it.lineAt(end) }
     }
 
-    /** [failed] gets the host's refusal on EDT, so the caller can reopen the box with [body]: nothing typed is lost. */
-    fun edit(comment: ThreadComment, body: String, failed: (Throwable) -> Unit) = write(comment.id, "Saving…", failed) { it.editComment(comment.id, body) }
+    /** [saved] hears on EDT that the host took it; [failed] gets its refusal, so the caller can reopen the box with [body]: nothing typed is lost. */
+    fun edit(comment: ThreadComment, body: String, saved: () -> Unit = {}, failed: (Throwable) -> Unit) = write(comment.id, "Saving…", failed, saved) { it.editComment(comment.id, body) }
 
     fun delete(comment: ThreadComment, failed: (Throwable) -> Unit) = write(comment.id, "Deleting…", failed) { it.deleteComment(comment.id) }
 
@@ -123,10 +124,10 @@ class HostThreads internal constructor(
 
     /** The review's threads, null inside when the host keeps none (so they stay "not read" and your posted drafts keep showing); a failure when the read failed. */
     private fun fetch(number: Int, on: () -> ReviewHost = host): Result<List<ReviewThread>?> =
-        runCatching { on().threads?.reviewThreads(number) }.onFailure { thisLogger().info("Host review threads not loaded", it) }
+        runCatching { on().threads?.reviewThreads(number)?.map(::withOurLineEnds) }.onFailure { thisLogger().info("Host review threads not loaded", it) }
 
     /** One write per thread or comment at a time: a second, while the first is on its way, is refused with why. */
-    private fun write(id: String, saying: String, failed: (Throwable) -> Unit, call: (ThreadSync) -> Unit) {
+    private fun write(id: String, saying: String, failed: (Throwable) -> Unit, done: () -> Unit = {}, call: (ThreadSync) -> Unit) {
         writing.putIfAbsent(id, saying)?.let { return failed(IllegalStateException("It is still ${it.lowercase().removeSuffix("…")}: wait for that to finish.")) }
         changed()
         pool {
@@ -138,7 +139,7 @@ class HostThreads internal constructor(
             reload(if (picked.getOrNull()?.refused == true) host else { { picked.getOrThrow() } })
             onEdt {
                 writing -= id
-                sent.onFailure(failed)
+                sent.fold({ done() }, failed)
                 changed()
             }
         }
@@ -151,3 +152,6 @@ class HostThreads internal constructor(
         fun of(project: Project): HostThreads = project.service()
     }
 }
+
+/** [thread] with \n in every comment, whatever host it came from: one typed on Windows holds \r\n, which no editor document takes, so its Edit would open no box. */
+private fun withOurLineEnds(thread: ReviewThread) = thread.copy(comments = thread.comments.map { it.copy(body = StringUtil.convertLineSeparators(it.body)) })

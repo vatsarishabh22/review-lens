@@ -69,7 +69,7 @@ class GitLabHostTest {
     @Test
     fun `a call refused after glab was signed in as another account says so, and stays a refusal`() {
         serve(401 to """{"message":"401 Unauthorized"}""")
-        val glab = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken("gitlab${System.nanoTime()}.example.com", "alice", who = { _, _ -> "bob" }, read = { "glpat-bob" }, renew = {})
+        val glab = io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(Machine.LOCAL, "gitlab${System.nanoTime()}.example.com", "alice", who = { _, _ -> "bob" }, read = { "glpat-bob" }, renew = {})
         val api = GitLabApi("gitlab.com", "glpat-alice", root = "http://127.0.0.1:${server!!.address.port}", http = java.net.http.HttpClient.newHttpClient(), tokens = glab)
         val e = runCatching { api.get("user", 5_000) }.exceptionOrNull() as CliException
         assertEquals("glab is signed in as bob, not alice: sign in as alice with glab auth login" to true, e.message to e.refused)

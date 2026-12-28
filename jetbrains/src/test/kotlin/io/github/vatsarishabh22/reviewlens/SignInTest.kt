@@ -5,6 +5,7 @@ import com.intellij.credentialStore.CANNOT_UNLOCK_KEYCHAIN
 import com.intellij.credentialStore.CredentialAttributes
 import com.intellij.credentialStore.CredentialStore
 import com.intellij.credentialStore.Credentials
+import com.intellij.util.system.OS
 import com.sun.net.httpserver.HttpServer
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.signin.*
@@ -53,14 +54,14 @@ class SignInTest {
     private fun code(expiresInS: Int = 899) = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, expiresInS)
 
     @Test(timeout = 20_000)
-    fun `GitHub answers in 200s, pending, slow down to its interval, then the pair is stored under the server and the account`() {
+    fun `GitHub answers in 200s, pending, slow down to its interval, then the pair is stored and the account listed`() {
         val vault = MapVault()
         val root = server(200 to """{"error":"authorization_pending"}""", 200 to """{"error":"slow_down","interval":15}""",
             200 to """{"access_token":"gho_a","refresh_token":"ghr_a","expires_in":28800}""")
         val slept = mutableListOf<Long>()
         val end = flow(root, vault, SignInApp.GITHUB, slept).await(code()) { false }
         assertEquals(SignInEnd.SignedIn("octo"), end)
-        assertEquals("octo", Accounts(vault).account("github.com"))
+        assertEquals("octo", Accounts(vault).row("github.com")?.login)
         assertEquals(Tokens("gho_a", "ghr_a"), Accounts(vault).tokens("github.com", "octo"))
         // 5 s, 5 s, then the 15 s GitHub named (more than the 5 s a nameless slow down adds), in quarter seconds
         assertEquals((5 + 5 + 15) * 4, slept.size)
@@ -74,7 +75,7 @@ class SignInTest {
         val slept = mutableListOf<Long>()
         assertEquals(SignInEnd.SignedIn("lab"), flow(root, vault, SignInApp.GITLAB, slept).await(code()) { false })
         assertEquals((5 + 5 + 10) * 4, slept.size)
-        assertEquals("lab", Accounts(vault).account("gitlab.com"))
+        assertEquals("lab", Accounts(vault).row("gitlab.com")?.login)
     }
 
     @Test(timeout = 20_000)
@@ -326,10 +327,10 @@ class SignInTest {
         fun failing(e: Exception) = { _: String? -> object : TokenSource { override fun token(timeoutMs: Int): String? = throw e; override fun renewed(refused: String, timeoutMs: Int) = null } }
         val unchecked = UncheckedAccount("Couldn't tell which account the token is: offline")
         assertEquals(listOf(
-            Pick(null, "gh didn't answer in 10 s; check for a keychain prompt", standsIn = "me", unanswered = true),
-            Pick(null, unchecked.message, standsIn = "me", unanswered = true),
-            Pick(null, "glab didn't answer in 10 s; check for a keychain prompt", standsIn = "me", unanswered = true),
-            Pick(null, unchecked.message, standsIn = "me", unanswered = true),
+            Pick(null, "gh didn't answer in 10 s; check for a keychain prompt", standsIn = "me", unanswered = true, asked = "gh"),
+            Pick(null, unchecked.message, standsIn = "me", unanswered = true, asked = "gh"),
+            Pick(null, "glab didn't answer in 10 s; check for a keychain prompt", standsIn = "me", unanswered = true, asked = "glab"),
+            Pick(null, unchecked.message, standsIn = "me", unanswered = true, asked = "glab"),
         ), listOf(
             io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ended }, failing(CliException("gh didn't answer in 10 s", timedOut = true))),
             io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ended }, failing(unchecked)),
@@ -337,7 +338,7 @@ class SignInTest {
             io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ended }, failing(unchecked)),
         ))
         // glab's real token for the ended account with GitLab unreachable: its account can't be told, the same couldn't check
-        val offline = { login: String? -> io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken("gitlab.com", login, who = { _, _ -> throw CliException("Can't reach gitlab.com", unsent = true) }, read = { "glab-token" }) }
+        val offline = { login: String? -> io.github.vatsarishabh22.reviewlens.host.gitlab.GlabToken(Machine.LOCAL, "gitlab.com", login, who = { _, _ -> throw CliException("Can't reach gitlab.com", unsent = true) }, read = { "glab-token" }) }
         val glOffline = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(nowhere, "gitlab.com", null, { ended }, offline)
         assertEquals(listOf(null, null, "me", true), listOf(glOffline.host, glOffline.signIn, glOffline.standsIn, glOffline.unanswered))
         // signed in, but no remote names a repository: the branches, and no card saying the sign-in ended
@@ -374,9 +375,12 @@ class SignInTest {
             return if (refuses?.let { it in attributes.serviceName } == true) refusal else held[attributes.serviceName]?.let { Credentials(null, it) } ?: missing
         }
         override fun set(attributes: CredentialAttributes, credentials: Credentials?) { credentials?.getPasswordAsString()?.let { held[attributes.serviceName] = it } ?: held.remove(attributes.serviceName) }
-        fun accounts(timeoutMs: Long = 2_000) = Accounts(BoundedVault(IdeVault({ this }, certain), timeoutMs) { Thread(it).start() })
+        fun accounts(timeoutMs: Long = 2_000) = Accounts(BoundedVault(IdeVault({ this }, if (certain) OS.macOS else OS.Linux), timeoutMs) { Thread(it).start() })
     }
-    private val refusedWords = "Your keychain didn't let Review Lens read its sign-in; wait a minute, then refresh to be asked again"
+    private val refusedWords = "Your Mac's keychain is locked, or access was denied, so Review Lens can't read your sign-in. Wait a minute, then refresh, and enter your Mac password if it asks"
+
+    private val unanswered = "Your keychain hasn't answered. If a password window is open, enter your " +
+        (if (OS.CURRENT == OS.macOS) "Mac password there and choose Always Allow if it's offered" else "password there") + ", then refresh"
 
     @Test(timeout = 20_000)
     fun `a keychain that refuses a read is said, never read as signed out, and nothing it holds is lost`() {
@@ -389,7 +393,7 @@ class SignInTest {
             return "${if (p.signIn == null) "no card" else "card"}, ${p.why}, cli asked $asked"
         }
         for (server in listOf("github.com", "gitlab.com")) for (remembered in listOf(null, "octo")) {
-            for ((what, refusal) in listOf("account " to ACCESS_TO_KEY_CHAIN_DENIED, "token " to ACCESS_TO_KEY_CHAIN_DENIED, "account " to CANNOT_UNLOCK_KEYCHAIN)) {
+            for ((what, refusal) in listOf("account " to ACCESS_TO_KEY_CHAIN_DENIED, "account " to CANNOT_UNLOCK_KEYCHAIN)) {
                 val store = RefusingStore(); val accounts = store.accounts()
                 accounts.save(server, "octo", Tokens("a", "r"))
                 store.refuses = what; store.refusal = refusal
@@ -408,10 +412,28 @@ class SignInTest {
     }
 
     @Test(timeout = 20_000)
-    fun `another account's sign-in the keychain refuses never stops the repository's own account`() {
-        val rows = listOf("github.com", "gitlab.com").flatMap { server -> listOf("account ", "token ").map { what ->
+    fun `a sign-in the keychain didn't give is never removed, and is back once it does, a renewal under way meanwhile kept`() {
+        // off a Mac: an unlock you cancelled is answered as a lookup that found nothing (measured on Linux), or as nothing at all
+        val rows = listOf(ACCESS_TO_KEY_CHAIN_DENIED, null).map { answer ->
+            val store = RefusingStore(certain = false); val a = store.accounts()
+            fun read() = ownAccount("github.com", a, "octo")!!.let { "${it.tokens?.token(1_000)} ${it.unkept}" }
+            a.save("github.com", "octo", Tokens("a", "r")); val id = a.row("github.com", "octo")!!.id
+            store.refusal = answer; store.refuses = "account "
+            val locked = "${read()}, ".also { a.said("github.com", "octo") } + "${read()}, held ${a.held("github.com")}"
+            store.refuses = null
+            val open = "${read()}, held ${a.held("github.com")}"
+            store.refuses = "account "; read(); val kept = a.renewed(id, Tokens("a2", "r2")); store.refuses = null
+            "$locked | $open | renewed $kept ${read()}, held ${a.held("github.com")}"
+        }
+        val said = "Your keychain didn't keep your sign-in as octo"
+        assertEquals(List(2) { "null $said, null null, held [] | a null, held [octo] | renewed true a2 null, held [octo]" }, rows)
+    }
+
+    @Test(timeout = 20_000)
+    fun `a sign-in the keychain refuses never stops the repository's own account, nor names it signed out when the tool's is refused`() {
+        val rows = listOf("github.com", "gitlab.com").flatMap { server -> listOf("personal", "work").map { held ->
             val store = RefusingStore(); val accounts = store.accounts()
-            accounts.save(server, "personal", Tokens("a", "r")); store.refuses = what
+            accounts.save(server, held, Tokens("a", "r")); store.refuses = "account "
             val asked = mutableListOf<String?>()
             val cli = { login: String? -> asked += login; object : TokenSource { override fun token(timeoutMs: Int) = "tok"; override fun renewed(refused: String, timeoutMs: Int): String? = null } }
             val dir = java.nio.file.Files.createTempDirectory("review-lens-rule")
@@ -421,17 +443,17 @@ class SignInTest {
                 else io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(GitClient(dir), server, "work", own, cli)
             // the tool's token turns out revoked (a 401): the keychain is why, never a card naming the account signed out
             val card = ReviewTargets(GitClient(dir), { p }).signInOffered(p, CliException("Bad credentials", refused = true))
-            "$server, personal's ${what}refused: ${if (p.host != null) "lists" else "no host"} through ${p.cli} as ${p.remembered}, asked $asked, on a 401 ${if (card == null) "no card" else "card"} ${p.why}"
+            "$server, $held's refused: ${if (p.host != null) "lists" else "no host"} through ${p.cli} as ${p.remembered}, asked $asked, on a 401 ${if (card == null) "no card" else "card"} ${p.why}"
         } }
-        assertEquals(listOf("github.com" to "gh", "gitlab.com" to "glab").flatMap { (s, t) -> listOf("account ", "token ").map {
-            // whose sign-in it is couldn't be read, or it is known to be another's, whose pair is then never read
-            "$s, personal's ${it}refused: lists through $t as work, asked [work], on a 401 " + if (it == "account ") "no card $refusedWords" else "card null" } }.joinToString("\n"), rows.joinToString("\n"))
+        // the list says whose sign-in it is without the keychain, so another's entry is never read; its own unread is why, so nobody is known signed out
+        assertEquals(listOf("github.com" to "gh", "gitlab.com" to "glab").flatMap { (s, t) -> listOf("personal" to "card null", "work" to "no card $refusedWords").map { (held, on401) ->
+            "$s, $held's refused: lists through $t as work, asked [work], on a 401 $on401" } }.joinToString("\n"), rows.joinToString("\n"))
     }
 
     @Test(timeout = 10_000)
     fun `a refusal is kept a minute from the first one, not read again meanwhile, so no caller starts the IDE's own minute again`() {
         val store = RefusingStore(); var now = 0L; var read = 0
-        val vault = IdeVault({ read++; store }, true) { now }
+        val vault = IdeVault({ read++; store }, OS.macOS) { now }
         vault.set("account s.test", "octo"); vault.set("account other.test", "me"); read = 0
         fun ask(key: String = "account s.test") = "${runCatching { vault.get(key) }.getOrElse { if (it.message == refusedWords) "refused" else "$it" }} $read"
         store.refuses = "account s.test"
@@ -453,15 +475,14 @@ class SignInTest {
     }
 
     @Test(timeout = 20_000)
-    fun `a sign-in or a Sign out the keychain refuses to read for is said and leaves the account in use whole`() {
-        val store = RefusingStore(); val accounts = store.accounts()
+    fun `a sign-in and a Sign out read nothing from the keychain, so one that refuses, or never answers, stops neither`() {
+        val store = RefusingStore(); val accounts = store.accounts(timeoutMs = 300)
         accounts.save("github.com", "octo", Tokens("a", "r"))
-        val before = store.held.toMap(); store.refuses = "Review Lens"
-        val said = listOf({ accounts.save("github.com", "other", Tokens("b", "s")) }, { accounts.signOut("github.com", "octo") }).map { runCatching { it() }.exceptionOrNull()?.message }
-        val out = listOf(0L, 1_000L).map { hangs -> store.hangsMs = hangs; (runCatching { store.accounts(timeoutMs = 300).signOut("github.com", "octo") }.exceptionOrNull() as? CliException)?.unsent }
-        store.hangsMs = 0
-        assertEquals("a Sign out refused, or not answered, at its first read says nothing was done", listOf(true, true), out)
-        assertEquals("said twice, the keychain as it was", "${listOf(refusedWords, refusedWords)} $before", "$said ${store.held.toMap()}")
+        store.refuses = "Review Lens"
+        accounts.save("github.com", "other", Tokens("b", "s")); accounts.renewed(accounts.row("github.com", "other")!!.id, Tokens("b2", "s2"))
+        store.hangsMs = 5_000
+        assertEquals(true, accounts.signOut("github.com", "octo"))
+        assertEquals("other, renewed, alone", listOf(listOf("other"), 1, true), listOf(accounts.held("github.com"), store.held.size, "b2" in store.held.values.single()))
     }
 
     @Test(timeout = 20_000)
@@ -472,14 +493,14 @@ class SignInTest {
         val rows = listOf("refused", "no answer", "pair gone").map { row ->
             val store = RefusingStore(); val accounts = store.accounts(timeoutMs = 1_000)
             accounts.save("github.com", "octo", Tokens("a", "r"))
-            when (row) { "refused" -> store.refuses = "token "; "no answer" -> store.hangsMs = 2_000; else -> accounts.drop("github.com", "octo") }
+            when (row) { "refused" -> store.refuses = "account "; "no answer" -> store.hangsMs = 2_000; else -> accounts.drop("github.com", "octo") }
             val source = SignedInToken("github.com", "octo", DeviceFlow(SignInApp.GITHUB, accounts, HttpClient.newHttpClient()), accounts) { Thread(it).start() }
             val http = io.github.vatsarishabh22.reviewlens.host.http.HostHttp("127.0.0.1", "a", bearer, source, HttpClient.newHttpClient())
             val e = org.junit.Assert.assertThrows(CliException::class.java) { http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:${s.address.port}/")), 5_000) }
             "$row: ${e.message}, sign-in refused ${e.refused} ${http.refused}"
         }
         assertEquals(listOf("refused: $refusedWords, sign-in refused false false",
-            "no answer: Your keychain didn't answer in 1 s; check for a keychain prompt, sign-in refused false false",
+            "no answer: ${unanswered}, sign-in refused false false",
             "pair gone: GitHub answered 401, sign-in refused true true").joinToString("\n"), rows.joinToString("\n"))
     }
 
@@ -602,20 +623,18 @@ class SignInTest {
     }
 
     @Test
-    fun `a renewal finishing after Sign out, or after another account signed in, is not kept (A-B-A)`() {
+    fun `a renewal finishing after Sign out, or after a newer sign-in as the account, is not kept, and one after another account's is (A-B-A)`() {
         val vault = MapVault().also { signedIn(it) }
         val accounts = Accounts(vault)
-        accounts.signOut("github.com", "octo")
-        assertEquals(false, accounts.renewed("github.com", "octo", Tokens("a2", "r2")))
-        assertNull(accounts.account("github.com"))
-        assertEquals(emptyMap<String, String>(), vault.map)
-        // octo, then rishabh signs in, then octo's renewal lands: rishabh stays, octo's token is gone
-        signedIn(vault)
+        val first = accounts.row("github.com", "octo")!!.id
         accounts.save("github.com", "rishabh", Tokens("y", "ry"))
-        assertNull(accounts.tokens("github.com", "octo"))
-        assertEquals(false, accounts.renewed("github.com", "octo", Tokens("a2", "r2")))
-        assertEquals("rishabh", accounts.account("github.com"))
-        assertNull(accounts.tokens("github.com", "octo"))
+        assertEquals("another account's sign-in: octo's renewal lands", listOf(true, "a2", "y"),
+            listOf(accounts.renewed(first, Tokens("a2", "r2")), accounts.tokens("github.com", "octo")?.access, accounts.tokens("github.com", "rishabh")?.access))
+        accounts.signOut("github.com", "octo")
+        accounts.save("github.com", "Octo", Tokens("a3", "r3"))
+        assertEquals("out and in again meanwhile: the new sign-in stays", listOf(false, "a3"), listOf(accounts.renewed(first, Tokens("old", "old")), accounts.tokens("github.com", "octo")?.access))
+        accounts.signOut("github.com", "OCTO"); accounts.signOut("github.com", "rishabh")
+        assertEquals("nothing left in the keychain", emptyMap<String, String>(), vault.map)
     }
 
     @Test
@@ -626,7 +645,7 @@ class SignInTest {
         Thread.sleep(150)
         Accounts(vault).signOut("github.com", "octo")
         renewing.join(5_000)
-        assertNull(Accounts(vault).account("github.com"))
+        assertNull(Accounts(vault).row("github.com")?.login)
         assertEquals(emptyMap<String, String>(), vault.map)
     }
 
@@ -653,7 +672,8 @@ class SignInTest {
     @Test(timeout = 10_000)
     fun `a keychain that doesn't answer is said, never read as signed out, so gh or glab are never asked`() {
         val stuck = StuckVault()
-        val accounts = Accounts(BoundedVault(stuck, timeoutMs = 300) { Thread(it).start() })
+        val rows = MapRows().apply { write(listOf("github.com", "gitlab.com").map { KeptAccount(it, it, "octo") }) }
+        val accounts = Accounts(BoundedVault(stuck, timeoutMs = 300) { Thread(it).start() }, rows)
         val e = org.junit.Assert.assertThrows(CliException::class.java) { ownAccount("github.com", accounts) }
         assertEquals(true, e.timedOut)
         var asked = 0
@@ -680,20 +700,19 @@ class SignInTest {
     }
 
     @Test
-    fun `a refused renewal never drops a pair saved meanwhile, and Sign out names its account`() {
+    fun `a refused renewal never ends a sign-in made meanwhile, and a Sign out touches only its account`() {
         val vault = MapVault().also { signedIn(it) }
         val accounts = Accounts(vault)
-        val seen = Tokens("a1", "r1")
+        val seen = accounts.row("github.com", "octo")!!
         accounts.save("github.com", "octo", Tokens("a2", "r2")) // another window signed in again
-        assertEquals(false, accounts.dropIf("github.com", "octo", seen))
+        assertEquals(false, accounts.endIf(seen, Tokens("a1", "r1")))
         assertEquals(Tokens("a2", "r2"), accounts.tokens("github.com", "octo"))
-        assertEquals(true, accounts.dropIf("github.com", "octo", Tokens("a2", "r2")))
-        // a stale menu's Sign out of octo while work is the account: nothing forgotten
+        // another version of this IDE, sharing the entry, renewed it a moment ago
+        val now = accounts.row("github.com", "octo")!!
+        assertEquals(listOf(false, true), listOf(accounts.endIf(now, Tokens("a1", "r1")), accounts.endIf(now, Tokens("a2", "r2"))))
+        assertEquals("ended, its card names it", OwnAccount("octo", null), ownAccount("github.com", accounts, "octo"))
         accounts.save("github.com", "work", Tokens("w", "rw"))
-        assertEquals(false, accounts.signOut("github.com", "octo"))
-        assertEquals("work", accounts.account("github.com"))
-        assertEquals(true, accounts.signOut("github.com", "work"))
-        assertNull(accounts.account("github.com"))
+        assertEquals(listOf(false, true, listOf("work")), listOf(accounts.signOut("gitlab.com", "work"), accounts.signOut("github.com", "octo"), accounts.held("github.com")))
     }
 
     @Test(timeout = 20_000)
@@ -727,7 +746,7 @@ class SignInTest {
     }
 
     @Test
-    fun `sign out forgets the account and its pair, so gh or glab stand in again`() {
+    fun `sign out forgets the account and its pair`() {
         val vault = MapVault().also { signedIn(it) }
         Accounts(vault).signOut("github.com", "octo")
         assertNull(ownAccount("github.com", Accounts(vault)))
@@ -746,32 +765,31 @@ class SignInTest {
         @Synchronized override fun get(attributes: CredentialAttributes): Credentials? = key(attributes).let { k -> if (k in waiting) waiting[k] else held[k] }?.let { Credentials(null, it) }
         @Synchronized override fun set(attributes: CredentialAttributes, credentials: Credentials?) { key(attributes).let { waiting.remove(it); waiting[it] = credentials?.getPasswordAsString() } }
         @Synchronized fun land() { waiting.forEach { (k, v) -> if (!refuses(k)) { order += k; if (v == null) held.remove(k) else held[k] = v } }; waiting.clear() }
-        @Synchronized fun state() = "account ${held["account github.com"]}, pairs ${held.keys.filter { it.startsWith("token") }.map { it.substringAfterLast(' ') }.sorted()}"
-        fun accounts() = Accounts(BoundedVault(IdeVault({ this }, true), 2_000) { Thread(it).start() })
-        fun put(login: String) { held["account github.com"] = login; held["token github.com $login"] = """{"access":"a","refresh":"r"}""" }
+        fun accounts() = Accounts(BoundedVault(IdeVault({ this }, OS.macOS), 2_000) { Thread(it).start() })
     }
 
     @Test(timeout = 20_000)
-    fun `a sign-in is stored whole, its pair before its account, the account before it forgotten last`() {
+    fun `a sign-in is stored whole, and the entry it replaces goes last`() {
         val rows = listOf(null, "me", "OCTO").map { before ->
-            val store = QueuedStore().also { s -> before?.let(s::put) }
-            store.accounts().save("github.com", "octo", Tokens("n", "rn")); store.land()
-            "$before: ${store.state()}, in order ${store.order.map { it.replace(" github.com", "") }}"
+            val store = QueuedStore(); val a = store.accounts(); before?.let { a.save("github.com", it, Tokens("b", "rb")) }; store.land(); store.order.clear()
+            val old = before?.let { "account " + a.row("github.com", it)!!.id }
+            a.save("github.com", "octo", Tokens("n", "rn")); store.land()
+            "$before: signed in ${a.held("github.com")}, entries ${store.held.size}, in order ${store.order.map { if (it == old) "old" else "new" }}"
         }
-        assertEquals(listOf("null: account octo, pairs [octo], in order [token octo, account]",
-            "me: account octo, pairs [octo], in order [token octo, account, token me]",
-            "OCTO: account OCTO, pairs [OCTO], in order [token OCTO, account]").joinToString("\n"), rows.joinToString("\n"))
+        assertEquals(listOf("null: signed in [octo], entries 1, in order [new]", "me: signed in [octo, me], entries 2, in order [new]",
+            "OCTO: signed in [octo], entries 1, in order [new, old]").joinToString("\n"), rows.joinToString("\n"))
     }
 
     @Test(timeout = 30_000)
-    fun `sign-ins and Sign outs at once on a server leave one whole account, or none`() {
+    fun `sign-ins and Sign outs at once leave every account whole or absent, no entry without its account`() {
         val odd = (1..60).mapNotNull { round ->
-            val store = QueuedStore().also { it.put("me") }; val a = store.accounts(); val go = CountDownLatch(1)
+            val store = QueuedStore(); val a = store.accounts(); a.save("github.com", "me", Tokens("m", "rm")); val me = a.row("github.com")!!.id; val go = CountDownLatch(1)
             val steps = listOf<() -> Any?>({ a.save("github.com", "octo", Tokens("o", "ro")) }, { a.signOut("github.com", "me") }, { a.save("github.com", "work", Tokens("w", "rw")) },
-                { a.signOut("github.com", "octo") }, { a.renewed("github.com", "me", Tokens("m2", "rm2")) }, { store.land() })
+                { a.signOut("github.com", "octo") }, { a.renewed(me, Tokens("m2", "rm2")) }, { store.land() })
             steps.map { java.util.concurrent.CompletableFuture.runAsync({ go.await(); it() }, { r -> Thread(r).start() }) }.also { go.countDown() }.forEach { it.get(5, TimeUnit.SECONDS) }
             store.land()
-            store.state().takeUnless { it in listOf("account null, pairs []", "account octo, pairs [octo]", "account work, pairs [work]") }?.let { "round $round: $it" }
+            val held = a.held("github.com")
+            "round $round: $held, entries ${store.held.size}".takeIf { "work" !in held || "me" in held || held.size != store.held.size || held.any { a.tokens("github.com", it) == null } }
         }
         assertEquals(emptyList<String>(), odd)
     }
@@ -806,34 +824,46 @@ class SignInTest {
     }
 
     @Test(timeout = 20_000)
-    fun `a keychain read that hangs on one server holds no other server's sign-in`() {
-        val release = CountDownLatch(1); val map = MapVault()
-        val a = Accounts(BoundedVault(object : Vault by map { override fun get(key: String): String? { if ("lock-a" in key) release.await(); return map.get(key) } }, timeoutMs = 5_000) { Thread(it).start() })
+    fun `a keychain read that hangs for one account holds no other's sign-in, nor a Sign out`() {
+        val release = CountDownLatch(1); val map = MapVault(); var stuck = ""
+        val a = Accounts(BoundedVault(object : Vault by map { override fun get(key: String): String? { if (stuck.isNotEmpty() && stuck in key) release.await(); return map.get(key) } }, timeoutMs = 5_000) { Thread(it).start() })
+        a.save("github.com", "octo", Tokens("o", "ro")); stuck = a.row("github.com", "octo")!!.id
         try {
-            Thread { runCatching { a.save("lock-a.test", "octo", Tokens("o", "ro")) } }.start(); Thread.sleep(300)
-            val b = java.util.concurrent.CompletableFuture.supplyAsync { a.save("lock-b.test", "lab", Tokens("l", "rl")); a.account("lock-b.test") }
-            assertEquals("lab", runCatching { b.get(1, TimeUnit.SECONDS) }.getOrNull())
+            Thread { runCatching { a.tokens("github.com", "octo") } }.start(); Thread.sleep(300)
+            val b = java.util.concurrent.CompletableFuture.supplyAsync { a.save("github.com", "lab", Tokens("l", "rl")); a.signOut("github.com", "octo"); "${a.held("github.com")} ${a.tokens("github.com", "lab")?.access}" }
+            assertEquals("[lab] l", runCatching { b.get(1, TimeUnit.SECONDS) }.getOrNull())
         } finally { release.countDown() }
     }
 
     @Test(timeout = 20_000)
-    fun `a sign-in the keychain didn't save is said once, at the next read after it, and nothing else is`() {
-        fun read(a: Accounts, remembered: String? = null) = runCatching { ownAccount("github.com", a, remembered)?.let { "${it.login}${if (it.tokens == null) " without its pair" else ""}" } ?: "nobody" }.getOrElse { it.message!! }
+    fun `a sign-in the keychain didn't save is said from the next read of it until a list showed it, and nothing else is`() {
+        fun read(a: Accounts, remembered: String? = null) = ownAccount("github.com", a, remembered)?.let { it.unkept ?: "${it.login}${if (it.tokens == null) " without its pair" else ""}" } ?: "nobody"
         val all = { _: String -> true }
         val rows = listOf<Triple<String, String?, (QueuedStore, Accounts) -> String>>(
             Triple("saved", null) { s, a -> s.land(); read(a) },
-            Triple("refused, nobody before", null) { s, a -> s.refuses = all; "${read(a)} | ".also { s.land() } + "${read(a)} | ${read(a)}" },
-            Triple("refused, me before", "me") { s, a -> s.refuses = all; s.land(); "${read(a)} | ${read(a)}" },
-            Triple("its pair refused", null) { s, a -> s.refuses = { "token" in it }; s.land(); "${read(a)} | ${read(a)}" },
+            Triple("refused, nobody before", null) { s, a -> s.refuses = all; "${read(a)} | ".also { s.land() } + "${read(a)} | ".also { a.said("github.com", "octo") } + read(a) },
+            Triple("refused, me before", "me") { s, a -> s.refuses = all; s.land(); "${read(a, "octo")} | ${read(a)}" },
             Triple("refused, a repository of another account", null) { s, a -> s.refuses = all; s.land(); "${read(a, "work")} | ${read(a, "octo")}" },
             Triple("signed out here", null) { s, a -> s.land(); a.signOut("github.com", "octo"); s.land(); read(a) },
-            Triple("its renewal refused by the host", null) { s, a -> s.land(); a.dropIf("github.com", "octo", Tokens("n", "rn")); s.land(); read(a) },
-            Triple("renewed", null) { s, a -> s.land(); a.renewed("github.com", "octo", Tokens("n2", "rn2")); s.land(); read(a) },
-            Triple("another signed in after", null) { s, a -> s.land(); a.save("github.com", "work", Tokens("w", "rw")); s.land(); read(a) },
-        ).map { (name, before, then) -> val s = QueuedStore().also { q -> before?.let(q::put) }; val a = s.accounts(); a.save("github.com", "octo", Tokens("n", "rn")); "$name: ${then(s, a)}" }
-        val said = "Your keychain no longer has your sign-in as octo: it didn't save it, or another IDE changed it"
-        assertEquals(listOf("saved: octo", "refused, nobody before: octo | $said | nobody", "refused, me before: $said | me",
-            "its pair refused: $said | octo without its pair", "refused, a repository of another account: nobody | $said", "signed out here: nobody",
-            "its renewal refused by the host: octo without its pair", "renewed: octo", "another signed in after: work").joinToString("\n"), rows.joinToString("\n"))
+            Triple("its renewal refused by the host", null) { s, a -> s.land(); a.endIf(a.row("github.com", "octo")!!, Tokens("n", "rn")); s.land(); read(a) },
+            Triple("renewed", null) { s, a -> s.land(); a.renewed(a.row("github.com", "octo")!!.id, Tokens("n2", "rn2")); s.land(); read(a) },
+            Triple("another signed in after", null) { s, a -> s.land(); a.save("github.com", "work", Tokens("w", "rw")); s.land(); "${read(a)} | ${read(a, "octo")}" },
+        ).map { (name, before, then) -> val s = QueuedStore(); val a = s.accounts(); before?.let { a.save("github.com", it, Tokens("b", "rb")); s.land() }; a.save("github.com", "octo", Tokens("n", "rn")); "$name: ${then(s, a)}" }
+        val said = "Your keychain didn't keep your sign-in as octo"
+        assertEquals(listOf("saved: octo", "refused, nobody before: octo | $said | octo without its pair", "refused, me before: $said | me",
+            "refused, a repository of another account: nobody | $said", "signed out here: nobody",
+            "its renewal refused by the host: octo without its pair", "renewed: octo", "another signed in after: work | octo").joinToString("\n"), rows.joinToString("\n"))
     }
+
+    @Test
+    fun `a keychain read right after another asks again, never taking the answer of the one just over`() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val vault = BoundedVault(object : Vault { override fun get(key: String) = "${asked.incrementAndGet()}"; override fun set(key: String, value: String?) = Unit })
+        assertEquals(emptyList<Int>(), (1..20_000).filter { vault.get("k") != "$it" }.take(5))
+    }
+
+    /** What the screens say of each host is what its own sign-in asks for and its own page does (both pages seen). */
+    @Test
+    fun `each host's sign-in says the scopes it asks for and whether its page picks the account`() =
+        assertEquals(listOf("GitHub [repo read:org] true", "GitLab [api] false"), SignInApp.entries.map { DeviceFlow(it, Accounts(MapVault())) }.map { "${it.hostName} [${it.scope}] ${it.picksAccount}" })
 }

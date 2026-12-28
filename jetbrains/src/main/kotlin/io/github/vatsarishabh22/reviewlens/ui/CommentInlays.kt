@@ -11,15 +11,16 @@ import com.intellij.ui.BrowserHyperlinkListener
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.services.*
 import javax.swing.JEditorPane
-import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import com.intellij.openapi.Disposable
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
-import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
@@ -40,6 +41,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.RoundedLineBorder
 import com.intellij.ui.components.ActionLink
@@ -73,15 +75,25 @@ import javax.swing.SwingUtilities
  */
 @Service(Service.Level.PROJECT)
 class CommentInlays(private val project: Project) : Disposable {
-    private val host get() = ReviewService.of(project).hostName
+    private val review = ReviewService.of(project) // held: [dispose] can't look a service up
+    private val host get() = review.hostName
 
     /**
      * The open comment box; its field outlives re-renders so typing survives a refresh. An EditorTextField (a small
      * editor of its own), not a text area: Enter and Backspace then act on it, never on the read-only file around it.
      */
-    private class Box(val change: FileChange, val line: Int, val text: EditorTextField, val editing: Draft? = null, val thread: ReviewThread? = null, val posted: ThreadComment? = null, val startLine: Int? = null,
-                      /** Reopened after the host didn't confirm the edit. */
-                      val unconfirmed: Boolean = false)
+    private class Box(
+        /** The review it was opened in: where its text is kept once that one ends. */
+        val key: String,
+        val change: FileChange, val line: Int, val text: EditorTextField, val editing: Draft? = null, val thread: ReviewThread? = null, val posted: ThreadComment? = null, val startLine: Int? = null,
+        /** Reopened after the host didn't confirm the edit. */
+        val unconfirmed: Boolean = false,
+    ) {
+        /** Opened by a click and not drawn yet: the caret goes into it as it is. */
+        var fresh = false
+        /** Its copy in the file, when it came back from there ([takeBack]) or was written ([kept]): gone once the box is done with ([forget]). */
+        var saved: Typing? = null
+    }
 
     private var box: Box? = null
 
@@ -95,6 +107,10 @@ class CommentInlays(private val project: Project) : Disposable {
     private var confirming: String? = null
     /** Resolved threads the reviewer unfolded, by URL. */
     private val unfolded = HashSet<String>()
+    /** The comments waiting in a closed file already said ([next]). */
+    private val pointed = HashSet<Typing>()
+    /** The Comments tab's open edits, each saving itself once its review ended ([keepAtEnd]). */
+    private val edits = LinkedHashSet<() -> Unit>()
 
     init {
         val factory = EditorFactory.getInstance()
@@ -102,12 +118,12 @@ class CommentInlays(private val project: Project) : Disposable {
             override fun mouseMoved(e: EditorMouseEvent) = hover(e.editor, e.logicalPosition.line)
         }, this)
         factory.addEditorFactoryListener(object : EditorFactoryListener {
-            override fun editorCreated(event: EditorFactoryEvent) = SwingUtilities.invokeLater { render(event.editor) }
+            override fun editorCreated(event: EditorFactoryEvent) = SwingUtilities.invokeLater { takeBack(); editors().forEach(::render) }
             override fun editorReleased(event: EditorFactoryEvent) {
                 plus.remove(event.editor); blocks.remove(event.editor); shown.remove(event.editor)
             }
         }, this)
-        ReviewService.of(project).onChanged(this) { letGo(); editors().forEach(::render) }
+        ReviewService.of(project).onChanged(this) { letGo(); takeBack(); editors().forEach(::render) }
         HostThreads.of(project).onChanged(this) { editors().forEach(::render) }
     }
 
@@ -141,19 +157,24 @@ class CommentInlays(private val project: Project) : Disposable {
     private fun open(editor: Editor, line: Int, editing: Draft? = null, thread: ReviewThread? = null, posted: ThreadComment? = null, text: String? = null, startLine: Int? = null, unconfirmed: Boolean = false) {
         val change = changeIn(editor) ?: return
         if (box?.text?.text?.isNotBlank() == true) return backToBox()
+        box?.let(::forget) // emptied: nothing of it is wanted
+        box = newBox(change, line, text ?: editing?.body ?: posted?.body.orEmpty(), editing, thread, posted, startLine, unconfirmed)?.apply { fresh = true } ?: return
+        editors().forEach(::render)
+    }
+
+    /** A comment box holding [text], drawn by [render] in its file's editors; null when no review is under way. */
+    private fun newBox(change: FileChange, line: Int, text: String, editing: Draft?, thread: ReviewThread?, posted: ThreadComment? = null, startLine: Int? = null, unconfirmed: Boolean = false): Box? {
+        val key = ReviewService.of(project).meta?.target?.key ?: return null
         val placeholder = when {
             posted != null -> "Edit your comment…"
             thread != null -> "Reply to ${thread.comments[0].author}…"
             else -> "Comment on ${span(startLine ?: editing?.startLine, line)}…"
         }
-        val field = commentField(project, text ?: editing?.body ?: posted?.body.orEmpty(), placeholder, WIDTH)
+        val field = commentField(project, text, placeholder, WIDTH)
         DumbAwareAction.create { save() }.registerCustomShortcutSet(CommonShortcuts.getCtrlEnter(), field)
         DumbAwareAction.create { close() }.registerCustomShortcutSet(CommonShortcuts.ESCAPE, field)
         field.addDocumentListener(object : DocumentListener { override fun documentChanged(event: DocumentEvent) = grow(field) })
-        box = Box(change, line, field, editing, thread, posted, startLine, unconfirmed)
-        editors().forEach(::render)
-        SwingUtilities.invokeLater { grow(field) } // an edited draft opens at its full height
-        box?.text?.let { SwingUtilities.invokeLater { IdeFocusManager.getInstance(project).requestFocus(it, true) } }
+        return Box(key, change, line, field, editing, thread, posted, startLine, unconfirmed)
     }
 
     /**
@@ -199,8 +220,20 @@ class CommentInlays(private val project: Project) : Disposable {
     }
 
     private fun close() {
+        box?.let(::forget)
         box = null
+        next()
+    }
+
+    /** The box is done with: one that waited behind it comes back, or its closed file is said, once, with the way to it. */
+    private fun next() {
+        takeBack()
         editors().forEach(::render)
+        if (box != null) return
+        val draft = review.meta?.typing.orEmpty().firstOrNull { !unanswered(it) && shownAt(it.draft.path) != null && pointed.add(it) }?.draft ?: return
+        val name = draft.path.substringAfterLast('/')
+        ReviewNotice("Your unfinished comment is in $name", "Open it to go on typing.", NotificationType.INFORMATION)
+            .addAction(NotificationAction.createSimpleExpiring("Open $name") { openAt(draft.path, draft.line) }).notify(project)
     }
 
     /** Adds the box's comment (or saves the edited draft); an empty box stays open. */
@@ -209,10 +242,12 @@ class CommentInlays(private val project: Project) : Disposable {
         val body = open.text.text.trim()
         if (body.isEmpty()) return
         if (gone(open)) return copy(open)
+        if (open.posted != null && notSent()) return // the box stays, its text in it
         box = null
         val comments = ReviewDrafts.of(project)
         if (open.posted != null) {
-            HostThreads.of(project).edit(open.posted, body) { refused(it, "Couldn't save the edit"); reopen(open, body) }
+            kept(open, body) // until the host has it: the editor may close before it answers
+            HostThreads.of(project).edit(open.posted, body, saved = { forget(open); next() }) { refused(it, "Couldn't save the edit"); reopen(open, body) }
             return
         }
         val made = when {
@@ -220,9 +255,9 @@ class CommentInlays(private val project: Project) : Disposable {
             open.thread != null -> comments.reply(open.change, open.line, open.thread, body)
             else -> comments.add(open.change, open.line, body, open.startLine)
         }
-        // refused: while Finish posts, the box comes back as it was; for a draft no longer pending, as a new comment, so the
-        // text is never lost and Save can succeed
-        if (!made) reopen(open, body, stillEditing = ReviewService.of(project).ending == ReviewService.Ending.POSTING)
+        // refused (Finish posting, a file that can't be saved): the box comes back as it was; for a draft no longer pending, as a
+        // new comment, so the text is never lost and Save can succeed
+        if (made) { forget(open); next() } else reopen(open, body, stillEditing = open.editing?.let(comments::waits) == true)
     }
 
     /** The box grows with its text from [COMMENT_BOX_MIN] to [MAX_BOX], then scrolls; the embedded block is resized so the line below moves with it. */
@@ -248,7 +283,7 @@ class CommentInlays(private val project: Project) : Disposable {
             return
         }
         val drafts = ReviewDrafts.of(project).on(change).groupBy { it.line }
-        val threads = HostThreads.of(project).threadsOn(change, ReviewService.of(project).meta?.range?.to)
+        val threads = HostThreads.of(project).threadsOn(change, review.scopeEnd)
         val placed = threads.mapNotNull { (thread, line) -> line?.let { it to thread } }.groupBy({ it.first }, { it.second })
         val listedOnly = threads.count { it.second == null }
         val open = box?.takeIf { it.change.path == change.path }
@@ -260,7 +295,7 @@ class CommentInlays(private val project: Project) : Disposable {
         val key = listOf(change, drafts, placed, replies, listedOnly, open, ownLine, open?.let(::gone), unfolded.toSet(), HostThreads.of(project).pending, confirming, editor.document.lineCount)
         if (shown[editor] == key && editor in blocks) return
         shown[editor] = key
-        val typing = open != null && UIUtil.isFocusAncestor(open.text)
+        val typing = open != null && (open.fresh || UIUtil.isFocusAncestor(open.text))
         blocks.remove(editor)?.forEach(Disposer::dispose)
         val manager = EditorEmbeddedComponentManager.getInstance()
         fun at(offset: Int, above: Boolean) = EditorEmbeddedComponentManager.Properties(EditorEmbeddedComponentManager.ResizePolicy.none(), null, !above, above, 0, offset)
@@ -269,7 +304,9 @@ class CommentInlays(private val project: Project) : Disposable {
             manager.addComponent(ex, block(editor, line, drafts[line].orEmpty(), placed[line].orEmpty(), inThread, own?.takeIf { ownLine == line }),
                 at(editor.document.getLineEndOffset(line - 1), false))
         } + listOfNotNull(listedOnly.takeIf { it > 0 }?.let { manager.addComponent(ex, outdatedStrip(it), at(0, true)) })
-        // rebuilt while you type (a thread moved, someone resolved it): the caret stays in the box
+        open?.fresh = false
+        open?.text?.let { SwingUtilities.invokeLater { grow(it) } } // a box with text opens at its full height
+        // just opened, or rebuilt while you type (a thread moved, someone resolved it): the caret is in the box
         if (typing) open?.text?.let { SwingUtilities.invokeLater { IdeFocusManager.getInstance(project).requestFocus(it, true) } }
     }
 
@@ -427,7 +464,8 @@ class CommentInlays(private val project: Project) : Disposable {
             add(JBLabel(question).apply { foreground = ReviewColors.warn; font = JBFont.small() }, BorderLayout.WEST)
             add(row(ActionLink("Cancel") { confirming = null; editors().forEach(::render) }, ActionLink("Delete") {
                 confirming = null
-                HostThreads.of(project).delete(comment) { refused(it, "Couldn't delete the comment") }
+                if (notSent()) editors().forEach(::render) // no write to redraw it: the question goes
+                else HostThreads.of(project).delete(comment) { refused(it, "Couldn't delete the comment") }
             }, gap = 12).apply { components.filterIsInstance<ActionLink>().forEach { it.font = JBFont.small() } }, BorderLayout.EAST)
         }
     }
@@ -437,9 +475,12 @@ class CommentInlays(private val project: Project) : Disposable {
         HostThreads.of(project).pending[thread.id]?.let { return mutedLabel(it) }
         val resolve = !thread.resolved
         if (if (resolve) !thread.canResolve else !thread.canUnresolve) return null
-        return ActionLink(if (resolve) "Resolve" else "Unresolve") { HostThreads.of(project).resolve(thread, resolve) { refused(it, if (resolve) "Couldn't resolve the thread" else "Couldn't reopen the thread") } }
+        return ActionLink(if (resolve) "Resolve" else "Unresolve") { if (!notSent()) HostThreads.of(project).resolve(thread, resolve) { refused(it, if (resolve) "Couldn't resolve the thread" else "Couldn't reopen the thread") } }
             .apply { toolTipText = if (resolve) "Resolves the conversation on $host now" else "Reopens the conversation on $host now" }
     }
+
+    /** Resolving a thread or changing a posted comment while the review is signed out: said, nothing asked. */
+    private fun notSent() = refusedSignedOut(project, { "Not sent: $it is signed out" }, "Nothing changed on $host. Exit and sign in, then try again.")
 
     private fun refused(error: Throwable, title: String) = notifyInReview(project, title, error.message ?: "$host didn't answer", NotificationType.WARNING)
 
@@ -447,7 +488,7 @@ class CommentInlays(private val project: Project) : Disposable {
     private fun Box.hangsOn(thread: ReviewThread) = this.thread?.id == thread.id && (posted == null || thread.comments.any { it.id == posted.id })
 
     /** The line [open]'s thread sits under now, whose card then holds it; null when it has none on this version. */
-    private fun threadLine(open: Box): Int? = HostThreads.of(project).threadsOn(open.change, ReviewService.of(project).meta?.range?.to).firstOrNull { (thread, line) -> line != null && open.hangsOn(thread) }?.second
+    private fun threadLine(open: Box): Int? = HostThreads.of(project).threadsOn(open.change, review.scopeEnd).firstOrNull { (thread, line) -> line != null && open.hangsOn(thread) }?.second
 
     /** The line [open] stands on now in [editor]: its thread's, else its own, the last one when the file is shorter. */
     private fun lineOf(open: Box, editor: Editor): Int = threadLine(open) ?: open.line.coerceIn(1, editor.document.lineCount.coerceAtLeast(1))
@@ -467,53 +508,178 @@ class CommentInlays(private val project: Project) : Disposable {
         }
     }
 
-    /** What [open] holds, on the clipboard, and the box closed: nothing is left to post it to. A pending reply being edited waits with these words, never its old ones. */
+    /** What [open] holds, on the clipboard, and the box closed: nothing is left to post it to. A pending reply being edited waits with these words, never its old ones: the box stays while it can't take them. */
     private fun copy(open: Box) {
-        open.editing?.let { ReviewDrafts.of(project).edit(it, open.text.text.trim()) }
-        toClipboard(open.text.text.trim())
+        val body = open.text.text.trim()
+        toClipboard(project, body)
+        val drafts = ReviewDrafts.of(project)
+        if (open.editing != null && !drafts.edit(open.editing, body) && drafts.waits(open.editing)) return
         close()
     }
 
-    private fun toClipboard(text: String) {
-        CopyPasteManager.getInstance().setContents(StringSelection(text))
-        notify(project, "Copied", "Your text is on the clipboard.")
+    /**
+     * A box whose file the review no longer shows has no line to stand on. Its review ended: its text is kept for the next
+     * Start ([takeBack]); its file left the scope, or the picked commits delete it: into a notice, never held out of sight.
+     * So does a new comment once they show another version of its file: added there, no Finish of this scope would post it.
+     */
+    internal fun letGo() {
+        edits.toList().forEach { it() } // all of them, before Exit counts what was kept
+        val open = box ?: return
+        val shown = shownAt(open.change.path) // before whether it ended: the ending load writes the two the other way round
+        val ended = review.meta?.target?.key != open.key
+        val moved = shown != null && open.thread == null && open.editing == null && shown.newBlob != open.change.newBlob
+        if (!ended && shown != null && !moved) return
+        box = null
+        val body = typedIn(open)
+        if (ended && body != null && kept(open, body)) return
+        forget(open)
+        body?.let {
+            keepText(it, if (ended) ENDED else if (moved) otherVersion(open.change) else notShown(open.change.path), edit = open.editing != null || open.posted != null, open.unconfirmed)
+        }
     }
 
-    /** A box whose file the review no longer shows (it left the scope, the picked commits delete it, or the review ended) has no line to stand on: its text goes into a notice, never held out of sight. */
-    private fun letGo() {
-        val open = box ?: return
-        val service = ReviewService.of(project)
-        val change = service.changes.find { it.path == open.change.path }
-        if (change != null && change.status != 'D') return // an ended review shows no file
-        box = null
-        // an edit left as it was loses nothing: its comment still says it
-        open.text.text.trim().takeIf { it.isNotEmpty() && it != (open.editing?.body ?: open.posted?.body)?.trim() }?.let {
-            keepText(open, it, when {
-                !service.isActive -> "The review ended with this text still in its box."
-                change != null -> "The commits you picked delete ${change.name}."
-                else -> "${open.change.name} isn't in the commits you picked."
-            })
+    /**
+     * The Comments tab's Edit of [draft], a box of its own whose [text] this keeps when its review ends or the project closes
+     * with it open, as [letGo] does for the editor's box, and by it; it then [close]s. Until [parent], the box, is gone.
+     */
+    internal fun keepAtEnd(parent: Disposable, draft: Draft, text: () -> String, close: () -> Unit) {
+        val key = review.meta?.target?.key ?: return
+        fun keep() {
+            val body = typedIn(text(), draft.body)
+            if (body != null && !store(key, null, Typing(draft.copy(body = body), was = draft.body))) keepText(body, ENDED, edit = true)
+            close()
         }
+        val ended = { if (review.meta?.target?.key != key) keep() }
+        edits += ended
+        Disposer.register(parent) { edits -= ended }
+        ApplicationManager.getApplication().messageBus.connect(parent).subscribe(ProjectCloseListener.TOPIC, object : ProjectCloseListener {
+            override fun projectClosing(closing: Project) { if (closing == project) keep() }
+        })
+    }
+
+    /** The words in [open] that nothing else holds: null when empty, or an edit left as it was (its comment still says it). */
+    private fun typedIn(open: Box) = typedIn(open.text.text, open.editing?.body ?: open.posted?.body)
+
+    private fun typedIn(text: String, was: String?) = text.trim().takeIf { it.isNotEmpty() && it != was?.trim() }
+
+    /** The file at [path] as the scope shows it, or null: outside it, or deleted by it. */
+    private fun shownAt(path: String) = review.changes.find { it.path == path && it.status != 'D' }
+
+    private fun otherVersion(change: FileChange) = "The commits you picked show another version of ${change.name}."
+
+    /** Why the scope shows no file at [path]. */
+    private fun notShown(path: String) = path.substringAfterLast('/').let { name ->
+        if (review.changes.any { it.path == path }) "The commits you picked delete $name." else "$name isn't in the commits you picked."
+    }
+
+    /**
+     * Whether [body], typed in [open], is saved for when its box can stand again: its review ended, the project closes, or
+     * it is an edit of a posted comment on its way. Beside whatever else waits there; a file that can't be written keeps
+     * nothing, and it goes into a notice.
+     */
+    private fun kept(open: Box, body: String): Boolean {
+        val draft = open.editing?.copy(body = body) ?: Draft(open.change.path, open.line, open.change.newBlob, body, replyTo = open.thread?.id, startLine = open.startLine)
+        val typing = Typing(draft, was = open.editing?.body, comment = open.posted?.id)
+        return store(open.key, open.saved, typing).also { if (it) open.saved = typing }
+    }
+
+    /** [open] is done with (added, cancelled, copied, emptied): its copy in the file goes too, so it never comes back. */
+    private fun forget(open: Box) { if (open.saved != null) store(open.key, open.saved, null) }
+
+    /** Makes [typing] what review [key]'s file keeps of a box, in place of its own copy ([saved]) only, never another box's; whether it was written. */
+    private fun store(key: String, saved: Typing?, typing: Typing?): Boolean {
+        val change = { m: ReviewMeta -> m.retyped(saved, typing) }
+        return runCatching {
+            // through the service while the review is on, so what it holds in memory loses the copy as well
+            if (review.meta?.target?.key != key || !review.update(change)) ReviewMeta.change(review.git!!, key) { change(it!!) }
+            true
+        }.onFailure { thisLogger().warn("Comment being typed not saved", it) }.getOrDefault(false)
+    }
+
+    /**
+     * The first of the comments being typed when this review last ended that has a place now, back in its box: a comment on
+     * the version it was written on, a reply on its thread wherever that is now (waiting while no read brought the threads),
+     * an edit as an edit while its comment is pending, else a new one, an edit of a posted comment on that comment. It stays
+     * saved until its file is open, so never out of sight, and takes no caret: you may be typing elsewhere. Its copy stays in
+     * the file until the box is done with ([forget]), so a crash loses nothing; the next one then comes. What has no place
+     * here goes into a notice, never on a guessed line.
+     */
+    private fun takeBack() { if (box == null) review.meta?.typing.orEmpty().firstOrNull(::takenBack) }
+
+    /** Whether [typing] waits for the host: a read of its thread, or the answer to its own Save. */
+    private fun unanswered(typing: Typing) = HostThreads.of(project).let { typing.draft.replyTo != null && it.threads == null || typing.comment != null && typing.comment in it.pending }
+
+    /** Whether [typing] is back in its box; one the host already says, or with no place here, leaves the file. */
+    private fun takenBack(typing: Typing): Boolean {
+        if (unanswered(typing)) return false
+        val draft = typing.draft
+        val threads = HostThreads.of(project).threads
+        val change = shownAt(draft.path)
+        val thread = threads?.find { it.id == draft.replyTo }
+        val posted = typing.comment?.let { id -> thread?.comments?.find { it.id == id } }
+        // its Save landed, unheard: the editor closed, or the answer never came
+        if (posted != null && posted.body.trim() == draft.body) return false.also { taken(typing) }
+        val lost = when {
+            typing.comment != null && posted == null -> "This comment was deleted on $host."
+            posted?.canEdit == false -> "$host doesn't let you edit this comment now."
+            draft.replyTo != null && thread == null -> "The thread you were replying to was deleted on $host."
+            change == null -> notShown(draft.path)
+            thread == null && change.newBlob != draft.blob -> otherVersion(change)
+            else -> null
+        }
+        if (lost == null && editors().none { changeIn(it)?.path == draft.path }) return false
+        val editing = review.meta?.drafts?.find { typing.was != null && it == draft.copy(body = typing.was) }
+        if (lost == null) { box = newBox(change!!, draft.line, draft.body, editing, thread, posted, startLine = draft.startLine)?.apply { saved = typing }; return box != null }
+        // the notice holds it only once it left the file: a review ended meanwhile, or a failed write, keeps it saved
+        if (taken(typing)) keepText(draft.body, lost, edit = typing.was != null || typing.comment != null)
+        return false
+    }
+
+    /** [typing] out of the file; false when the review ended or the file can't be written. */
+    private fun taken(typing: Typing): Boolean =
+        runCatching { review.update { it.retyped(typing, null) } }.onFailure { thisLogger().warn("Kept comment not taken back", it) }.getOrDefault(false)
+
+    /**
+     * At Start: opens the file of the first comment being typed when this review last ended, the caret in its box; false
+     * when there is none.
+     */
+    fun openWaiting(): Boolean {
+        takeBack()
+        val open = box
+        val waiting = review.meta?.typing.orEmpty().firstOrNull { shownAt(it.draft.path) != null }?.draft
+        openAt(open?.change?.path ?: waiting?.path ?: return false, open?.let { threadLine(it) ?: it.line } ?: waiting?.line)
+        return true
+    }
+
+    /** Opens [path] at [line], where a comment waits, the caret in its box. */
+    private fun openAt(path: String, line: Int?) = openPath(project, path, line = line) {
+        takeBack(); editors().forEach(::render)
+        box?.text?.let { SwingUtilities.invokeLater { IdeFocusManager.getInstance(project).requestFocus(it, true) } }
     }
 
     /** [body] in a notice to copy: a plain one, as a review's own is expired at Exit. */
-    private fun keepText(was: Box, body: String, why: String, unconfirmed: Boolean = was.unconfirmed) {
+    private fun keepText(body: String, why: String, edit: Boolean, unconfirmed: Boolean = false) {
         val title = when {
             unconfirmed -> "Your edit isn't confirmed on $host"
-            was.editing != null || was.posted != null -> "Your edit wasn't saved"
+            edit -> "Your edit wasn't saved"
             else -> "Your comment wasn't added"
         }
         notify(project, title, "$why Copy it to keep it.",
-            NotificationType.WARNING, DumbAwareAction.create("Copy text") { toClipboard(body) })
+            NotificationType.WARNING, copyText(project, body))
     }
 
     /** A refused save reopens its box with the text, so nothing typed is lost; as an edit of its draft while [stillEditing]. */
     private fun reopen(was: Box, body: String, stillEditing: Boolean = true) {
         val editor = editors().firstOrNull { changeIn(it)?.path == was.change.path }
-        // its file was closed meanwhile, or another box holds text (a posted edit is refused seconds later): the text goes
-        // into a notice to copy instead, so nothing typed is ever lost
-        if (editor == null || box?.text?.text?.isNotBlank() == true) return keepText(was, body, "Its box couldn't open again here.", unconfirmed = was.posted != null)
+        // its review just ended, its file was closed meanwhile, or another box holds text (a posted edit is refused seconds
+        // later): it waits with what was kept, else goes into a notice to copy, so nothing typed is ever lost
+        val waits = review.meta?.target?.key != was.key || editor == null || box?.text?.text?.isNotBlank() == true
+        if (waits && kept(was, body)) return next()
+        if (editor == null || waits) return keepText(body, "Its box couldn't open again here.", edit = was.editing != null || was.posted != null, unconfirmed = was.posted != null).also { forget(was) }
+        // its comment gone, it would be a new one: never on another version than its line was picked on
+        if (!stillEditing && was.thread == null && changeIn(editor)?.newBlob != was.change.newBlob) return keepText(body, otherVersion(was.change), edit = was.editing != null).also { forget(was) }
         open(editor, was.line, editing = was.editing?.takeIf { stillEditing }, thread = was.thread, posted = was.posted, text = body, startLine = was.startLine ?: was.editing?.startLine, unconfirmed = was.posted != null)
+        box?.saved = was.saved
     }
 
     /** A comment body as GitHub renders it (markdown, links open in the browser), sized to the card's width less [inset]. */
@@ -616,7 +782,8 @@ class CommentInlays(private val project: Project) : Disposable {
     /** A wrapping, selectable comment text sized for the card's width. */
     private fun text(body: String) = wrappingText(body).apply { setSize(WIDTH - JBUI.scale(24), Short.MAX_VALUE.toInt()) }
 
-    override fun dispose() = Unit
+    /** The project closes with the review still open: the next load brings the text back. */
+    override fun dispose() { box?.let { open -> typedIn(open)?.let { kept(open, it) } ?: forget(open) } }
 
     /** The prototype's "+": an accent square with a white plus; clicking opens the comment box. */
     private class PlusRenderer(private val line: Int, private val onClick: () -> Unit) : GutterIconRenderer() {
@@ -629,6 +796,7 @@ class CommentInlays(private val project: Project) : Disposable {
     }
 
     companion object {
+        private const val ENDED = "The review ended with this text still in its box."
         private val WIDTH get() = JBUI.scale(620)
         private val MAX_BOX get() = JBUI.scale(260)
 

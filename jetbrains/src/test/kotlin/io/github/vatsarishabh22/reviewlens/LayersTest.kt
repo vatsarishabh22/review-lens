@@ -1,6 +1,5 @@
 package io.github.vatsarishabh22.reviewlens
 
-import io.github.vatsarishabh22.reviewlens.services.FINISH_REVIEW
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.nio.file.Files
@@ -49,13 +48,17 @@ class LayersTest {
     fun `only ReviewHosts imports a host's package`() = assertEquals(listOf("ReviewHosts.kt"),
         sources().filter { file -> uses(file).any { it.startsWith("host.") && it != "host.http" && it != "host.signin" && it != packageOf(file) } }.map { it.fileName.toString() })
 
-    /** A service offers UI by an action id (CONTRIBUTING.md); a typo there makes `getAction` null and the balloon throw. */
+    /** Code names an action by its id (CONTRIBUTING.md): a typo makes `getAction` null and a balloon throw, or drops a hint's key in silence. */
     @Test
-    fun `the Finish action id a service names is declared in plugin_xml`() =
-        assertEquals(true, Files.readString(Path.of("src/main/resources/META-INF/plugin.xml")).contains("id=\"$FINISH_REVIEW\""))
+    fun `every action id in the code is declared in plugin_xml`() {
+        val declared = Files.readString(Path.of("src/main/resources/META-INF/plugin.xml"))
+        val named = sources().flatMap { file -> code(file).flatMap { line -> Regex(""""(ReviewLens\.\w+)"""").findAll(line).map { it.groupValues[1] } } }
+        assertEquals(emptyList<String>(), named.filter { "id=\"$it\"" !in declared })
+        assertEquals(true, named.size > 5) // the pattern still finds them
+    }
 
-    /** IntelliJ's process runner and logger only (Cli runs git through them); nothing else of the IDE, no UI. */
-    private val coreMayUse = listOf("com.intellij.execution.", "com.intellij.openapi.diagnostic.")
+    /** IntelliJ's process runner and logger (Cli runs git through them), and what this computer is (Machine asks); nothing else of the IDE, no UI. */
+    private val coreMayUse = listOf("com.intellij.execution.", "com.intellij.openapi.diagnostic.", "com.intellij.util.system.OS", "com.intellij.util.EnvironmentUtil")
 
     /** By import or fully qualified name, as [uses] reads ours. */
     @Test
@@ -64,4 +67,22 @@ class LayersTest {
             code(file).flatMap { line -> Regex("""\b(?:com\.intellij|javax\.swing|java\.awt)\.[\w.]+""").findAll(line).map { it.value } }
                 .filter { name -> coreMayUse.none(name::startsWith) }.map { "${file.fileName}: $it" }
         })
+
+    /** Which system this is comes from IntelliJ's `OS` alone, and only as the default of an `os` parameter, so a test can ask for any (CONTRIBUTING.md). */
+    @Test
+    fun `the operating system is asked in one way, and passed in`() = assertEquals(emptyList<String>(),
+        (sources() + Files.walk(Path.of("src/test/kotlin")).use { s -> s.filter { it.toString().endsWith(".kt") && it.fileName.toString() != "LayersTest.kt" }.toList() }).flatMap { file ->
+            code(file).filter { line -> Regex("""os\.name|\bSystemInfo(Rt)?\b|File\.(separator|pathSeparator)""").containsMatchIn(line) || file.startsWith(root) && "OS.CURRENT" in line.replace("os: OS = OS.CURRENT", "") }
+                .map { "${file.fileName}: ${it.take(120)}" }
+        })
+
+    /** A project in WSL isn't on the IDE's computer: only [Machine] says a home folder or a variable, and nothing picks the IDE's own for it. The proxy is the IDE's: it makes the calls. */
+    @Test
+    fun `what a project's computer holds is asked of its Machine alone`() = assertEquals(emptyList<String>(),
+        sources().filter { it.fileName.toString() !in setOf("Machine.kt", "HostHttp.kt") }.flatMap { file -> code(file).filter { Regex("""user\.home|EnvironmentUtil|getenv|Machine\.LOCAL""").containsMatchIn(it) }.map { "${file.fileName}: ${it.take(120)}" } })
+
+    /** Keys are written as the user's own keymap and system have them (`keyHint`), never typed into a text. */
+    @Test
+    fun `no text names a Mac key`() = assertEquals(emptyList<String>(),
+        sources().flatMap { file -> code(file).map { it.substringBefore(" // ") }.filter { Regex("\"[^\"]*[⌥⌘⇧][^\"]*\"").containsMatchIn(it) }.map { "${file.fileName}: ${it.take(120)}" } })
 }

@@ -14,11 +14,15 @@ import java.time.Duration
 enum class SignInApp(
     val server: String, val hostName: String, val site: String, val api: String,
     val codePath: String, val tokenPath: String, val clientId: String, val scope: String, val loginField: String,
+    /** Where you revoke what you approved: only the host can end it everywhere. */
+    val accessPage: String,
+    /** Whether the page that takes the code lets you choose the account (both seen). */
+    val picksAccount: Boolean,
 ) {
     GITHUB("github.com", "GitHub", "https://github.com", "https://api.github.com", "/login/device/code", "/login/oauth/access_token",
-        "Ov23liJhGEuX2IddUX2Y", "repo read:org", "login"),
+        "Ov23liJhGEuX2IddUX2Y", "repo read:org", "login", "https://github.com/settings/applications", picksAccount = true),
     GITLAB("gitlab.com", "GitLab", "https://gitlab.com", "https://gitlab.com/api/v4", "/oauth/authorize_device", "/oauth/token",
-        "b6b70d7c0d4360015f8e14d73c2c3acb3f7507411a36f4848f55ecf697042922", "api", "username");
+        "b6b70d7c0d4360015f8e14d73c2c3acb3f7507411a36f4848f55ecf697042922", "api", "username", "https://gitlab.com/-/user_settings/applications", picksAccount = false);
 
     companion object {
         fun of(server: String) = entries.firstOrNull { it.server == server }
@@ -47,6 +51,8 @@ class DeviceFlow(
 ) : SignIn {
     private val http by lazy { http ?: HostHttp.ideClient }
     override val hostName = app.hostName
+    override val scope = app.scope
+    override val picksAccount = app.picksAccount
 
     override fun code(): DeviceCode {
         val answer = post(app.codePath, "client_id" to app.clientId, "scope" to app.scope)

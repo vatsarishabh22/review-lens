@@ -110,7 +110,7 @@
     </extensionPoints>
 
     <applicationListeners>
-        <listener class="io.github.vatsarishabh22.reviewlens.ui.SignInCard$Closing" topic="com.intellij.ide.AppLifecycleListener"/>
+        <listener class="io.github.vatsarishabh22.reviewlens.ui.SignInRun$Closing" topic="com.intellij.ide.AppLifecycleListener"/>
     </applicationListeners>
 
     <extensions defaultExtensionNs="com.intellij">

@@ -89,7 +89,7 @@ private sealed interface RemarkRow {
  * The review in progress: title, viewed progress, and the changed files grouped by folder (or the whole project
  * with the changed files marked, or every comment on the PR). Clicking a badge marks the file viewed; clicking the row opens it.
  */
-class ChangedFilesView(private val project: Project, parent: Disposable, signIn: SignInCard) : JPanel(BorderLayout()) {
+class ChangedFilesView(private val project: Project, parent: Disposable) : JPanel(BorderLayout()) {
 
     private val service = ReviewService.of(project)
     private val title = wrappingText("", JBFont.label().asBold())
@@ -138,7 +138,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable, signIn:
             }
         }.apply { isOpaque = false; border = JBUI.Borders.empty(6, 12, 0, 12) }
         val counts = JPanel(BorderLayout()).apply { isOpaque = false; add(viewedText, BorderLayout.WEST); add(syncText, BorderLayout.EAST) }
-        val head = stack(title, vgap(8), strip, vgap(6), counts, signIn, vgap(8), ends, vgap(8), toggle).apply {
+        val head = stack(title, vgap(8), strip, vgap(6), counts, vgap(8), ends, vgap(8), toggle).apply {
             border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(ReviewColors.line), JBUI.Borders.empty(6, 12, 6, 12))
         }
         add(head, BorderLayout.NORTH)
@@ -210,7 +210,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable, signIn:
         var popup: JBPopup? = null
         fun save() {
             val body = field.text.trim().takeIf { it.isNotEmpty() } ?: return
-            // refused (Finish posting, or posted since), the box stays open with what is typed: only Cancel throws it away
+            // refused (Finish posting, posted since, or a file that can't be saved), the box stays open with what is typed: only Cancel throws it away
             if (ReviewDrafts.of(project).edit(draft, body)) popup?.cancel()
         }
         DumbAwareAction.create { save() }.registerCustomShortcutSet(CommonShortcuts.getCtrlEnter(), field)
@@ -224,7 +224,9 @@ class ChangedFilesView(private val project: Project, parent: Disposable, signIn:
         val framed = JPanel(BorderLayout()).apply { border = RoundedLineBorder(ReviewColors.accent, JBUI.scale(6)); add(field) } // the editor box's outline
         val content = JPanel(BorderLayout(0, JBUI.scale(8))).apply { border = JBUI.Borders.empty(10); add(framed); add(actions, BorderLayout.SOUTH) }
         popup = JBPopupFactory.getInstance().createComponentPopupBuilder(content, field)
-            .setRequestFocus(true).setFocusable(true).setCancelKeyEnabled(true).setCancelOnClickOutside(false).createPopup()
+            .setRequestFocus(true).setFocusable(true).setCancelKeyEnabled(true).setCancelOnClickOutside(false)
+            .setCancelOnWindowDeactivation(false).createPopup() // another app and back keeps what is typed
+        CommentInlays.of(project).keepAtEnd(popup, draft, { field.text }) { popup.cancel() }
         popup.show(RelativePoint(remarkList, Point(cell.x + JBUI.scale(12), cell.y + cell.height)))
     }
 
@@ -271,7 +273,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable, signIn:
     }
 
     /** Everyone's threads and your drafts, by file in path order; within a file open before resolved, then by line. */
-    private fun remarks(): List<Remark> = remarks(HostThreads.of(project).threads, service.meta?.drafts.orEmpty(), service.changes, service.meta?.range?.to, service.hostName)
+    private fun remarks(): List<Remark> = remarks(HostThreads.of(project).threads, service.meta?.drafts.orEmpty(), service.changes, service.scopeEnd, service.hostName)
 
     private fun remarkCount() = remarks().size
 
@@ -283,7 +285,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable, signIn:
         }
         val pr = service.meta?.target?.reviewable == true
         remarkNote.text = when {
-            pr && HostThreads.of(project).threads == null -> "Couldn't load comments from ${service.hostName} · showing only yours"
+            pr && HostThreads.of(project).threads == null -> service.lost?.let { "${it.login} is signed out · showing only yours" } ?: "Couldn't load comments from ${service.hostName} · showing only yours"
             remarkModel.isEmpty -> "Nothing here."
             else -> ""
         }
@@ -339,7 +341,7 @@ class ChangedFilesView(private val project: Project, parent: Disposable, signIn:
                         name.foreground = ReviewColors.muted
                         name.font = name.font.deriveFont(mapOf(TextAttribute.STRIKETHROUGH to TextAttribute.STRIKETHROUGH_ON))
                     }
-                    val comments = ReviewDrafts.of(project).on(change).size + HostThreads.of(project).threadsOn(change, service.meta?.range?.to).size
+                    val comments = ReviewDrafts.of(project).on(change).size + HostThreads.of(project).threadsOn(change, service.scopeEnd).size
                     val counts = if (change.added == null) mutedLabel("binary") else row(
                         *listOfNotNull(JBLabel("$comments", AllIcons.General.Balloon, JBLabel.LEFT).apply { foreground = ReviewColors.muted; iconTextGap = JBUI.scale(3) }
                             .takeIf { comments > 0 }).toTypedArray(),

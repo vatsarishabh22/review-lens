@@ -341,13 +341,13 @@ class GitHubApiTest {
         assertEquals(null, client.fork())
     }
 
-    /** A source that can't renew (gh stuck behind a prompt) leaves a 401 a refusal: the call did nothing, never may-have-landed. */
+    /** A source that can't renew (gh gone, a keychain that refused; a stuck one says so: ReviewHostTest) leaves a 401 a refusal: the call did nothing, never may-have-landed. */
     @Test
     fun `a 401 whose token source throws on renewal stays a refusal, sent once`() {
         serve(401 to """{"message":"Bad credentials"}""")
         val root = "http://127.0.0.1:${server.address.port}"
         val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(),
-            tokens = gh { _ -> throw CliException("gh didn't answer in 10 s", timedOut = true) })
+            tokens = gh { _ -> throw CliException("Cannot run program \"gh\"") })
         val e = fails { api.graphql("{}", 5_000) }
         assertEquals("Bad credentials", e.message)
         assertFalse("nothing reached GitHub's side of the call", e.timedOut)
@@ -361,10 +361,12 @@ class GitHubApiTest {
         serve(401 to """{"message":"Bad credentials"}""")
         val root = "http://127.0.0.1:${server.address.port}"
         val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(),
-            tokens = gh { _ -> throw io.github.vatsarishabh22.reviewlens.core.UncheckedAccount("Couldn't tell which account gh's token is: offline") })
+            tokens = gh { _ -> throw io.github.vatsarishabh22.reviewlens.core.UncheckedAccount("Couldn't tell which account gh's token is: offline", askAgain = true) })
         val e = fails { api.graphql("{}", 5_000) }
         assertEquals("Couldn't tell which account gh's token is: offline", e.message)
         assertEquals("not refused, not may-have-landed: a write reads it as nothing posted", listOf(false, false), listOf(e.refused, e.timedOut))
+        assertTrue("its pick is made again before the next call: the prompt may be answered by then", api.refused)
+        assertTrue("a tick waits and says so, never that GitHub said no", e.unsent)
         assertEquals(1, auth.size)
     }
 
@@ -413,6 +415,7 @@ class GitHubApiTest {
         serve(401 to bad, 401 to bad, 200 to """{"data":{"x":1}}""")
         val root = "http://127.0.0.1:${server.address.port}"
         val git = io.github.vatsarishabh22.reviewlens.core.GitClient(java.nio.file.Files.createTempDirectory("review-lens-lost"))
+        check(ProcessBuilder("git", "init", "-q").directory(git.root.toFile()).start().waitFor() == 0)
         fun picked(renewal: String?): Pair<Boolean, Boolean> {
             val api = GitHubApi("github.com", token, rest = root, graphqlUrl = "$root/graphql", http = java.net.http.HttpClient.newHttpClient(), tokens = gh { _ -> renewal })
             io.github.vatsarishabh22.reviewlens.host.ReviewHosts.picked[git.root] = io.github.vatsarishabh22.reviewlens.core.Pick(GitHubClient(api, GitHubRepo("acme", "shop")))

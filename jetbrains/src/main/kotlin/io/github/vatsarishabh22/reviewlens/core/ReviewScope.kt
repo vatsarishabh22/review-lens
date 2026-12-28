@@ -113,8 +113,22 @@ fun sinceLastReview(head: String, commits: List<Commit>, seenHead: String?): Pai
     return ScopeRange(seenHead, head) to "Since your last review ($newCommits)"
 }
 
+/**
+ * The saved scope ([range] and its [label]) as picks among [commits] now (0 = newest), selected at the next Start: the
+ * commits picked, or those "Since your last review" covered. None for a whole review, whose start may be a listed
+ * commit once its stack changed, once an end of the pick is gone (a force-push), or when they are every commit now.
+ */
+fun savedPicks(range: ScopeRange, label: String, commits: List<Commit>): Set<Int> {
+    val newest = commits.indexOfFirst { it.sha == range.to }
+    val from = commits.indexOfFirst { it.sha == range.from.removeSuffix("^") }
+    if (label.startsWith(ALL_COMMITS) || newest < 0 || from < 0) return emptySet()
+    return (newest..if (range.from.endsWith("^")) from else from - 1).toSet().takeIf { it.size < commits.size }.orEmpty()
+}
+
+private const val ALL_COMMITS = "All commits"
+
 fun scopeLabel(commits: List<Commit>, picked: Collection<Commit>): String = when {
-    picked.isEmpty() || picked.size == commits.size -> "All commits (${commits.size})"
+    picked.isEmpty() || picked.size == commits.size -> "$ALL_COMMITS (${commits.size})"
     picked.size == 1 -> "Commit ${picked.first().sha.take(7)}"
     else -> "${picked.size} of ${commits.size} commits"
 }

@@ -85,6 +85,11 @@ class FinishReviewAction : ReviewAction() {
 }
 
 class ExitReviewAction : ReviewAction() {
+    /** Also on a review that couldn't be opened ([ReviewService.unopened]): its record is all Exit needs. */
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabledAndVisible = e.project?.let { ReviewService.of(it).active } != null
+    }
+
     override fun actionPerformed(e: AnActionEvent) {
         e.project?.let(::exitReview)
     }

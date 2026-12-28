@@ -39,16 +39,20 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | Layer (package) | Files | Owns |
 |---|---|---|
 | **Core** `core/` (mirrors `spec/`) | `ReviewHost` | The code host contract every host implements (the server and repository every call names, the same account on another repository, list, head ref, a stacked review's own file count) and the groups a host has or leaves null: `threads` (`ThreadSync`), `finish` (`FinishSync`: slot, one-call Finish), `checks` (`ChecksSource`), `viewed` (`ViewedSync`); its neutral types (`PullRequest`, `ViewedState`, `Checks`) |
-| | `HostKind`, `TokenSource` | One kind of host (GitHub, later GitLab): which servers it claims and how it connects a checkout (`Pick`); where an account's token comes from and what replaces one the server refused (gh's today, later glab's or the plugin's own sign-in) |
+| | `HostKind`, `TokenSource` | One kind of host (GitHub, GitLab): which servers it claims and how it connects a checkout (`Pick`); where an account's token comes from and what replaces one the server refused (gh's, glab's or Review Lens's own sign-in) |
+| | `AccountFile` | The account this checkout uses, through which sign-in, or that you signed out here. `account.json` |
+| | `FirstOpen` | The question a repository's first open asks: which account reviews it (`firstQuestion`) |
 | | `ReviewLifecycle` | Park → check out `review/<key>` → exit and restore. `active.json` |
-| | `ReviewMeta` | One PR's state, `<key>.json`: range, scope label, viewed blobs, unsent ticks, drafts, impact ticks; the viewed merge |
+| | `ReviewMeta` | One PR's state, `<key>.json`: range, scope label, viewed blobs, unsent ticks, drafts, the comment and summary being typed, impact ticks; the viewed merge |
 | | `ReviewScope` | Commit pick → `ScopeRange(from, to)` and its label; state keys |
 | | `ReviewComments`, `Remarks` | Drafts, the outbox Finish posts, suggestion blocks; the Comments tab's rows and filters |
 | | `GitClient`, `Cli`, `GitParsers`, `GitRemotes` | Thin `git` wrapper and its output parsers; remotes and the repository path in a URL |
 | | `ReviewThreads`, `Stacks`, `StackStore`, `ListedPick` | Threads as the host gives them; a PR's stack and where it is kept; a fork's pick of the listed repository |
 | **Host** `host/` | `ReviewHosts` | Picks `origin`'s host ([spec/gitlab.md](../spec/gitlab.md)) from the registered `HostKind`s: the only file that imports a host's package |
+| | `GitAccount` | Whom git connects to origin as: the SSH greeting, or the user in an HTTPS URL |
 | | `http/HostHttp` | The HTTPS transport every host shares: one bounded `send` (the JDK client, which never re-sends a write), every failure never sent, refused or may have landed, one re-send on a 401 with the `TokenSource`'s replacement, the IDE's proxy (else the shell's) and certificates. A host's own headers and refusal words are its `HostDialect` |
 | | `github/GitHubKind`, `github/GitHubClient`, `github/GitHubApi`, `github/GitHubWire` | GitHub's host: how it connects (gh's token, gh's repository, a fork's switch), its calls, its GraphQL rules on `HostHttp`, its Finish rules (`GitHubSlot`), and its GraphQL and parsers |
+| | `signin/DeviceFlow`, `signin/Accounts`, `signin/SignedInToken`, `signin/AccountChoice` | Review Lens's own sign-in ([spec/gitlab.md](../spec/gitlab.md), Signing in): the device code flow; this IDE's accounts, several per server, their list in a file and each token pair in the password store; one renewal at a time; the one choice of account for every kind of host |
 | **Services** `services/` | `ReviewSession` | Fetch a target (a PR via the host's head ref, or a branch), start or re-scope a review |
 | | `ReviewService` | Project service: the review in progress, its changed files, ticks and badges |
 | | `HostViewed` | The host's Viewed checkboxes: folded in at load, each tick sent, failures queued |
@@ -61,15 +65,24 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | **Impact map** `impact/` ([spec/impact.md](../spec/impact.md)) | `ImpactLanguage`, `PythonImpact`, `JavaImpact`, `KotlinImpact` | One extension per language: what a function is, its header, its name |
 | | `FunctionScanner`, `ChangedFunctions`, `ImpactSearch`, `CodeFiles` | Changed functions in the scope, the places that use them, which files are code |
 | **UI** `ui/` | `ReviewFlow` | Glue: background tasks, begin and exit, open file, diff (balloons are `Balloons`, in Services) |
-| | `ReviewPanel`, `AccountRow`, `PrListView`, `PrDetailView`, `ChangedFilesView` | The Review tool window |
+| | `ReviewPanel`, `AccountRow`, `ConnectScreen`, `SignInRun` (one sign-in, for either screen), `PrListView`, `PrDetailView`, `ChangedFilesView` | The Review tool window |
 | | `ReviewBanner`, `FinishReviewPopup`, `CommentInlays`, `ImpactChip`, `ImpactInlays`, `ReviewGutter`, `PrDescription`, `StackCard`, `ReviewDiffEditor` | The review bar, Finish popup, inline comments, impact chips and peeks, gutter marks, PR description |
-| | `TreeBadges`, `InlineBlame`, `ReviewStatusWidget`, `ReadOnlyGuard`, `ReviewActions`, `ReviewPrAction`, `ReviewStartup` | Other platform surfaces |
+| | `TreeBadges`, `InlineBlame`, `ReviewStatusWidget`, `ReadOnlyGuard`, `ReviewActions`, `ReviewPrAction`, `ReviewStartup`, `UnopenedReview` | Other platform surfaces |
 | | `ReviewUi` | `ReviewColors`, the **single colour source** (lazy `JBColor`s, so theme switches need no code), and shared widgets |
 
 Principles the code follows:
 - **One owner per concern.** A rule lives in one place, and everything else asks that owner.
+- **One way to ask the operating system.** IntelliJ's `OS`, only as a parameter's default (`os: OS = OS.CURRENT`), so a
+  test on any system can ask for another's answer. What the platform already does per system stays its own: running a
+  command (`runCli`), the login shell's environment (`EnvironmentUtil`), passwords (`PasswordSafe`), key names
+  (`keyHint`). A path of the IDE's meets git's in `GitClient.within` alone. `LayersTest` and `WindowsPathTest` check it; CI runs the tests on
+  Linux and Windows.
+- **A project's computer is asked, never assumed.** A project inside WSL is opened from Windows but lives on a Linux, whose
+  git, gh, glab and ssh the IDE runs for it. Their home folder and variables come from that computer: `Machine`
+  (`git.machine`), never `user.home` or `EnvironmentUtil` (`LayersTest`). What the IDE does itself stays its own: Review
+  Lens's sign-ins, the proxy. `WslTest` runs in a real WSL on CI.
 - **An interface only where a second implementation is planned:** `ReviewHost`, `HostKind`, `HostDialect` (GitLab,
-  0.2.0), `TokenSource` (glab's token, then the plugin's own sign-in) and `ImpactLanguage` (one per language). Each layer
+  0.2.0), `TokenSource` (gh's, glab's, Review Lens's own) and `ImpactLanguage` (one per language). Each layer
   imports only the layers below it, and only `ReviewHosts` imports a host's package; `LayersTest` fails otherwise.
 - **A host does all it promises.** A group it doesn't have (`threads`, `finish`, `checks`, `viewed`) is null, never a
   method that throws "not built yet": the services read it as not read (so your posted drafts keep showing), never as a failed read. Leaving

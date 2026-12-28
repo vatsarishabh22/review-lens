@@ -18,6 +18,7 @@ import com.intellij.ui.EditorNotifications
 import com.intellij.util.concurrency.AppExecutorUtil
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.*
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -68,6 +69,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
 
     @Volatile var active: ActiveReview? = null; private set
     @Volatile var meta: ReviewMeta? = null; private set
+    /** Why the review the checkout is on ([active]) isn't open; null when it is, or there is none. Only Exit works on it. */
+    @Volatile var unopened: Unopened? = null; private set
     @Volatile var changes: List<FileChange> = emptyList(); private set
     /** Every tracked path at the review's checkout, for the panel's whole-project view. */
     @Volatile var trackedFiles: List<String> = emptyList(); private set
@@ -76,15 +79,16 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     val hostName get() = account?.name ?: ReviewHosts.nameOf(git)
     val isActive get() = meta != null
 
-    /** The account this review lost its sign-in as ([account]), and whether your Sign out here did it ([byYou]): spec/gitlab.md, step 7. */
-    data class Lost(val account: InUse, val byYou: Boolean) {
-        val login get() = account.login
-    }
+    /**
+     * The account the review is signed out of (spec/gitlab.md, step 7), null while it is signed in; in memory only. Once set
+     * nothing asks the host or a tool for this review, and only a switch to another account ([switched]) or its end clears it.
+     */
+    @Volatile var lost: InUse? = null; private set
 
-    /** The review's lost sign-in, null while its account is signed in; in memory only, so a restart reads it as elsewhere. */
-    @Volatile var lost: Lost? = null; private set
+    /** The review last left signed out, by key, and its scope then: its next Start on that scope says all is back ([ReviewFlow]). */
+    var leftSignedOut: Pair<String, ScopeRange>? = null
 
-    /** The pick the review's last load made, by the review's key: whom its calls go as. Written only by [reload]. */
+    /** The pick the review's last load made, by the review's key: whom its calls go as. Written only by [reload] and [switched]. */
     @Volatile private var held: Pair<String, Pick>? = null
 
     /** Whom the review goes as: the pick its last load made; null outside a review, on a branch, or when the pick failed. */
@@ -99,14 +103,15 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
 
     /** Whether the review's own pick names [login] on [server], or it was lost as it: what a Sign out may remember for its checkout. */
     private fun namedAs(server: String, login: String): Boolean = account?.let { ReviewHosts.names(it, server, login) } == true ||
-        lost?.let { it.account.server == server && it.login.equals(login, ignoreCase = true) } == true
+        lost?.let { it.server == server && it.login.equals(login, ignoreCase = true) } == true
 
     /**
      * The host a review's call goes to (a thread write, Finish's read and post): the load's while still usable (not refused,
      * the remembered account, no sign-in change waiting to load), else picked again for this call; one that answers loads
-     * the review again, owed while a step holds it, so a lost review recovers (gh auth login in a terminal). Picks: off EDT.
+     * the review again, owed while a step holds it. A signed-out review ([lost]) has none, nor picks one. Picks: off EDT.
      */
     fun callHost(): ReviewHost {
+        lost?.let { throw CliException("${it.login} is signed out", unsent = true) }
         val g = git ?: throw CliException("No review in progress")
         val target = meta?.target ?: throw CliException("No review in progress")
         val usable = working(g, target.key)?.takeIf { !accountLoadOwed() }?.host
@@ -117,14 +122,24 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     private fun working(g: GitClient, key: String?): Pick? = held?.takeIf { (k, p) -> k == key && p.host != null && ReviewHosts.usable(g, p) }?.second
 
     /**
+     * Asked as a tick is made, answered as its turn comes, the review maybe ended since: whether the pick it goes on may no
+     * longer be used ([ReviewHosts.usable]), as only a file says that another IDE signed out or switched here.
+     */
+    @Synchronized
+    fun leaving(): () -> Boolean {
+        val g = git; val p = held?.second
+        return { g != null && p?.host != null && !ReviewHosts.usable(g, p) }
+    }
+
+    /**
      * A pick made again for a call: its host, after asking for the load that recovers the review ([Owed.recover]); no host
      * is the call's failure, and one that finds the account lost loads the review again, so it says so (a stuck keychain loses nothing).
      */
     private fun pickAgain(g: GitClient): ReviewHost {
         val p = ReviewHosts.fresh(g)
         // a sign-in load owed or running already answers whether it is lost
-        if (lost == null && !accountLoadOwed() && ReviewHosts.lostOf(p) != null) reloadAccount()
-        return (p.host ?: throw noHost(p.why)).also { owe(Owed(null, recover = true)) }
+        if (!accountLoadOwed() && ReviewHosts.lostOf(p) != null) reloadAccount()
+        return (p.host ?: throw noHost(p.said)).also { owe(Owed(recover = true)) }
     }
 
     /** A load for a sign-in change waits or runs: the held pick is the one it replaces. */
@@ -137,11 +152,11 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     @Volatile var loads = 0; private set
 
     /**
-     * A load owed to a sign-in change ([reloadAccount]): your Sign out in this window that caused it, if it did, and who
-     * hears it. [recover]: asked by a call that picked again ([pickAgain]), so a load that ran meanwhile may have done it.
-     * [drop]: a Sign out's, whose old answer is dropped at once, so any load until it runs answers nothing ([reload]).
+     * A load owed to a sign-in change ([reloadAccount]), and who hears it. [recover]: asked by a call that picked again
+     * ([pickAgain]), so a load that ran meanwhile may have done it. [drop]: a Sign out's, whose old answer is dropped at
+     * once, so any load until it runs answers nothing ([reload]).
      */
-    private class Owed(val signedOut: String?, val then: (Lost?, Int, String?) -> Unit = { _, _, _ -> }, val recover: Boolean = false, val drop: Boolean = false)
+    private class Owed(val then: (InUse?, Int) -> Unit = { _, _ -> }, val recover: Boolean = false, val drop: Boolean = false)
 
     /** The loads owed to a sign-in change, run as one once the step holding the review lets go. */
     private val owed = mutableListOf<Owed>()
@@ -165,14 +180,12 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     }
 
     /**
-     * The review loaded again because its sign-in changed (spec/gitlab.md, step 7): signed in again, signed out, or a
-     * call refused (401). Silent; while another step holds the review it is owed and runs once that step lets go, never
-     * dropped. [then] hears on EDT whether it is lost now, how many waiting ticks it sent, and the tool it goes on
-     * through (gh, glab; null for Review Lens's own). [signedOut]: your Sign out of that account in this window caused it,
-     * so a loss of it is yours, carried by the load it caused whatever ran between. [drop]: a Sign out's, the old answer
-     * dropped with the owe under the publish lock, so no tick goes on the removed token after it and no load between adopts it.
+     * The review loaded again because its sign-in changed (spec/gitlab.md, step 7): a new one, signed out, or a
+     * call refused (401); one signed out already stays so. Silent; while another step holds the review it is owed and runs once that step lets go, never
+     * dropped. [then] hears on EDT whether it is lost now and how many waiting ticks it sent. [drop]: a Sign out's, the old
+     * answer dropped with the owe under the publish lock, so no tick goes on the removed token after it and no load between adopts it.
      */
-    fun reloadAccount(signedOut: String? = null, drop: Boolean = false, then: (Lost?, Int, String?) -> Unit = { _, _, _ -> }) = owe(Owed(signedOut, then, drop = drop))
+    fun reloadAccount(drop: Boolean = false, then: (InUse?, Int) -> Unit = { _, _ -> }) = owe(Owed(then, drop = drop))
 
     private fun owe(load: Owed) {
         // a call's ask joins nothing already owed: the load waiting answers it, a failed one's at the next step's end (spec step 7)
@@ -202,28 +215,22 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         // taken whole, the catch right after it: anything that throws from here is a failed load, owed again
         val all = synchronized(owed) { owed.toList().also { owed.clear() } }
         var waited = 0
-        var tool: String? = null
         var skipped = false
         val e = runCatching {
-            // one load for all owed: a Sign out among them is carried, never dropped by a load owed without one
-            val out = all.lastOrNull { it.signedOut != null }?.signedOut
             // nothing owed (another run took it first), or only calls' asks while a load since left the review on a working
-            // pick (never one lost): nothing is left to recover
+            // pick: nothing is left to recover
             if (!runsLoad(all.size, all.all { it.recover }, git?.let { working(it, meta?.target?.key) } != null)) { skipped = true; return@runCatching }
             // dropped under the claim: nothing more goes out on the token that changed, and this load answers as the new pick
             HostViewed.of(project).drop()
-            val handed = reload(claim, fresh = true, signedOut = out)
-            tool = account?.takeIf { it.host != null }?.cli
-            // your Sign out reached a review that has since ended (Exit, Finish): forgotten as outside a review
-            if (out != null && !isActive) git?.let { g -> forgetSignedOut(g, out) }
+            val handed = reload(claim, fresh = true)
             // what the load handed the host, after its list (a tick on a file without a Viewed box there waited for
             // nothing); its Viewed read failed (offline): nothing went out, so the notice names none sent
             waited = sentAfter(handed, HostViewed.of(project).status)
         // a cancellation too (blocking code's, a ProcessCanceledException): rethrown, it would hold the review for good
         }.onFailure { if (it !is CancellationException) thisLogger().warn("Review not loaded again after its sign-in changed", it) }.exceptionOrNull()
-        // failed: owed again before the release, so no call or load ever finds nothing owed, the Sign out's carry kept
-        // and its calls still picking again; parked unless a sign-in change was owed meanwhile (a call's ask is none), so its
-        // own end runs nothing: the next step's end or a sign-in change owed since runs it; said each time, its words once it loads
+        // failed: owed again before the release, so no call or load ever finds nothing owed and its calls still pick again;
+        // parked unless a sign-in change was owed meanwhile (a call's ask is none), so its own end runs nothing: the next
+        // step's end or a sign-in change owed since runs it; said each time, its words once it loads
         if (e != null) synchronized(owed) { parked = (claim to owed.size + all.size).takeIf { owed.all { it.recover } }; owed.addAll(0, all) }
         val now = lost // this load's own: once released, another step's load may change it before the words are said
         busy.release(claim)
@@ -231,48 +238,79 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         ApplicationManager.getApplication().invokeLater({
             if (e != null) notifyInReview(project, "Couldn't load the review again",
                 "Your account changed, and reading the review ${if (e is CancellationException) "was cancelled" else "failed: ${e.message ?: e.javaClass.simpleName}"}. It loads again when your next step ends.", NotificationType.WARNING)
-            else all.forEach { it.then(now, waited, tool) }
+            else all.forEach { it.then(now, waited) }
         }, project.disposed)
     }
 
     /**
-     * At Exit, once checked out and before the load that ends the review (your own Sign out here, step 7): the repository
-     * forgets the account the review was lost as yours. A Sign out whose load is still owed forgets once it runs. Picks: off EDT.
+     * Your Sign out of [g]'s repository, leaving [login], whether it did: written while nothing holds the window, so no
+     * review opens as the account in between; never under one. A tick of a review since left, still waiting its turn, stays queued ([HostViewed.drop]).
      */
-    fun forgetAtExit() { lost?.takeIf { it.byYou }?.let { l -> git?.let { forgetSignedOut(it, l.login) } } }
+    private fun signOutHere(g: GitClient, server: String, login: String): Boolean =
+        busy.whileFree { !isActive && true.also { ReviewHosts.signOutHere(g, server, login); HostViewed.of(project).drop() } } == true
 
-    /** Your Sign out of [out]: the repository forgets it, only while a pick made now still finds it lost (gh's sign-in of it since keeps it). */
-    private fun forgetSignedOut(g: GitClient, out: String) {
-        val it = forgets(out, runCatching { ReviewHosts.fresh(g) }.getOrNull()) ?: return
-        runCatching { AccountFile(g).forget(it.server, it.login) }.onFailure { e -> thisLogger().warn("Account not forgotten after Sign out", e) }
-    }
-
-    /** The "isn't signed in any more" warning while its review stays lost: it asks to keep ticking, so it ends with the loss. */
+    /** The "is signed out" balloon while its review stays signed out: it ends with that. */
     @Volatile private var lostWarning: Notification? = null
 
-    private fun sayLost(now: Lost) {
-        if (now.byYou) return // your own Sign out is said by the click
-        lostWarning = notify(project, "${now.login} isn't signed in any more", lostLine(meta?.target?.unit?.viewedOnHost != false), NotificationType.WARNING)
+    /** Reads the password store and gh's own file for who else could go on: off EDT, no call. */
+    private fun sayLost(now: InUse) {
+        val others = git?.let { ReviewHosts.held(it, now.server, null, null) }.orEmpty().any { !it.login.equals(now.login, ignoreCase = true) }
+        lostWarning = notify(project, "${now.login} is signed out", signedOutLine(hostName, others), NotificationType.ERROR, ActionManager.getInstance().getAction(EXIT_REVIEW))
+    }
+
+    private fun endLostWarning() { lostWarning?.let { n -> lostWarning = null; ApplicationManager.getApplication().invokeLater(n::expire) } }
+
+    /**
+     * Another account was picked for the open review and written (its switch's step): it goes as that one from now on, signed
+     * out no more, whatever its load then finds. Its pick only names the account: with no host held, the load and every
+     * call pick again.
+     */
+    @Synchronized
+    fun switched() {
+        lost = null; endLostWarning()
+        held = meta?.target?.key?.let { k -> git?.let { g -> ReviewHosts.current(g)?.let { p ->
+            // named by the file just written: a sign-in change since dropped what the pick said, and a load that then fails brings none
+            val server = p.host?.server ?: p.server
+            k to p.copy(host = null, server = server, remembered = p.remembered ?: server?.let(AccountFile(g)::login))
+        } } }
+    }
+
+    /**
+     * Review [r] as saved with its scope's changes, or why it can't be opened: its file unreadable, empty or gone, or git
+     * without its commits. One already on screen stays there: this throws, publishing nothing.
+     */
+    private fun opened(git: GitClient, r: ActiveReview): Pair<Pair<ReviewMeta, List<FileChange>>?, Unopened?> {
+        fun not(e: CliException, why: String, file: Path? = null) = if (isActive) throw e else null to Unopened(r, why, file)
+        val unread = couldNot("read")
+        val saved = try { ReviewMeta.load(git, r.target.key) } catch (e: CliException) { return not(e, unread, ReviewMeta.fileFor(git, r.target.key)) }
+            ?: return not(CliException(unread), unread)
+        // git's own words are in the log (runCli)
+        return try { (saved to git.changes(saved.range)) to null } catch (e: CliException) { not(e, "Git couldn't read this review's commits") }
     }
 
     /**
      * Re-reads which review is active and recomputes its changes, for the step holding [by]: only the load on opening and
      * the checkouts of Start, re-scope and Exit, so two never overlap, and one whose claim was since replaced publishes
-     * nothing. A review lost as the account you [signedOut] here, the click this load is for, is yours. A load for a sign-in
-     * change ([fresh]) picks again; another keeps the review's pick while it is usable. None answers while a Sign out's
-     * load is owed, a sign-in's included when the click came after its pick (its ticks wait for it). The queued ticks it
-     * handed the host, by the host's list as it answered. Runs git: off EDT.
+     * nothing. A load for a sign-in change ([fresh]) picks again; another keeps the review's pick while it is usable; a
+     * signed-out review's ([lost]) keeps the pick that found it so, picking nothing. None
+     * answers while a Sign out's load is owed, a sign-in's included when the click came after its pick (its ticks wait for
+     * it). The queued ticks it handed the host, by the host's list as it answered. A review not open yet, or switching to
+     * the account, is reached by no sign-in change of it, so a load picks again, before it publishes, when one since may
+     * have ended its pick (spec/gitlab.md, Signing in, step 5). Runs git: off EDT.
      */
-    fun reload(by: Busy.Claim, fresh: Boolean = false, signedOut: String? = null): Int {
+    fun reload(by: Busy.Claim, fresh: Boolean = false): Int {
         val git = git ?: project.basePath?.let { runCatching { GitClient.forProject(it) }.getOrNull() }?.also { git = it } ?: return 0
         val review = ReviewLifecycle(git).active()
-        val read = review?.let { ReviewMeta.load(git, it.target.key) }
-        val changed = read?.let { git.changes(it.range) }.orEmpty()
+        val (open, stuck) = review?.let { opened(git, it) } ?: (null to null)
+        val read = open?.first
+        val changed = open?.second.orEmpty()
         // whose sign-in the review goes on with, picked once and given to the load's calls: a host answering, the account
         // lost, or neither known (a CLI that didn't answer); a branch sends nothing and picks nothing
-        fun again() = runCatching { ReviewHosts.fresh(git) }.getOrNull()
         val key = read?.target?.takeIf { it.reviewable }?.key
-        var pick = key?.let { k -> if (fresh) again() else working(git, k) ?: runCatching { ReviewHosts.now(git) }.getOrNull() }
+        val out = held?.takeIf { (k, _) -> lost != null && k == key }?.second
+        fun again() = out ?: runCatching { ReviewHosts.fresh(git) }.getOrNull()
+        var since = ReviewHosts.forgetCount() // before the pick: a sign-in change after it may have ended the account picked
+        var pick = key?.let { k -> if (fresh || out != null) again() else working(git, k) ?: runCatching { ReviewHosts.now(git) }.getOrNull() }
         var reads = 0
         fun answer() = read?.let { reads++; it to HostViewed.of(project).answer(git, it, changed, pick) }
         var heard = answer()
@@ -280,7 +318,8 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         // the load never holds a pick it didn't read; past them, a pick says whether the account is lost, else the refused
         // pick stays held and a call or a waiting tick picks again (askIfBack). Every answer goes through it
         fun checked() {
-            while (key != null && refused(heard?.second?.second)) {
+            // or its tool stuck after a 401: another sign-in of the account may work
+            while (key != null && (refused(heard?.second?.second) || pick?.host?.refused == true)) {
                 val next = again()
                 if (next?.host == null || reads >= 3) { if (next?.host == null) pick = next; return }
                 pick = next; heard = answer()
@@ -291,17 +330,25 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         // (spec step 7): Review Lens's own pick carries what the file names then, so it stays the review's usable pick; a
         // tool's (asked for nobody, or a stand-in) is picked again by name and Viewed read on it, so nothing goes on a
         // nameless token
-        pick?.inUse(emptyList(), viewer = heard?.second?.second?.viewer)?.takeIf { pick?.remembered == null && busy.holds(by) }?.let { u ->
-            ReviewHosts.remember(git, u.server, u.login)
+        fun named() = pick?.inUse(emptyList(), viewer = heard?.second?.second?.viewer)?.takeIf { pick?.remembered == null && busy.holds(by) }?.let { u ->
+            ReviewHosts.remember(git, u.server, u.login, pick?.via)
             if (pick?.cli == null) pick = pick?.copy(remembered = AccountFile(git).login(u.server)) else { pick = again(); heard = answer(); checked() }
         }
+        named()
         val tracked = if (read != null) git.trackedFiles() else emptyList()
         // published under update()'s lock, from the file as it is then, so a tick saved meanwhile stays on screen; what is
         // still queued joins the tick line under the same lock, so a tick made from now on queues behind it, as clicked
-        val lostNow = pick?.let(ReviewHosts::lostOf)
         var handed = 0
-        val nowLost = synchronized(this) {
-            if (!busy.holds(by)) return 0
+        var nowLost: InUse? = null
+        /** Publishes the load; false, publishing nothing, when a sign-in change since the pick may have ended it. */
+        fun publish(): Boolean = synchronized(this) {
+            if (!busy.holds(by)) return true
+            // not open yet: any change since; open: one that ended this pick's account (a switch's), never another's, which
+            // leaves it working
+            if (key != null && if (isActive) pick?.let { ReviewHosts.endedSince(since, it) } == true else ReviewHosts.forgetCount() != since) return false
+            val lostNow = pick?.let(ReviewHosts::lostOf)
+            // a review that ended reads as ended before its files go: a redraw in between never takes them for out of scope
+            if (heard == null) meta = null
             changes = changed
             trackedFiles = tracked
             // every load answers for the review it publishes, none once it ended: a tick still out for one gone answers
@@ -311,17 +358,28 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
             HostViewed.of(project).adopt(heard?.second?.second?.takeIf { !waits }?.let { heard(it, lostNow) } ?: HostViewed.View(null, null, HostViewed.Status.LOCAL),
                 fresh = review?.target?.key != active?.target?.key)
             active = review
-            meta = heard?.let { (read, answer) -> ReviewMeta.foldIn(git, read, answer.first) }
-            // the host answered: signed in again; another failure (offline) keeps what was known
-            val (kept, said) = lostAfterLoad(lost, read?.target?.reviewable, lostNow, pick?.host != null, signedOut)
+            unopened = stuck
+            // a file that can't take it keeps nothing back: the review shows, Exit works, and the next save has it
+            meta = heard?.let { (read, answer) -> try { ReviewMeta.foldIn(git, read, answer.first) } catch (e: CliException) {
+                ReviewMeta.owe(git, read.target.key) { if (it == read) answer.first else it }
+                runCatching { ReviewMeta.load(git, read.target.key) }.getOrNull() ?: answer.first // a draft saved meanwhile is newer, and stays
+            } }
+            // another failure (offline) keeps what was known
+            val (kept, said) = lostAfterLoad(lost, read?.target?.reviewable, lostNow, pick?.host != null)
             lost = kept
-            // signed in again, the review ended (Exit), or another account lost now: the old warning goes with its loss
-            if (kept == null || said != null) lostWarning?.let { n -> lostWarning = null; ApplicationManager.getApplication().invokeLater(n::expire) }
+            // the review ended (Exit): the warning goes with its loss
+            if (kept == null) endLostWarning()
             held = key?.let { k -> pick?.let { k to it } }
             loads++
             meta?.let(HostViewed.of(project)::sendable)?.takeIf { it.isNotEmpty() }?.let { handed = it.size; send(it) }
-            said
+            nowLost = said
+            true
         }
+        while (!publish()) {
+            since = ReviewHosts.forgetCount(); reads = 0
+            pick = again(); heard = answer(); checked(); named()
+        }
+        if (!busy.holds(by)) return 0 // replaced meanwhile: it published nothing
         // the load's own threads read goes on the load's pick, never picking again
         HostThreads.of(project).load { ReviewHosts.forReview(git, pick, read?.target ?: throw CliException("No review in progress")) }
         fireChanged()
@@ -329,10 +387,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         return handed
     }
 
-    fun relativePath(file: VirtualFile): String? {
-        val base = git?.root?.toString() ?: return null
-        return file.path.takeIf { it.startsWith("$base/") }?.removePrefix("$base/")
-    }
+    fun relativePath(file: VirtualFile): String? = git?.within(file.path)
 
     fun changeFor(file: VirtualFile): FileChange? = relativePath(file)?.let { path -> changes.find { it.path == path } }
 
@@ -355,10 +410,11 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         val current = meta ?: return
         // A PR tick is queued even when the host is unreachable now, so the next load sends it instead of erasing it.
         val sent = files.filter { HostViewed.of(project).sends(current, it) }.associate { it.path to viewed }
-        update { m ->
+        val saved = updateOrSay("Viewed isn't saved") { m ->
             m.copy(reviewed = if (viewed) m.reviewed + files.associate { it.path to it.newBlob } else m.reviewed - files.map { it.path }.toSet(),
                 unsent = if (sent.isEmpty()) m.unsent else m.unsent.orEmpty() + sent)
         }
+        if (!saved) return
         // the last tick is the moment to finish: say so once, with the way to do it
         if (viewed && current.target.reviewable && reviewedCount() == changes.size) notify(project, "All ${changes.size} files viewed",
             "Finish the review to post a verdict, or mark it reviewed without posting.", NotificationType.INFORMATION,
@@ -367,14 +423,13 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         askIfBack(sent)
     }
 
-    /** A check of the lost account in flight ([askIfBack]): one at a time, as a gh stuck on a prompt waits 10 s per pick. */
+    /** A check of the account in flight ([askIfBack]): one at a time, as a gh stuck on a prompt waits 10 s per pick. */
     private val asking = AtomicBoolean()
 
     /**
-     * A tick that waits because the review is lost, its held pick was refused (a load that ended on a 401), or that pick
-     * has no host (a keychain or tool that couldn't be asked), asks once, on its own thread, whether the
-     * account works again (gh auth login in a terminal): a pick that answers loads the review again ([pickAgain]), which
-     * sends what waited.
+     * A tick that waits because the review's held pick was refused (a load that ended on a 401), or that pick has no host
+     * (a keychain or tool that couldn't be asked), asks once, on its own thread, whether the account works again: a pick
+     * that answers loads the review again ([pickAgain]), which sends what waited. A signed-out review ([lost]) asks nobody.
      */
     private fun askIfBack(sent: Map<String, Boolean>) {
         val g = git ?: return
@@ -388,16 +443,18 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
      * old account marks viewed on the host at its version now, read through the dropped answer ([HostViewed.viewedOnHost]:
      * a push since leaves a changed file out, a tick unconfirmed at the drop stays queued; with none, through the review's
      * pick); when that couldn't be read, it takes the saved reviews' rule: every saved review whose scope ends at its head
-     * in [heads] ([ReviewMeta.carryAll]).
+     * in [heads] ([ReviewMeta.carryAll]). The [same] account through its other sign-in is only dropped: the host knows what
+     * it viewed, and a file you unticked there since would be ticked again.
      * Only for the switch holding [by]. The tick lock is held for the drop only: the read and the carry run the network
      * and git, and a tick on the EDT must never wait on them ([ReviewMeta.change] keeps the files' writes in order).
      */
-    fun carry(by: Busy.Claim, git: GitClient, heads: Map<String, String>) {
+    fun carry(by: Busy.Claim, git: GitClient, heads: Map<String, String>, same: Boolean = false) {
         val viewed = HostViewed.of(project)
         val (dropped, open) = synchronized(this) {
             if (!busy.holds(by)) return
             viewed.drop() to meta?.let { it to changes }
         }
+        if (same) return
         // no answer to drop (a Sign out dropped it already, or the load's read failed): read as the old account through the
         // review's usable pick, which sends nothing; none (lost, refused), or a repository it can't name, leaves the saved rule
         val read = dropped?.sync ?: open?.let { (saved, _) -> runCatching { ReviewHosts.forReview(git, working(git, saved.target.key), saved.target).viewed }.getOrNull() }
@@ -418,7 +475,7 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     /** The host took [sent], ticks of review [key] ([confirmedIn]). */
     @Synchronized
     private fun confirmSent(key: String, sent: Map<String, Boolean>) {
-        update { confirmedIn(it, key, sent) }
+        runCatching { updateHappened { confirmedIn(it, key, sent) } }.onFailure { thisLogger().warn("A sent tick's answer not saved", it) }
     }
 
     /** Every change to the saved review: written at once (it survives exit and a crash), then the editor and panel redraw; false when no review is loaded. */
@@ -430,6 +487,25 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
         meta = ReviewMeta.change(git!!, current.target.key) { change(it ?: current) }
         fireChanged()
         return true
+    }
+
+    /** The commit this window shows, checked out at its last load: what its comments are placed on, whatever another IDE on this folder picked since. */
+    val scopeEnd: String? get() = active?.head ?: meta?.range?.to
+
+    /** [update] for what happened already (a Finish posted): a file that can't be saved throws, the change kept all the same ([ReviewMeta.owe]). */
+    @Synchronized
+    fun updateHappened(change: (ReviewMeta) -> ReviewMeta) {
+        try { update(change) } catch (e: CliException) {
+            meta = meta?.let(change)?.also { ReviewMeta.owe(git!!, it.target.key, change) }
+            fireChanged()
+            throw e
+        }
+    }
+
+    /** [update] from a click: a file that can't be saved changes nothing and is said, titled [unsaved] and ended by [more]. */
+    fun updateOrSay(unsaved: String, more: String = "", change: (ReviewMeta) -> ReviewMeta): Boolean = try { update(change) } catch (e: CliException) {
+        notifyInReview(project, unsaved, "${e.message}.$more", NotificationType.WARNING)
+        false
     }
 
     /** The file before [before] in path order, wrapping around. */
@@ -457,75 +533,103 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
 
         private fun openProjects() = ProjectManager.getInstance().openProjects.filter { !it.isDisposed }
 
+        /** How a Sign out ended: it [waits] for this window's review (false) or one still opening here (true), nothing changed; or it is done, [last] when the account's sign-in left the IDE too, [kept] why it couldn't, [unread] why nobody could tell if it should, so nothing was removed. */
+        data class SignedOut(val waits: Boolean? = null, val last: Boolean = false, val kept: String? = null, val unread: String? = null)
+
         /**
-         * Your Sign out of [login] on [server] in [here]'s window, [remove] taking it from the password store, true when the
-         * store still held it (spec/gitlab.md, step 5): the cache's picks naming it go, so the list and Start pick again,
-         * and every open review going as it loads again (owed while a step holds it), its Viewed answer dropped at once so
-         * no tick goes on the removed token after it, [then] hearing each on EDT. A [remove] that never began (the
-         * keychain couldn't be read: [CliException.unsent]) took nothing, so no review loads; one that fails partway may
-         * have taken the pair already: the reviews load again all the same, unheard. Either failure goes on to the caller.
-         * ponytail: a project still starting or restoring a review (not active yet) keeps its load's
-         * token, removed from the store but not revoked; reload it too if that ever matters. Whether the store held it, and
-         * the reviews going as it. Off EDT.
+         * What a Sign out clicked in [here]'s window waits for (spec/gitlab.md, step 5): its review (false), or one still opening
+         * (true); null when nothing holds it, an account switch included, which refuses the click ([signedOut]). Another repository's review never does. Read at the menu and
+         * again at the click.
          */
-        fun signedOut(here: Project, server: String, login: String, remove: () -> Boolean, then: (Project, Lost?, String?) -> Unit): Pair<Boolean, List<Project>> {
-            // each review whose own pick named it remembers it when nothing is (spec step 7), from the review, never through the
-            // pick cache, and before the removal: a pick made meanwhile asks gh or glab for it by name, never whoever they hold
-            fun remember(reviews: List<Project>) = reviews.forEach { p -> of(p).takeIf { it.namedAs(server, login) }?.git?.let { ReviewHosts.remember(it, server, login) } }
-            remember(reviewsGoingAs(server, login))
+        fun signOutWaits(here: Project): Boolean? = of(here).let { r -> synchronized(r) { holdsSignOut(r.isActive, r.ending, here = true, goesAs = true) } }
+
+        /**
+         * Whether another window than [here]'s keeps [login]'s sign-in on [server] in the IDE, though no repository's file names
+         * it: a review as it, or one still opening or switching account, whose account isn't known yet.
+         */
+        private fun usedElsewhere(here: Project, server: String, login: String): Boolean =
+            (openProjects() - here).any { p -> of(p).let { r -> synchronized(r) { holdsSignOut(r.isActive, r.ending, here = false, r.goesAs(server, login)) } } != null }
+
+        /**
+         * Whether a window holds a Sign out, or the sign-in it would take out of the IDE, and by a review still opening or switching account (true), whose account isn't
+         * known yet, or an open one (false): any in the window clicked in ([here]), as Sign out is for the list, in another
+         * only one that [goesAs] it.
+         */
+        internal fun holdsSignOut(active: Boolean, ending: Ending?, here: Boolean, goesAs: Boolean): Boolean? = when {
+            active && (here || goesAs) -> false
+            active -> true.takeIf { ending == Ending.ACCOUNT }
+            else -> true.takeIf { ending == Ending.LOADING || ending == Ending.SWITCHING || !here && ending == Ending.ACCOUNT }
+        }
+
+        /**
+         * Your Sign out of [git]'s repository in [here]'s window, leaving [login] on [server] (spec/gitlab.md, step 5): refused
+         * while a review holds it ([signOutWaits]); else this repository only, and when it was the [last] to use Review Lens's
+         * own sign-in of the account, and no window goes as it, [remove] takes that out of the IDE ([removed]). Throws only
+         * with nothing changed: once the repository is signed out, what fails after it is told ([SignedOut.unread], [SignedOut.kept]). Off EDT.
+         */
+        fun signedOut(here: Project, git: GitClient, server: String, login: String, last: () -> Boolean = { ReviewHosts.lastUse(git, server, login) },
+                      remove: () -> Boolean = { ReviewHosts.signOut(server, login) }): SignedOut {
+            if (!of(here).signOutHere(git, server, login)) return SignedOut(waits = signOutWaits(here) ?: true)
+            val alone = runCatching(last).onFailure { thisLogger().warn("A Sign out couldn't tell who else uses the account", it) }.getOrElse { return SignedOut(unread = it.message ?: it.javaClass.simpleName) }
+            return runCatching {
+                if (!alone || usedElsewhere(here, server, login)) return SignedOut()
+                removed(server, login, remove)
+            }.onFailure { thisLogger().warn("A sign-in stayed in the IDE", it) }
+                .fold({ SignedOut(last = true) }, { SignedOut(kept = it.message ?: it.javaClass.simpleName) })
+        }
+
+        /**
+         * "Remove it" for an account just connected (spec/gitlab.md, step 7): out of the IDE, unless a repository or another
+         * window than [here]'s uses it (false). Off EDT.
+         */
+        fun removeUnused(here: Project, server: String, login: String): Boolean {
+            if (ReviewHosts.inUseAnywhere(server, login) || usedElsewhere(here, server, login)) return false
+            removed(server, login) { ReviewHosts.signOut(server, login) }
+            return true
+        }
+
+        /**
+         * [login]'s sign-in on [server] taken by [remove], whether the store held it: the cache's picks naming it go, so the
+         * list and Start pick again, and a review that opened as it meanwhile loads again (owed while a step holds it), its
+         * Viewed answer dropped at once so no tick goes on the removed token after it. One that fails partway may have taken
+         * the sign-in already: forgotten and loaded again all the same, its failure going on to the caller.
+         * A review still starting or restored (not open yet) picks again by itself before it opens ([reload]).
+         */
+        internal fun removed(server: String, login: String, remove: () -> Boolean): Boolean {
             val removed = runCatching(remove)
-            val reviews = reviewsGoingAs(server, login) // after the removal: a review that began going as it meanwhile loads again too
-            val done = removed.getOrElse { (it as? CliException)?.unsent != true }
+            // forgotten before the open reviews are read: one opening now either is among them, or sees the count moved and picks again
             ReviewHosts.forgetPicksNaming(server, login)
-            // this window's load carries the click, so its loss is yours (no "isn't signed in any more") and its end forgets
-            // the account, whatever loads ran between; other windows read the loss as elsewhere's
-            if (done) reviews.also(::remember).forEach { p -> of(p).reloadAccount(signedOut = login.takeIf { p == here }, drop = true) { lost, _, tool -> if (removed.isSuccess) then(p, lost, tool) } }
-            removed.getOrThrow()
-            return done to reviews
+            if (removed.getOrElse { true }) reviewsGoingAs(server, login).forEach { p ->
+                // remembered when nothing is (spec step 7), from the review, never through the pick cache: its next pick asks gh
+                // or glab for it by name, never whoever they hold
+                of(p).let { r -> r.takeIf { it.namedAs(server, login) }?.git?.let { ReviewHosts.remember(it, server, login, r.account?.via) }; r.reloadAccount(drop = true) }
+            }
+            return removed.getOrThrow()
         }
 
-        /** The open projects whose review goes as [login] on [server] ([goesAs]). */
-        fun reviewsGoingAs(server: String, login: String) = openProjects().filter { p -> of(p).let { it.isActive && it.goesAs(server, login) } }
+        /** The open projects whose review goes as [login] on [server] ([goesAs]), read under the lock a load opens one under. */
+        fun reviewsGoingAs(server: String, login: String) = openProjects().filter { p -> of(p).let { synchronized(it) { it.isActive && it.goesAs(server, login) } } }
 
         /**
-         * [login] on [server] signed in, asked for or not (the mismatch card's): every open review whose pick names it, a
-         * stand-in for it or one lost as it, loads again as the new sign-in; [then] hears each load. The sign-in forgot
-         * another account's pair there (spec/gitlab.md, step 5): a review going on it ends as that account's Sign out in
-         * [here]'s window does, [ended] hearing each with the account it went as. The reviews loading as [login].
+         * [login] on [server] signed in, asked for or not (the mismatch card's): every open review whose pick names it, or a
+         * stand-in for it, loads again as the new sign-in, one signed out of it staying so ([reload]); [then] hears each load.
+         * A review going as another account is untouched: the IDE keeps both. The reviews loading as [login].
          */
-        fun signInChanged(server: String, login: String, here: Project? = null, ended: (Project, String, Lost?, String?) -> Unit = { _, _, _, _ -> },
-                          then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
+        fun signInChanged(server: String, login: String, then: (Project, lost: Boolean, waited: Int) -> Unit = { _, _, _ -> }): List<Project> {
             ReviewHosts.forgetPicksNaming(server, login)
-            openProjects().forEach { p -> of(p).takeIf { it.isActive }?.let { r -> r.account?.let { ReviewHosts.replacedBy(it, server, login) }?.let { out ->
-                // remembered by the review's own checkout, never found through the pick cache: another window's pass forgot it already
-                r.git?.let { ReviewHosts.remember(it, server, out) }
-                r.reloadAccount(signedOut = out.takeIf { p == here }, drop = true) { lost, _, tool -> ended(p, out, lost, tool) }
-            } } }
-            // every pick on the replaced account's own token picks again, a checkout with no review included
-            ReviewHosts.forgetReplacedBy(server, login)
-            return reviewsGoingAs(server, login).onEach { p -> of(p).reloadAccount { lost, waited, _ -> then(p, lost != null, waited) } }
-        }
-
-        /** [account]'s [Lost] after [before]: yours once you signed it out here ([byYou]), and it again when it is new (to be said). */
-        internal fun lostAfter(before: Lost?, account: InUse, byYou: Boolean): Pair<Lost, Lost?> {
-            val same = before?.takeIf { it.login.equals(account.login, ignoreCase = true) }
-            return Lost(account, byYou || same?.byYou == true).let { it to it.takeIf { same == null } }
+            return reviewsGoingAs(server, login).onEach { p -> of(p).reloadAccount { lost, waited -> then(p, lost != null, waited) } }
         }
 
         /** Whether a run of [owed] loads loads the review: nothing owed runs nothing, nor do only calls' asks ([recoverOnly]) while the held pick is [working]. */
         internal fun runsLoad(owed: Int, recoverOnly: Boolean, working: Boolean): Boolean = owed > 0 && !(recoverOnly && working)
 
-        /** Whether a tick asks if the account works again: the review [lost], or its pick [refused] or with no host; a tick [sent] that waits for it, no ask in flight. */
-        internal fun asksIfBack(lost: Lost?, sent: Map<String, Boolean>, asking: Boolean, refused: Boolean = false): Boolean =
-            (lost != null || refused) && sent.isNotEmpty() && !asking
+        /** Whether a tick asks if the account works again: its pick [refused] or with no host, never signed out ([lost]); a tick [sent] that waits for it, no ask in flight. */
+        internal fun asksIfBack(lost: InUse?, sent: Map<String, Boolean>, asking: Boolean, refused: Boolean = false): Boolean =
+            lost == null && refused && sent.isNotEmpty() && !asking
 
-        /** What Exit forgets for your Sign out of [out]: the account [pick], made now, finds lost; nothing when another tool holds it or couldn't be asked. */
-        internal fun forgets(out: String, pick: Pick?): InUse? = pick?.let(ReviewHosts::lostOf)?.takeIf { it.login.equals(out, ignoreCase = true) }
-
-        /** The lost warning's words: ticks wait for the account where the host keeps Viewed boxes, else they stay on this laptop. */
-        internal fun lostLine(viewedOnHost: Boolean) =
-            if (viewedOnHost) "Keep reading and ticking: ticks wait. The account row asks when you want to send."
-            else "Keep reading and ticking: ticks stay on this laptop. The account row signs you in again."
+        /** The signed-out balloon's words, naming the switch too while [others] could go on. */
+        internal fun signedOutLine(host: String, others: Boolean) = "Keep reviewing: your work is kept on this laptop, but nothing is sent to $host. " +
+            if (others) "To continue, switch account at the top of the Review panel, or exit and sign in." else "Exit and sign in to continue."
 
         /** Ticks said sent after a sign-in change: the [waited] ones, only when the load took the host's answer ([HostViewed.Status.HOST]). */
         internal fun sentAfter(waited: Int, status: HostViewed.Status): Int = if (status == HostViewed.Status.HOST) waited else 0
@@ -539,12 +643,12 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
 
         /**
          * The lost sign-in after a load ([reviewable] null: no review; false: a branch, which sends nothing and is never
-         * lost), from the pick made after it: [lostNow] the account it lost, yours when it is the one you just [signedOut];
-         * none once a [hosted] pick answers; otherwise (a CLI that didn't answer) what was known. And the one to say.
+         * lost), from its pick: [lostNow] the account it lost, said when it is new;
+         * none when its pick has a host ([hosted]); otherwise (a CLI that didn't answer) what was known. And the one to say.
          */
-        internal fun lostAfterLoad(before: Lost?, reviewable: Boolean?, lostNow: InUse?, hosted: Boolean, signedOut: String?): Pair<Lost?, Lost?> = when {
+        internal fun lostAfterLoad(before: InUse?, reviewable: Boolean?, lostNow: InUse?, hosted: Boolean): Pair<InUse?, InUse?> = when {
             reviewable != true -> null to null
-            lostNow != null -> lostAfter(before, lostNow, lostNow.login.equals(signedOut, ignoreCase = true))
+            lostNow != null -> lostNow to lostNow.takeIf { !it.login.equals(before?.login, ignoreCase = true) }
             hosted -> null to null
             else -> before to null
         }
@@ -576,6 +680,10 @@ class Busy(private val changed: (freed: Claim?) -> Unit) {
     fun hand(claim: Claim, ending: ReviewService.Ending) {
         if (synchronized(this) { (held === claim).also { if (it) this.ending = ending } }) changed(null)
     }
+
+    /** [run]'s answer, no step able to claim the state meanwhile (keep it short: a claim waits for it); null, not run, while one holds it. */
+    @Synchronized
+    fun <T> whileFree(run: () -> T): T? = if (ending == null) run() else null
 
     /** Whether [claim] still holds the state. */
     @Synchronized

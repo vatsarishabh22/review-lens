@@ -14,6 +14,8 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
  * changes start without asking the host; every load replaces it.
  * [unsent] holds ticks GitHub has not confirmed yet (path → viewed); each load sends them again and they win until confirmed.
  * [drafts] are the reviewer's inline comments, kept here (across exit) until Finish review posts them.
+ * [typing] are the comments still being typed when the review ended, oldest first, for the next Start; [summary] the Finish summary not
+ * posted yet (null when empty).
  * [verdict] is the last verdict GitHub accepted from this reviewer (Mark as reviewed leaves it), for the PR list.
  * [checked] holds the impact map's ticks: per changed function (`path#Class.method`), the places outside the PR the
  * reviewer checked, kept with a hash of the function's text so a later change to it clears them (spec/impact.md).
@@ -27,6 +29,8 @@ data class ReviewMeta(
     val parentHead: String? = null,
     val unsent: Map<String, Boolean>? = null,
     val drafts: List<Draft>? = null,
+    val typing: List<Typing>? = null,
+    val summary: String? = null,
     val verdict: Verdict? = null,
     val checked: Map<String, CheckedFunction>? = null,
 ) {
@@ -37,6 +41,13 @@ data class ReviewMeta(
     fun tick(function: String, hash: String, place: String, on: Boolean): ReviewMeta {
         val places = checkedPlaces(function, hash).let { if (on) it + place else it - place }
         return copy(checked = (checked.orEmpty() + (function to CheckedFunction(hash, places.sorted()))).ifEmpty { null })
+    }
+
+    /** [new] kept among [typing] in place of [old], or added last; a null [new] takes [old] out. */
+    fun retyped(old: Typing?, new: Typing?): ReviewMeta {
+        val at = typing.orEmpty().indexOf(old)
+        val rest = typing.orEmpty().filterIndexed { i, _ -> i != at }
+        return copy(typing = (if (new == null) rest else if (at < 0) rest + new else rest.take(at) + new + rest.drop(at)).ifEmpty { null })
     }
 
     /** Of [changes] (the scope's files now), the ones ticked at the version they have: "x of N viewed". */
@@ -59,18 +70,30 @@ data class ReviewMeta(
     companion object {
         private val gson = GsonBuilder().setPrettyPrinting().create()
 
-        private fun fileFor(git: GitClient, key: String): Path = git.gitDir.resolve("review-lens/$key.json")
+        /** Review [key]'s own file. */
+        fun fileFor(git: GitClient, key: String): Path = git.gitDir.resolve("review-lens/$key.json")
 
-        fun load(git: GitClient, key: String): ReviewMeta? =
-            fileFor(git, key).takeIf(Files::exists)?.let { gson.fromJson(Files.readString(it), ReviewMeta::class.java) }
+        /** What review [key]'s file holds, with what it still [owe]s; null when there is none. One that can't be read throws, saying so. */
+        fun load(git: GitClient, key: String): ReviewMeta? = fileFor(git, key).let { file ->
+            readSaved(file, ReviewMeta::class.java) { m -> m.target.parts() + listOf(m.range.from, m.range.to, m.scopeLabel, m.reviewed) }?.let { owed[file]?.invoke(it) ?: it }
+        }
+
+        /** Changes that happened (a Finish posted, the host's Viewed heard) while the file couldn't be saved: every read counts them, and the next save writes them. This session only. */
+        private val owed = java.util.concurrent.ConcurrentHashMap<Path, (ReviewMeta) -> ReviewMeta>()
+
+        /** Keeps [change] for review [key], whose file couldn't take it, after what it owes already. */
+        fun owe(git: GitClient, key: String, change: (ReviewMeta) -> ReviewMeta) {
+            synchronized(LOCK) { owed.merge(fileFor(git, key), change) { before, new -> { new(before(it)) } } } // never between a change's read and its write
+        }
 
         /**
          * The only way the review [key]'s file is written: [change] gets what it holds now (null: none yet) and returns
          * what it becomes, one change at a time, so a tick, a draft, a re-scope and a load each build on the others and
-         * none writes over one made while it worked.
+         * none writes over one made while it worked. A file that can't be read (nothing is then written over it) or written
+         * throws, saying which.
          */
         fun change(git: GitClient, key: String, change: (ReviewMeta?) -> ReviewMeta): ReviewMeta = synchronized(LOCK) {
-            change(load(git, key)).also { meta -> writeWhole(fileFor(git, key), gson.toJson(meta)) }
+            change(load(git, key)).also { meta -> orSay("write") { writeWhole(fileFor(git, key), gson.toJson(meta)) }; owed.remove(fileFor(git, key)) }
         }
 
         /**
@@ -133,13 +156,44 @@ fun syncViewed(meta: ReviewMeta, github: Map<String, ViewedState>, changes: List
     return meta.copy(reviewed = mergeViewed(meta.reviewed, github, changes, queued), unsent = queued.ifEmpty { null })
 }
 
+/** [file]'s text, "" when it isn't text; null when there is none. One there that can't be read throws, saying [what]: never taken as missing. */
+fun readIfThere(file: Path, what: () -> String): String? = try { Files.readString(file) }
+    catch (_: java.nio.file.NoSuchFileException) { null }
+    catch (_: java.nio.charset.CharacterCodingException) { "" }
+    catch (e: java.io.IOException) { com.intellij.openapi.diagnostic.logger<ReviewMeta>().info("${file.fileName} not read", e); throw CliException(what()) }
+
+/** What a review's own file couldn't be: [did] is "read" or "write". */
+internal fun couldNot(did: String) = "Review Lens couldn't $did this review's file"
+
+/** [work] on a review's own files, a failure said by [couldNot]; the log has why. */
+internal fun <T> orSay(did: String, work: () -> T): T = try { work() } catch (e: Exception) {
+    com.intellij.openapi.diagnostic.logger<ReviewMeta>().warn("Couldn't $did a review's file", e)
+    throw CliException(couldNot(did))
+}
+
+/** What the schema requires of a saved target. */
+internal fun ReviewTarget.parts() = listOf<Any?>(key, label, head, base)
+
+/** What a review's own [file] holds, null when there is none or it is empty; one that can't be read, or lacks what the schema [requires], throws ([couldNot]). */
+internal fun <T : Any> readSaved(file: Path, type: Class<T>, requires: (T) -> List<Any?>): T? =
+    orSay("read") {
+        val text = try { Files.readString(file) } catch (_: java.nio.file.NoSuchFileException) { "" } // bytes that aren't text throw: never taken as empty
+        com.google.gson.Gson().fromJson(text, type)?.also { check(null !in requires(it)) { "incomplete" } }
+    }
+
+/** Moves [written] over [file]. Windows refuses that while anything reads the file (another window, a virus scan; seen on its CI), a moment at most: asked again for up to 0.2 s. */
+private fun replace(written: Path, file: Path) {
+    repeat(10) { try { Files.move(written, file, REPLACE_EXISTING, ATOMIC_MOVE); return } catch (_: java.nio.file.AccessDeniedException) { Thread.sleep(20) } }
+    Files.move(written, file, REPLACE_EXISTING, ATOMIC_MOVE)
+}
+
 /** Replaces [file] whole (written beside it, then moved over it), so a reader never sees it half written. */
 fun writeWhole(file: Path, text: String) {
     Files.createDirectories(file.parent)
     val written = Files.createTempFile(file.parent, file.fileName.toString(), ".tmp")
     try {
         Files.writeString(written, text)
-        Files.move(written, file, REPLACE_EXISTING, ATOMIC_MOVE)
+        replace(written, file)
     } finally { Files.deleteIfExists(written) } // gone once moved; a failed write leaves no stray copy
 }
 

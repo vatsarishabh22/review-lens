@@ -1,0 +1,167 @@
+{
+  "rule": "scope-saved",
+  "about": "A saved scope and the PR's commits now (newest first) -> the commits selected at the next Start; none means All commits. A picked scope starts at `<oldest>^`; \"Since your last review\" starts at the commit last seen, which it leaves out. The label tells a whole review from one that started at a commit. Whether new commits are offered instead is `list-status`'s to say.",
+  "cases": [
+    {
+      "name": "one commit",
+      "given": {
+        "from": "c2^",
+        "to": "c2",
+        "label": "Commit c2",
+        "commits": [
+          "c4",
+          "c3",
+          "c2",
+          "c1"
+        ]
+      },
+      "expect": [
+        "c2"
+      ]
+    },
+    {
+      "name": "several commits",
+      "given": {
+        "from": "c2^",
+        "to": "c3",
+        "label": "2 of 4 commits",
+        "commits": [
+          "c4",
+          "c3",
+          "c2",
+          "c1"
+        ]
+      },
+      "expect": [
+        "c3",
+        "c2"
+      ]
+    },
+    {
+      "name": "the oldest commit",
+      "given": {
+        "from": "c1^",
+        "to": "c1",
+        "label": "Commit c1",
+        "commits": [
+          "c4",
+          "c3",
+          "c2",
+          "c1"
+        ]
+      },
+      "expect": [
+        "c1"
+      ]
+    },
+    {
+      "name": "the whole PR",
+      "given": {
+        "from": "base",
+        "to": "c4",
+        "label": "All commits (4)",
+        "commits": [
+          "c4",
+          "c3",
+          "c2",
+          "c1"
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "since your last review covered the commits after the one seen",
+      "given": {
+        "from": "c2",
+        "to": "c4",
+        "label": "Since your last review (2)",
+        "commits": [
+          "c4",
+          "c3",
+          "c2",
+          "c1"
+        ]
+      },
+      "expect": [
+        "c4",
+        "c3"
+      ]
+    },
+    {
+      "name": "newer commits leave the old picks where they were",
+      "given": {
+        "from": "c2^",
+        "to": "c3",
+        "label": "2 of 3 commits",
+        "commits": [
+          "c4",
+          "c3",
+          "c2",
+          "c1"
+        ]
+      },
+      "expect": [
+        "c3",
+        "c2"
+      ]
+    },
+    {
+      "name": "a force-push dropped the newest pick",
+      "given": {
+        "from": "c3^",
+        "to": "x4",
+        "label": "2 of 4 commits",
+        "commits": [
+          "c4",
+          "c3",
+          "c2",
+          "c1"
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "a force-push dropped the oldest pick",
+      "given": {
+        "from": "x2^",
+        "to": "c3",
+        "label": "2 of 4 commits",
+        "commits": [
+          "c4",
+          "c3",
+          "c2",
+          "c1"
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "a whole review whose start is a listed commit now (its parent left the stack)",
+      "given": {
+        "from": "c2",
+        "to": "c4",
+        "label": "All commits (2)",
+        "commits": [
+          "c4",
+          "c3",
+          "c2",
+          "c1"
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "the picks are every commit now (a stack change shortened the list)",
+      "given": {
+        "from": "c1^",
+        "to": "c2",
+        "label": "2 of 4 commits",
+        "commits": [
+          "c2",
+          "c1"
+        ]
+      },
+      "expect": []
+    }
+  ]
+}

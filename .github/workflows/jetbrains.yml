@@ -6,7 +6,7 @@ name: JetBrains
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "ci/**"] # ci/<anything>: every check on a branch with no pull request yet
 
 defaults:
   run:
@@ -52,6 +52,81 @@ jobs:
         with:
           name: review-lens-jetbrains
           path: jetbrains/build/distributions/*.zip
+
+  # paths, git and the IDE's own password file (encrypted by Windows itself there) behave differently on Windows
+  windows:
+    name: JetBrains · test on Windows
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      # the runner's git turns every line ending into CRLF, the shared fixtures' and the test repositories' too
+      - run: git config --global core.autocrlf false
+        working-directory: /
+        shell: bash
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew test --continue
+        shell: bash
+        env: # the runner's own is spelled short (C:\Users\RUNNER~1), the IDE names its files by the long one: no file matched
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+      - if: always() # a run that timed out is read from them too
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-results
+          path: jetbrains/build/test-results/test/*.xml
+
+  # a real Linux inside GitHub's Windows, with a repository in it and other logins than Windows has, from an IDE on Windows
+  wsl:
+    name: JetBrains · a project inside WSL
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: windows-2025 # the first with WSL 2
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: jetbrains
+    steps:
+      - run: git config --global core.autocrlf false # the Linux half's script must keep its line ends
+        working-directory: /
+      - uses: actions/checkout@v4
+      - name: Ubuntu in WSL 2, its user, gh, ssh and repository
+        env:
+          IMAGE: https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz
+          SHA: 8251e27ffff381a4af5f41dcb94d867de3e0d9774a9241908ab34555d99315ea
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tar = "$env:RUNNER_TEMP\ubuntu.tar.gz"
+          curl.exe -fsSL --retry 3 -o $tar $env:IMAGE
+          if ((Get-FileHash $tar -Algorithm SHA256).Hash -ne $env:SHA) { throw "not the image this was written for" }
+          wsl --import rl "$env:RUNNER_TEMP\rl" $tar --version 2
+          wsl -d rl -u root --cd "$PWD\src\test\wsl" -- bash setup.sh
+          wsl --terminate rl
+          wsl -d rl -- bash -lc 'id -un; ls ~; echo $RL_FROM'
+          wsl -l -v
+      - name: Windows' own gh and ssh settings, so it shows whose are read
+        run: |
+          New-Item -ItemType Directory -Force "$env:AppData\GitHub CLI", "$HOME\.ssh" | Out-Null
+          "github.com:`n    users:`n        windows-user:`n    user: windows-user`n" | Set-Content "$env:AppData\GitHub CLI\hosts.yml"
+          'version: "1"' | Set-Content "$env:AppData\GitHub CLI\config.yml"
+          "Host work`n    HostName windows.example`n" | Set-Content "$HOME\.ssh\config"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew test --tests '*WslTest'
+        env:
+          REVIEW_LENS_WSL: \\wsl.localhost\rl\home\dev
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
 
   ides:
     name: JetBrains · list IDEs to verify

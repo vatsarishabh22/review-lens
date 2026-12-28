@@ -4,6 +4,7 @@ import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.fileTypes.PlainTextFileType
+import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.ui.AnimatedIcon
@@ -231,7 +232,7 @@ enum class CommentLook(private val words: String, val fill: Color, val fg: Color
 }
 
 /** A vertical stack that tracks its scroll pane's width, so wrapped text reflows and long titles end in "…" instead of scrolling sideways. */
-class ScrollStack(border: Border) : JPanel(), Scrollable {
+open class ScrollStack(border: Border) : JPanel(), Scrollable {
     init {
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         this.border = border
@@ -296,6 +297,12 @@ fun wrappingText(text: String, font: Font = JBFont.label()) = object : JBTextAre
     this.font = font
     alignmentX = Component.LEFT_ALIGNMENT
 }
+
+/** "⌥N" on a Mac, "Alt+N" elsewhere: the keys [action] has in the user's own keymap, as this system writes them; "" with none. */
+fun keysOf(action: String): String = KeymapUtil.getFirstKeyboardShortcutText(action)
+
+/** [keysOf] after a tooltip's words: " (⌥N)"; "" with none. */
+fun keyHint(action: String): String = keysOf(action).let { if (it.isEmpty()) "" else " ($it)" }
 
 fun vgap(height: Int): JComponent = Box.createVerticalStrut(JBUI.scale(height)) as JComponent
 
@@ -386,11 +393,11 @@ fun finishButton(project: Project): JButton? {
     }
 }
 
-/** Exit, for the review bar and the Review panel: "Exiting…" with a spinner while it exits, greyed while the review posts. */
-fun exitButton(project: Project, icon: Icon? = null): JButton {
+/** Exit, for the review bar, the Review panel and a review that couldn't be opened: "Exiting…" with a spinner while it exits, greyed while the review posts. */
+fun exitButton(project: Project, icon: Icon? = null, text: String = "Exit"): JButton {
     val service = ReviewService.of(project)
     val exiting = service.ending == ReviewService.Ending.EXITING
-    return JButton(if (exiting) ReviewService.Ending.EXITING.busy else "Exit", if (exiting) AnimatedIcon.Default.INSTANCE else icon).apply {
+    return JButton(if (exiting) ReviewService.Ending.EXITING.busy else text, if (exiting) AnimatedIcon.Default.INSTANCE else icon).apply {
         toolTipText = greyedBy(service.ending, "Exit") ?: "Back to ${service.active?.originalRef}"
         isEnabled = service.ending == null
         addActionListener { exitReview(project) }

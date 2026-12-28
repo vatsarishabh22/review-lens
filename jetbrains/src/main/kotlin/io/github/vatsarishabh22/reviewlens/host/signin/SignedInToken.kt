@@ -45,17 +45,18 @@ class SignedInToken(
     }
 
     private fun renew(refused: String): String? {
-        // read again first: another call, window or IDE sharing the keychain may have renewed already
-        val now = accounts.tokens(server, login) ?: return null
+        // read again first: another call, window or version of this IDE sharing the entry may have renewed already
+        val row = accounts.row(server, login) ?: return null
+        val now = accounts.tokens(row) ?: return null
         if (now.access != refused) return now.access
         // a pair without a refresh token can't be renewed: a 401 on it is a refusal
         val renewal = now.refresh?.let(flow::refresh) ?: Renewal.Refused
         return when (renewal) {
-            is Renewal.Renewed -> renewal.tokens.takeIf { accounts.renewed(server, login, it) }?.access
+            is Renewal.Renewed -> renewal.tokens.takeIf { accounts.renewed(row.id, it) }?.access
             // refused: another window or IDE may have stored a new pair a moment ago, kept; else the pair is gone, the account stays.
             // ponytail: two IDEs renewing in one second can still both spend it; an in-process lock can't close that. The loser
             // reads the winner's pair: reusing a spent refresh token is refused and leaves the new pair working (measured, both hosts)
-            Renewal.Refused -> if (accounts.dropIf(server, login, now)) null else accounts.tokens(server, login)?.access
+            Renewal.Refused -> if (accounts.endIf(row, now)) null else accounts.tokens(server, login)?.access
             Renewal.NoAnswer -> null
         }
     }
@@ -66,8 +67,11 @@ class SignedInToken(
     }
 }
 
-/** Review Lens's own sign-in on [server]: the account and its token source, or the account alone when its pair is gone; null when never signed in there. */
-data class OwnAccount(val login: String, val tokens: SignedInToken?)
+/**
+ * Review Lens's own sign-in on a server: the account and its token source, or the account alone when its pair is gone, with
+ * [unkept], said once above its card, when the keychain didn't keep it; null when never signed in there.
+ */
+data class OwnAccount(val login: String, val tokens: SignedInToken?, val unkept: String? = null)
 
 /**
  * The token a kind uses (spec/gitlab.md, Signing in, step 7): Review Lens's own pair when it holds one; else [cli]'s, asked
@@ -98,13 +102,20 @@ fun standInUnasked(e: Exception, none: Pick, why: String?): Pick? = when {
     else -> null
 }?.let { Pick(null, it, remembered = none.remembered, standsIn = none.account, unanswered = true) }
 
-/** [server]'s own account, null when another is [remembered] (its pair isn't read), from the store (it may ask the OS keychain: off EDT). */
+/**
+ * [server]'s own account: the [remembered] one, null when this IDE isn't signed in to it, else the last signed in; from the
+ * store (it may ask the OS keychain: off EDT). Listed with no entry, it is listed as ended: a keychain that refused to save
+ * it (locked, its prompt cancelled) tells nobody, so every pick says it until a list shows it ([Accounts.said]). Found again, it is back.
+ */
 fun ownAccount(server: String, accounts: Accounts = Accounts.ide, remembered: String? = null): OwnAccount? {
     val app = SignInApp.of(server) ?: return null
-    fun asked(login: String) = remembered == null || login.equals(remembered, ignoreCase = true)
-    val login = accounts.account(server)?.takeIf(::asked)
-    val pair = login?.let { accounts.tokens(server, it) }
-    // another account's repository never hears, or uses up, what is said of this one
-    accounts.lastSaved(server)?.takeIf { asked(it) && (it != login || pair == null) }?.let { accounts.checkSaved(server) }
-    return login?.let { OwnAccount(it, pair?.let { _ -> SignedInToken(server, it, DeviceFlow(app, accounts), accounts) }) }
+    val row = accounts.row(server, remembered) ?: return null
+    if (accounts.tokens(row) != null) {
+        if (row.ended) { runCatching { accounts.mark(row.id, ended = false) }; accounts.said(server, row.login) }
+        return OwnAccount(row.login, SignedInToken(server, row.login, DeviceFlow(app, accounts), accounts))
+    }
+    // no longer listed (null): a newer sign-in replaced it, or a Sign out took it, while its entry was read. A list that can't
+    // be written now fails no pick, and blames no keychain: a refused renewal it couldn't note looks the same
+    val was = runCatching { accounts.mark(row.id, ended = true) }.getOrElse { return OwnAccount(row.login, null) } ?: return ownAccount(server, accounts, remembered)
+    return OwnAccount(row.login, null, "Your keychain didn't keep your sign-in as ${row.login}".takeIf { accounts.unkept(row, now = !was.ended) })
 }

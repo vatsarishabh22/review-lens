@@ -78,6 +78,50 @@
         }
       }
     },
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "line",
+        "blob",
+        "body"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "startLine": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "A comment on several lines: the first one (line is the last). Absent or null: the comment is on line alone. Every line from startLine to line sits in one block of the PR's diff (a changed line or the 3 around it); a reply never has one."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "blob": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "body": {
+          "type": "string"
+        },
+        "posted": {
+          "type": "boolean"
+        },
+        "replyTo": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A reply: the id of the GitHub review thread it answers. path, line and blob are the thread's, for listing it."
+        }
+      }
+    },
     "pr": {
       "description": "<key>.json: one PR's scope, ticks and drafts",
       "type": "object",
@@ -151,49 +195,48 @@
             "null"
           ],
           "items": {
+            "$ref": "#/$defs/draft"
+          }
+        },
+        "typing": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "the comments and replies still being typed when the review ended, oldest first, back in their boxes at the next Start; never posted from here; absent when none",
+          "items": {
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "path",
-              "line",
-              "blob",
-              "body"
+              "draft"
             ],
             "properties": {
-              "path": {
-                "type": "string"
+              "draft": {
+                "$ref": "#/$defs/draft"
               },
-              "startLine": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 1,
-                "description": "A comment on several lines: the first one (line is the last). Absent or null: the comment is on line alone. Every line from startLine to line sits in one block of the PR's diff (a changed line or the 3 around it); a reply never has one."
-              },
-              "line": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "blob": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{40}$"
-              },
-              "body": {
-                "type": "string"
-              },
-              "posted": {
-                "type": "boolean"
-              },
-              "replyTo": {
+              "was": {
                 "type": [
                   "string",
                   "null"
                 ],
-                "description": "A reply: the id of the GitHub review thread it answers. path, line and blob are the thread's, for listing it."
+                "description": "it edits a pending comment: that comment's body, still in drafts"
+              },
+              "comment": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "it edits a comment already posted: that comment's id on the host, in the thread draft.replyTo; kept until the host has the new words"
               }
             }
           }
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the Finish review summary not posted yet; absent when empty"
         },
         "verdict": {
           "type": [
@@ -296,7 +339,7 @@
         "server",
         "login"
       ],
-      "description": "account.json: the account this repository is listed and reviewed as, kept with no click (spec/gitlab.md, Signing in, step 7)",
+      "description": "account.json: the account this repository is listed and reviewed as, or was signed out of (spec/gitlab.md, Signing in, step 7)",
       "properties": {
         "server": {
           "type": "string",
@@ -307,6 +350,15 @@
           "type": "string",
           "minLength": 1,
           "description": "The login as the host's own read spells it; compared ignoring case, passed as is to gh auth token --user"
+        },
+        "via": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Which sign-in of that account this repository uses: Review Lens, gh or glab, the tool's name as plain text; absent until its first list read"
+        },
+        "out": {
+          "type": "boolean",
+          "description": "True once you signed out of this repository: no account is used here, login (and via) being the ones to come back as; absent otherwise"
         }
       }
     },

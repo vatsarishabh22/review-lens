@@ -62,7 +62,8 @@ private fun claimed(project: Project, ending: ReviewService.Ending, step: String
     ReviewService.of(project).busy.claim(ending) { sayBusy(project, it, step) }
 
 /**
- * Parks the reviewer's work, checks the PR out here, and opens the first file to review.
+ * Parks the reviewer's work, checks the PR out here, and opens the first file to review, or the one whose
+ * comment was being typed when this review last ended.
  * [progress] hears each stage on EDT; [failed] runs after the error balloon.
  */
 fun beginReview(
@@ -83,10 +84,16 @@ fun beginReview(
         service.busy.release(claim)
         refreshViews(project)
         ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate(null)
-        service.nextUnreviewed(null)?.let { openChange(project, it) }
-        if (!wasActive) notify(project, "Reviewing ${review.target.label}",
-            if (review.stashMessage != null) "Your changes on ${review.originalRef} are parked. Exit review brings them back."
-            else "Read-only. Exit review takes you back to ${review.originalRef}.", NotificationType.INFORMATION, ActionManager.getInstance().getAction("ReviewLens.Exit"))
+        service.unopened?.let { return@background sayUnopened(project, it) }
+        if (wasActive || !CommentInlays.of(project).openWaiting()) service.nextUnreviewed(null)?.let { openChange(project, it) }
+        if (wasActive) return@background
+        // left signed out and now back on the scope it had: that all of it is back is the news
+        val back = service.leftSignedOut == review.target.key to range
+        service.leftSignedOut = null
+        notify(project, if (back) "Picked up where you left off" else "Reviewing ${review.target.label}",
+            (if (back) "Your viewed files, comments, summary and picked commits are back. " else "") +
+                if (review.stashMessage != null) "Your changes on ${review.originalRef} are parked. Exit review brings them back."
+                else "Read-only. Exit review takes you back to ${review.originalRef}.", NotificationType.INFORMATION, ActionManager.getInstance().getAction(EXIT_REVIEW))
     }
 }
 
@@ -94,17 +101,16 @@ fun beginReview(
  * Ends the review with [verdict] posted to GitHub as one review, or with nothing posted (null: Mark as reviewed), then
  * exits and shows the PR list for the next one. On a refusal the comments stay drafts and the review stays open.
  */
-fun finishReview(project: Project, summary: String, verdict: Verdict?, posted: () -> Unit, failed: (String) -> Unit) {
+fun finishReview(project: Project, summary: String, verdict: Verdict?, failed: (String) -> Unit) {
     val service = ReviewService.of(project)
     val finished = service.meta?.target?.takeIf { it.prNumber != null } ?: return
     val claim = claimed(project, ReviewService.Ending.POSTING, "Finish review") ?: return
-    if (verdict == null) { endReview(project, claim, finished, "Marked as reviewed. Nothing was posted to ${service.hostName}."); return posted() }
+    if (verdict == null) return endReview(project, claim, finished, "Marked as reviewed. Nothing was posted to ${service.hostName}.")
     // the host's refusal is the popup's to say, where the click was: caught here, so no second balloon says it too
     // a refusal may be the sign-in lost (a 401 no renewal replaced): the review then says so, its row and Finish ask
     background(project, "Posting your review", { runCatching { ReviewDrafts.of(project).submit(summary, verdict) }.onFailure(service::recheck) }, current = { true }) { result ->
         result.onSuccess { sent ->
             endReview(project, claim, finished, "${verdict.posted} on ${service.hostName}${if (sent.isEmpty()) "" else " with $sent"}.")
-            posted()
         }.onFailure { service.busy.release(claim); failed("${it.message}. Your comments are kept as drafts.") }
     }
 }
@@ -113,20 +119,23 @@ fun finishReview(project: Project, summary: String, verdict: Verdict?, posted: (
 /** A tick from the file's own tab (⌥R, its Viewed button) moves on and closes the tab, unless it was yours or holds a comment. */
 fun viewedFromFile(project: Project, change: FileChange, file: VirtualFile?) {
     val service = ReviewService.of(project)
+    val ticking = service.badge(change) != Badge.REVIEWED
     service.toggleReviewed(change)
-    if (service.badge(change) != Badge.REVIEWED) return
+    if (!ticking || service.badge(change) != Badge.REVIEWED) return // an untick, saved or not, or a tick that couldn't be
     service.nextUnreviewed(change.path)?.let { openChange(project, it) }
     if (file != null && file.url !in service.openBefore && !CommentInlays.of(project).holdsText(change.path)) FileEditorManager.getInstance(project).closeFile(file)
 }
 
 /**
- * "Reviewing as" → [login] (spec/gitlab.md, Signing in, step 7): the list is read as [login] (one pick), and nothing
+ * "Reviewing as" → [login] through [via] (null: any sign-in of it; spec/gitlab.md, Signing in, step 7): the list is read as [login] (one pick), and nothing
  * moves unless it lists the repository as [login], and an open review's own repository too when it is another (a fork's
  * parent: [seesReview]), said in the host's words, still as before; then the ticks
  * are queued for it, the account written with that pick and an open review loaded again as it, under one claim. [done]
- * hears on EDT the list read as [login] once it switched (the panel shows it, no second read), else null.
+ * hears on EDT the list read as [login] once it switched (the panel shows it, no second read), else null. [noSignIn] runs, with
+ * that list, in place of the refusal's balloon when no sign-in of [login] works and Review Lens can make one; [onRefused] in place of any refusal's. The account it
+ * goes as already, through its other sign-in: nothing is queued, as the host knows what that account viewed.
  */
-fun switchAccount(project: Project, git: GitClient, login: String, from: String?, done: (Listing?) -> Unit): Boolean {
+fun switchAccount(project: Project, git: GitClient, login: String, via: String?, from: String?, noSignIn: ((Listing) -> Unit)? = null, onRefused: ((String) -> Unit)? = null, done: (Listing?) -> Unit): Boolean {
     val service = ReviewService.of(project)
     // saved reviews are written and an open one loaded again as the new account: Start, Finish and Exit wait, and the
     // switch waits for them, from the list too
@@ -134,27 +143,41 @@ fun switchAccount(project: Project, git: GitClient, login: String, from: String?
     val claim = claimed(project, ReviewService.Ending.ACCOUNT, "\"Reviewing as\"") ?: return false
     val reviewing = service.isActive
     var reloaded: Throwable? = null
+    var changed = false // the account's other sign-in, picked in the menu
     background(project, "Switching to $login", {
         var pick: Pick? = null
         var listing: Listing? = null
         val since = ReviewHosts.forgetCount()
         val refused = switchSteps(
             // picked on each load: a 401 on Review Lens's own token loads once more on a fresh pick, which tells gone from renewed
-            { ReviewTargets(git, { ReviewHosts.pickAs(git, login).also { pick = it } }, remember = { _, _ -> }).list().also { listing = it }.refusal(login)
+            { ReviewTargets(git, { ReviewHosts.pickAs(git, login, via).also { pick = it } }, remember = { _, _, _ -> }).list().also { listing = it }.let { it.refusal(login, via) ?: otherSignIn(pick, login, via) }
                 ?: service.meta?.takeIf { reviewing }?.let { meta -> pick?.host?.let { seesReview(git, it, meta.target, listing?.listed, login) } } },
-            { service.carry(claim, git, listing!!.heads) },
-            { ReviewHosts.switchTo(git, pick!!, since) },
+            {
+                val server = pick!!.host!!.server
+                val same = ReviewHosts.goesAs(git, server, login) && (service.account == null || service.goesAs(server, login))
+                changed = same && via != null && ReviewHosts.viaInUse(git, server, login, service.account) != via
+                service.carry(claim, git, listing!!.heads, same)
+            },
+            { ReviewHosts.switchTo(git, pick!!, since, via); if (reviewing) service.switched() },
             // switched once written: a load that fails after it is said on its own, the review going on as the new account
             { if (reviewing) runCatching { service.reload(claim) }.onFailure { reloaded = it } })
         refused to listing
     }, current = { true }, failed = { service.busy.release(claim); done(null) }, inReview = reviewing) { (refused, listing) -> // in a review, said as its refusals are
         service.busy.release(claim)
-        refused?.let { notifyInReview(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
+        if (refused != null && noSignIn != null && listing?.signIn != null) noSignIn(listing)
+        else if (refused != null && onRefused != null) onRefused(refused.trimEnd('.'))
+        else refused?.let { notifyInReview(project, "Not switched to $login", "${it.trimEnd('.')}.${from?.takeIf { service.lost == null }?.let { f -> " Still reviewing as $f." }.orEmpty()}", NotificationType.WARNING) }
+        // picked in the menu: the row names only the account, so nothing else shows what changed
+        if (refused == null && changed) notify(project, "$login now goes through $via here", "Remembered for this repository. Nothing else changes.")
         reloaded?.let { notifyInReview(project, "Reviewing as $login", "The review couldn't be loaded again: ${it.message.orEmpty().trimEnd('.')}. Exit and resume it to load it as $login.", NotificationType.WARNING) }
         done(listing.takeIf { refused == null })
     }
     return true
 }
+
+/** Why [pick], made as [login] through [via], isn't it, the account's other sign-in standing in: the one picked couldn't be asked, in its own words, or gave no token. */
+internal fun otherSignIn(pick: Pick?, login: String, via: String?): String? =
+    if (via != null && pick?.host != null && pick.via != via) pick.why ?: "$via has no working sign-in for $login" else null
 
 /**
  * The switch's steps in their one order: nothing after a [refusal]; the ticks queued ([carry]) before the account is
@@ -195,21 +218,21 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
     val branch = service.active?.originalRef
     if (git == null || branch == null) return service.busy.release(claim) // nothing to exit
     service.busy.hand(claim, ReviewService.Ending.EXITING)
-    val kept = keptText(service.meta?.drafts.orEmpty())
+    closeFinishReview(project) // once handed on: while it posts, the popup stays
+    val meta = service.meta
+    val out = service.lost
     // ticks on functions this scope no longer changes go now (kept across re-scopes until Exit); unknown until searched.
     // A failed save loses only those ticks, never the exit
     runCatching { project.serviceIfCreated<ImpactService>()?.functions()?.let { keys -> service.update { it.keepChecked(keys) } } }
         .onFailure { logger<ReviewService>().warn("Impact ticks not trimmed at exit", it) }
     background(project, "Exiting review", {
-        ReviewLifecycle(git).exit().also {
-            // your own Sign out during the review forgets the repository's account now that it ends (spec/gitlab.md, step 7),
-            // before the load that ends the review, so the list it starts never reads the account
-            service.forgetAtExit()
-            afterCheckout(project, git, claim)
-        }
+        ReviewLifecycle(git).exit().also { afterCheckout(project, git, claim) }
     }, current = { true }, failed = { service.busy.release(claim) }) { exited ->
         service.busy.release(claim)
         refreshViews(project)
+        CommentInlays.of(project).letGo() // saves the comment being typed, before what was kept is said
+        if (out != null) service.leftSignedOut = meta?.let { it.target.key to it.range }
+        val drafts = keptText(meta?.drafts.orEmpty(), unfinished = runCatching { meta?.let { ReviewMeta.load(git, it.target.key) }?.typing }.getOrNull().orEmpty().size)
         NotificationsManager.getNotificationsManager().getNotificationsOfType(Notification::class.java, project)
             .filter(::endsWithReview).forEach(Notification::expire)
         val title = finished?.let { "Finished ${it.ref}" } ?: "Back on $branch"
@@ -219,34 +242,44 @@ private fun endReview(project: Project, claim: Busy.Claim, finished: ReviewTarge
             notify(project, "Changed during the review", "$files changed while you reviewed (the IDE rewrites its settings). Kept in the stash \"$stash\", not applied.", NotificationType.WARNING)
         }
         var told = false
-        fun say(nextPr: ListedTarget?) {
+        // [works]: whether the list knows the account this review was signed out of works again; null when it can't say
+        fun say(nextPr: ListedTarget?, works: Boolean? = null) {
             if (told) return
             told = true
+            val kept = drafts + if (out == null || finished != null) "" else " " + keptReview(meta?.target?.ref ?: "this one", out.login, works)
             val next = listOfNotNull(nextPr?.let { nextAction(project, it) }).toTypedArray()
             when (exited.restored) {
                 Restored.RESTORED -> notify(project, title, "${lead}Your parked changes are restored.$kept", NotificationType.INFORMATION, *next)
                 Restored.NOTHING_TO_RESTORE -> notify(project, title, "${lead}Nothing was parked, so nothing to restore.$kept", NotificationType.INFORMATION, *next)
-                Restored.KEPT_IN_STASH -> notify(project, "$title: your changes need a hand", "${lead}Your parked changes didn't apply cleanly, so they are still safe in the stash \"review-lens: parked from $branch…\". Resolve the conflicts, or run git stash pop.", NotificationType.WARNING)
-                Restored.STASH_MISSING -> notify(project, title, "${lead}The parked stash was not found; it may have been popped by hand.", NotificationType.WARNING, *next)
+                Restored.KEPT_IN_STASH -> notify(project, "$title: your changes need a hand", "${lead}Your parked changes didn't apply cleanly, so they are still safe in the stash \"review-lens: parked from $branch…\". Resolve the conflicts, or run git stash pop.$kept", NotificationType.WARNING)
+                Restored.STASH_MISSING -> notify(project, title, "${lead}The parked stash was not found; it may have been popped by hand.$kept", NotificationType.WARNING, *next)
             }
         }
         val toolWindow = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)
-        if (finished == null || toolWindow == null || exited.restored == Restored.KEPT_IN_STASH) {
-            if (finished != null) toolWindow?.activate(null) // a finish brings the PR list forward whatever it says
+        val toList = finished != null || out != null // a finish, or a review left to sign in, brings the PR list forward
+        if (!toList || toolWindow == null || exited.restored == Restored.KEPT_IN_STASH) {
+            if (toList) toolWindow?.activate(null) // whatever it says
             return@background say(null)
         }
-        // a finish brings the PR list forward and says it once the list ending the review loads is in (about a second),
-        // so a stacked PR's next one comes from today's list, even after a restart that never showed it; a list that
-        // fails or is slower than NEXT_WAIT_MS gives the balloon without the link, never no balloon
+        // said once the list ending the review loads is in (about a second), so a stacked PR's next one comes from today's
+        // list, even after a restart that never showed it, and it knows whether you are signed in again; a list that
+        // fails or is slower than NEXT_WAIT_MS gives the balloon without them, never no balloon
         Timer(NEXT_WAIT_MS) { say(null) }.apply { isRepeats = false }.start()
         toolWindow.activate {
             val panel = ReviewPanel.of(project) ?: return@activate say(null)
-            panel.whenListed { listed -> say(if (listed) panel.nextInStackAfter(finished.key) else null) }
+            panel.whenListed { listed -> if (listed) say(finished?.let { panel.nextInStackAfter(it.key) }, out?.let { panel.worksAs(it.login) }) else say(null) }
         }
     }
 }
 
-/** How long a Finish balloon waits for the list before it is said without "Review #n next →". */
+/** What Exit says of a review [ref] left signed out of [login]: whether that account [works] again, null when nobody could say. */
+internal fun keptReview(ref: String, login: String, works: Boolean?): String = "Your review of $ref is kept" + when (works) {
+    false -> ": sign in as $login to continue it."
+    true -> ": open it to continue."
+    null -> "."
+}
+
+/** How long that balloon waits for the list before it is said without "Review #n next →". */
 private const val NEXT_WAIT_MS = 5_000
 
 /** "Review #n next →" in a Finish balloon: PR [number]'s detail; a click from the log once another review began does nothing. */
@@ -279,9 +312,9 @@ fun openChange(project: Project, change: FileChange) {
 
 /**
  * Opens the repository file at [path], the one way every view opens a file, at [line] (1-based) when given, with
- * [columns] of that line selected when given; [missing] runs when it isn't on disk.
+ * [columns] of that line selected when given; [missing] runs when it isn't on disk, [opened] once it shows.
  */
-fun openPath(project: Project, path: String, missing: () -> Unit = {}, line: Int? = null, columns: IntRange? = null) {
+fun openPath(project: Project, path: String, missing: () -> Unit = {}, line: Int? = null, columns: IntRange? = null, opened: () -> Unit = {}) {
     val file = ReviewService.of(project).git?.root?.resolve(path) ?: return
     // A VFS lookup can hit disk, which is not allowed on EDT: find the file in the background, open it on EDT.
     ReadAction.nonBlocking<VirtualFile?> { LocalFileSystem.getInstance().findFileByNioFile(file) }
@@ -293,6 +326,7 @@ fun openPath(project: Project, path: String, missing: () -> Unit = {}, line: Int
                 val start = editor.caretModel.offset
                 editor.selectionModel.setSelection(start, start + columns.count())
             }
+            opened()
             ReviewBlame.of(project).blameText(found, 0) // starts the blame early so it is ready when the editor paints
         }
         .expireWith(ReviewService.of(project))

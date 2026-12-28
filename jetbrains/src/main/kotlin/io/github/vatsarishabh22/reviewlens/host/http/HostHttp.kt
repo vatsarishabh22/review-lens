@@ -57,7 +57,7 @@ class HostHttp(
     private val http by lazy { client ?: ideClient }
     @Volatile private var token = token
     private val renewing = Any()
-    /** The last answered call was a 401 nothing replaced: the pick holding this transport is made again (spec step 7); any other answer clears it, except a 401 on the same token that had no time to ask. */
+    /** The last answered call was a 401 nothing replaced, or whose tool was stuck: the pick holding this transport is made again (spec step 7); any other answer clears it, except a 401 on the same token that had no time to ask. */
     @Volatile var refused = false; private set
 
     /**
@@ -99,7 +99,7 @@ class HostHttp(
         // a 401 did nothing on the host, a write too: sent once more with the token a call refused alongside already put
         // here, else the source's replacement, asked one call at a time (a refresh token is spent once), the read and the
         // re-send both within this call's time; a source that throws or hands back the refused token has no replacement,
-        // so the call stays a refusal, never a may-have-landed; one that couldn't tell whose its token is says so, unmarked
+        // so the call stays a refusal, never a may-have-landed; one that couldn't tell whose its token is says so, the call no refusal, a stuck tool's pick made again
         fun left() = ((deadline - System.nanoTime()) / 1_000_000).toInt()
         val reading = left()
         var other: String? = null
@@ -120,12 +120,13 @@ class HostHttp(
 
     /**
      * [tokens]' replacement for [refused]; any throw is none, but an [UncheckedAccount] is the call's failure: said, no card,
-     * unless no time was left to ask, which is no replacement: the call stays the refusal it was. An [OtherAccount] leaves it
+     * unless no time was left to ask, which is no replacement: the call stays the refusal it was. One that asks again (a stuck
+     * tool) marks this transport refused all the same, so the next call picks again, and the call as never sent: it waits. An [OtherAccount] leaves it
      * a refusal too, [said] in its words (spec/gitlab.md, Signing in, step 7).
      */
     private fun renewal(refused: String, ms: Int, said: (String?) -> Unit): String? = try { tokens?.renewed(refused, ms) }
         catch (e: OtherAccount) { said(e.message); null }
-        catch (e: UncheckedAccount) { if (e.timedOut) null else throw CliException(e.message.orEmpty()) } catch (e: Exception) { null }
+        catch (e: UncheckedAccount) { if (e.timedOut) null else { if (e.askAgain) this.refused = true; throw CliException(e.message.orEmpty(), unsent = e.askAgain) } } catch (e: Exception) { null }
 
     /** A failure after the call may have reached the host. */
     fun stopped(reason: String) = CliException(reason, stderr = reason, timedOut = true)

@@ -13,6 +13,12 @@ data class ActiveReview(
     val stashMessage: String?,
 )
 
+/**
+ * A [review] whose record says how to go back, but which couldn't be opened: [why], and its own [file] when that is what
+ * can't be read (it stays as it is, and Start is refused while it is there); null when starting it again works.
+ */
+data class Unopened(val review: ActiveReview, val why: String, val file: Path?)
+
 /** The visible stages of starting a review, reported as each begins. */
 enum class StartStep { PARK, CHECKOUT }
 
@@ -29,9 +35,10 @@ data class Exited(val restored: Restored, val changedDuringReview: List<String> 
  */
 class ReviewLifecycle(private val git: GitClient) {
 
-    private val stateFile: Path by lazy { git.gitDir.resolve("review-lens/active.json") }
+    val stateFile: Path by lazy { git.gitDir.resolve("review-lens/active.json") }
 
-    fun active(): ActiveReview? = stateFile.takeIf(Files::exists)?.let { Gson().fromJson(Files.readString(it), ActiveReview::class.java) }
+    /** The review this checkout is on, null with none; a record that can't be read, an empty one too, throws: never taken as no review, as parked work may wait under it. */
+    fun active(): ActiveReview? = readSaved(stateFile, ActiveReview::class.java) { it.target.parts() + listOf(it.head, it.reviewBranch, it.originalRef) } ?: if (Files.exists(stateFile)) throw CliException(couldNot("read")) else null
 
     fun start(target: ReviewTarget, head: String, progress: (StartStep) -> Unit = {}): ActiveReview {
         active()?.let { error("Already reviewing ${it.target.label}. Exit that review first.") }
@@ -55,6 +62,7 @@ class ReviewLifecycle(private val git: GitClient) {
     /** Moves an active review to a new head (new commits pushed, or a fresh fetch) without touching the parked work. */
     fun moveTo(head: String): ActiveReview {
         val review = active() ?: error("No review in progress")
+        checkWritable()
         parkChangedDuringReview(review, head)
         git.checkoutBranchAt(review.reviewBranch, head)
         return review.copy(head = head).also(::save)
@@ -62,6 +70,7 @@ class ReviewLifecycle(private val git: GitClient) {
 
     fun exit(): Exited {
         val review = active() ?: return Exited(Restored.NOTHING_TO_RESTORE)
+        checkWritable()
         val changed = parkChangedDuringReview(review, review.originalRef)
         git.checkout(review.originalRef)
         val restored = when (review.stashMessage?.let(git::restoreStash)) {
@@ -82,5 +91,11 @@ class ReviewLifecycle(private val git: GitClient) {
 
     private fun changedStashName(review: ActiveReview) = "review-lens: changed during review of ${review.target.label}"
 
-    private fun save(review: ActiveReview) = writeWhole(stateFile, Gson().toJson(review))
+    private fun save(review: ActiveReview) = orSay("write") { writeWhole(stateFile, Gson().toJson(review)) }
+
+    /**
+     * Before a step moves the checkout: in a folder that can't be written its record could neither follow nor go, so nothing
+     * moves. Tried with a file, as [writeWhole] writes one: Windows' own answer can be a wrong no on a network drive.
+     */
+    private fun checkWritable() = orSay("write") { Files.delete(Files.createTempFile(stateFile.parent, "active", ".tmp")) }
 }

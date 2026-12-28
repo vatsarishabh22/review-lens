@@ -56,6 +56,10 @@ class PrListView(
     private val fallbackNote = wrappingText("", JBFont.small()).apply {
         foreground = ReviewColors.muted; border = JBUI.Borders.empty(0, 12, 4, 12); isVisible = false
     }
+    /** Said once above the sign-in card ([note]). */
+    private val notice = wrappingText("", JBFont.small()).apply {
+        foreground = ReviewColors.muted; border = JBUI.Borders.empty(8, 12, 0, 12); isVisible = false
+    }
     /** In a fork: which repository is listed, and its switch (spec/README.md, Forks). */
     private val repoWhat = mutedLabel()
     private val repoName = JBLabel().apply { font = JBFont.small().asBold() }
@@ -86,7 +90,7 @@ class PrListView(
             add(search); add(refresh, BorderLayout.EAST)
         }
         repoLine.addActionListener { repoPopup() }
-        add(stack(repoLine, signInCard, bar, fallbackNote), BorderLayout.NORTH)
+        add(stack(repoLine, notice, signInCard, bar, fallbackNote), BorderLayout.NORTH)
         add(ScrollPaneFactory.createScrollPane(rows, true).apply { horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER })
         search.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = rebuild()
@@ -101,14 +105,14 @@ class PrListView(
 
     fun loading(unit: ReviewUnit) {
         named(unit)
-        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false
+        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false; note(null)
         empty.text = "Loading ${unit.noun}s…"; showEmpty()
     }
 
     fun failed(unit: ReviewUnit) {
         named(unit)
         all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false
-        signInCard.offer(null, null, unit) // an old offer never sits above a list that failed outright
+        note(null); signInCard.offer(null, null, unit) // an old offer never sits above a list that failed outright
         empty.text = "Couldn't list ${unit.noun}s"; showEmpty()
     }
 
@@ -122,15 +126,19 @@ class PrListView(
         repoLine.isVisible = what != null
         what?.let { repoWhat.text = "$it ▾"; repoName.text = listing.listed; repoLine.toolTipText = listing.listed
             repoLine.accessibleContext.accessibleName = "${repoWhat.text} ${listing.listed}" }
-        // the card's other account: one held beside the repository's, never the one it names
-        val other = listing.remembered?.let { gone -> listing.held.firstOrNull { !it.login.equals(gone, ignoreCase = true) }?.login }
-        signInCard.offer(listing.signIn, listing.account, listing.unit, listing.remembered, listing.repository, other)
+        // the card's other accounts: each held beside the one it names
+        val login = listing.inUse?.login
+        val others = if (login == null) emptyList() else listing.held.map { it.login }.filterNot { it.equals(login, ignoreCase = true) }
+        signInCard.offer(listing.signIn, login.takeIf { listing.signedOut == null }, listing.unit, listing.repository, others, listing.signedOut)
         // the card says why branches stand in; a reason it doesn't carry (an old gh) still shows
-        fallbackNote.isVisible = listing.branchesOnly && (listing.signIn == null || listing.why != null)
+        fallbackNote.isVisible = listing.branchesOnly && listing.question?.beforeList != true && (listing.signIn == null || listing.why != null)
         fallbackNote.text = "${listing.why ?: "Couldn't get ${unit.noun}s from ${listing.hostName}"} · showing branches"
         empty.text = if (listing.branchesOnly) "No branches to review" else "No open ${unit.noun}s"
         rebuild()
     }
+
+    /** [said] above the card ([Listing.notice]), or nothing (null), as each load starts. */
+    fun note(said: String?) { notice.text = said?.let { "$it." }.orEmpty(); notice.isVisible = said != null }
 
     /** The reviews' progress again, once the host said what changed since them. */
     fun progress(progress: Map<String, ReviewProgress>) {

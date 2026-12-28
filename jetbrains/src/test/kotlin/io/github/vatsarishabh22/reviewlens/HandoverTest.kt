@@ -3,7 +3,6 @@ package io.github.vatsarishabh22.reviewlens
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
 import io.github.vatsarishabh22.reviewlens.services.ReviewTargets
-import io.github.vatsarishabh22.reviewlens.ui.AccountRow
 import io.github.vatsarishabh22.reviewlens.ui.ReviewPanel
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -29,12 +28,12 @@ class HandoverTest {
         val host = object : ReviewHost by NoHost { override fun openPullRequests() = read() }
         // glab's list token is taken unchecked (its read names the account); gh's is asked for x by name
         val pick = Pick(host, cli = cli, remembered = "x", standsIn = "x", unchecked = cli == "glab")
-        return ReviewTargets(git, { pick }, remember = { _, _ -> }, held = { _, viewer, c -> ReviewHosts.heldOf(null, listOf(HeldAccount(holds, listOf(cli))), viewer, c) }).list().inUse
+        return ReviewTargets(git, { pick }, remember = { _, _, _ -> }, held = { _, viewer, c -> ReviewHosts.heldOf(emptyList(), listOf(HeldAccount(holds, listOf(cli))), viewer, c) }).list().inUse
     }
 
-    private fun row(u: InUse?) = "${if (u?.handover == true) "said" else "-"} | ${u?.let { AccountRow.signOutItem(it) }?.let { "${it.text}${if (it.enabled) "" else " [off]"}" } ?: "none"}"
+    private fun row(u: InUse?) = if (u?.handover == true) "said" else "-"
 
-    /** spec/gitlab.md step 7: a stand-in is said, and offered for Sign out, only once it is known to be x's. */
+    /** spec/gitlab.md step 7: a stand-in is said only once it is known to be x's. */
     @Test
     fun `a stand-in is said only when the tool is known to hold the account`() {
         val refused = { throw CliException("401", refused = true) }
@@ -53,18 +52,17 @@ class HandoverTest {
             "glab in a review -> ${row(Pick(NoHost, cli = "glab", remembered = "x", standsIn = "x").inUse(emptyList()))}" +
             // control: nothing holds x, no host
             "lost, no host -> ${row(Pick(null, signIn = "gitlab.com", remembered = "x", server = "gitlab.com").inUse(emptyList()))}"
-        val off = "x is glab's sign-in: sign out with glab auth logout [off]"
         assertEquals(listOf(
-            "glab reads x -> said | Sign out of Review Lens as x · in every repository; glab's x stays",
-            "glab reads y -> - | none",
-            "glab reads nobody -> - | $off",
-            "glab refused -> - | none",
-            "glab offline -> - | $off",
-            "gh reads x -> said | Sign out of Review Lens as x · in every repository; gh's x stays",
-            "gh refused -> - | none",
-            "gh offline -> said | Sign out of Review Lens as x · in every repository; gh's x stays",
-            "glab in a review -> said | Sign out of Review Lens as x · in every repository; glab's x stays",
-            "lost, no host -> - | none",
+            "glab reads x -> said",
+            "glab reads y -> -",
+            "glab reads nobody -> -",
+            "glab refused -> -",
+            "glab offline -> -",
+            "gh reads x -> said",
+            "gh refused -> -",
+            "gh offline -> said",
+            "glab in a review -> said",
+            "lost, no host -> -",
         ), rows)
     }
 

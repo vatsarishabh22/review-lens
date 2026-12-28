@@ -124,6 +124,7 @@ Facts only. Never: *risky, unsafe, unused, untested, bug*.
 ## Ticks
 
 - **Manual only.** Opening a place doesn't tick it: opening isn't checking.
+- **A tick that can't be saved** (the review's file can't be read or written) stays off and is said: "Your check isn't saved".
 - **Next place:** ⌥I (Alt+I) moves to the next unticked place of the function under the caret, then of the next
   function in the file. (Alt+J is taken in both default keymaps: *Add Selection for Next Occurrence* on Windows and
   Linux, Jupyter's *Move cell down* on macOS; Alt+I is free in both.)

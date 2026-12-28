@@ -184,7 +184,7 @@ class ImpactInlays(private val project: Project) : Disposable {
         val head = JPanel(BorderLayout()).apply {
             isOpaque = true; background = ReviewColors.surface; border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(ReviewColors.line), JBUI.Borders.empty(5, 12))
             add(titleText("Outside this ${ReviewService.of(project).meta?.target?.called ?: ReviewUnit.PR.short}", " · ${list.count { it.key in ticked }} of ${list.size} checked", JBFont.small()).apply { isOpaque = false }, BorderLayout.WEST)
-            add(mutedLabel("⌥I next place"), BorderLayout.EAST)
+            add(mutedLabel("${keysOf("ReviewLens.NextPlace")} next place".trim()), BorderLayout.EAST)
         }
         val parts = mutableListOf<JComponent>(head)
         for ((label, group) in listOf("Code" to uses.code, "Tests" to uses.tests)) {
@@ -219,7 +219,7 @@ class ImpactInlays(private val project: Project) : Disposable {
     private fun place(editor: Editor, fn: Impact, place: Place, ticked: Boolean): JComponent {
         val box = JBCheckBox(null, ticked).apply {
             isOpaque = false; toolTipText = "Checked"
-            addActionListener { ReviewService.of(project).update { it.tick(fn.key, fn.change.declaration.hash, place.key, isSelected) } }
+            addActionListener { if (!ReviewService.of(project).updateOrSay("Your check isn't saved") { it.tick(fn.key, fn.change.declaration.hash, place.key, isSelected) }) isSelected = ticked }
         }
         val where = row(JBLabel("${place.path}:${place.line}").apply { font = codeFont(editor) },
             ActionLink("↗") { openPath(project, place.path, line = place.line, columns = place.columns) }.apply { toolTipText = "Open, read-only" }, gap = 6)

@@ -23,12 +23,15 @@ class HostViewed internal constructor(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     /** A send refused (401): the sign-in changed, so the review loads again ([ReviewService.reloadAccount]). */
     private val onRefused: () -> Unit = {},
+    /** Taken as a tick is made: whether, once its turn comes, the repository's account changed under it ([ReviewService.leaving]). That reads a file: on the send's own thread. */
+    private val leaving: () -> () -> Boolean = { { false } },
 ) {
     constructor(project: Project) : this(
         // one at a time, in click order: a tick and an untick sent close together must reach the host as made
         pool = AppExecutorUtil.createBoundedApplicationPoolExecutor("Review Lens viewed sync", 1).let { serial -> { serial.execute(it) } },
         warn = { title, text -> notifyInReview(project, title, text, NotificationType.WARNING) },
         onRefused = { ReviewService.of(project).reloadAccount() },
+        leaving = { ReviewService.of(project).leaving() },
     )
 
     /** Where the checklist lives right now, for the panel's one-line status. */
@@ -51,7 +54,7 @@ class HostViewed internal constructor(
 
     /** The host's [id] for a review and the [sync] that read it, on the review's own repository; [host] names it in what is said. */
     data class Synced(val id: String, val sync: ViewedSync, val host: String) {
-        /** Set by an account switch ([drop]): a call made under this answer and still waiting its turn never goes out, however many switches follow. */
+        /** Set by an account switch or your Sign out ([drop]): a call made under this answer and still waiting its turn never goes out, however many switches follow. */
         @Volatile var dropped = false
     }
 
@@ -137,9 +140,12 @@ class HostViewed internal constructor(
         val (id, sync) = under
         val call = Call(under, ticks.keys, clock())
         synchronized(inFlight) { inFlight.addLast(call) }
+        val left = leaving()
         pool {
-            // dropped while it waited its turn (the account switched): nothing goes as the old account; the ticks stay queued
+            // dropped while it waited its turn (the account switched, or you signed out): nothing goes as the old account; the ticks stay queued
             if (under.dropped) { synchronized(inFlight) { inFlight.remove(call) }; return@pool }
+            // not this answer's account any more: as a refusal, dropped and loaded again, its ticks queued
+            if (left()) { synchronized(inFlight) { inFlight.remove(call) }; if (dropIf(under)) onRefused(); return@pool done(null) }
             val sent = runCatching { sync.setViewed(id, ticks) }
             val later = synchronized(inFlight) { inFlight.remove(call); current().flatMap { it.paths }.toSet() }
             // a call under a load since replaced (a review since left, a reload, an account switched from) only answers

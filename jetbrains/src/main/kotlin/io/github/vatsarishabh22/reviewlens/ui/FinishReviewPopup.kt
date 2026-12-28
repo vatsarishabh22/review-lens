@@ -6,7 +6,6 @@ import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
-import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.DocumentAdapter
@@ -102,7 +101,10 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
     val host = service.hostName
     val threads = HostThreads.of(project)
     val drafts = ReviewDrafts.of(project)
-    val summary = JBTextArea(drafts.summary, 4, 0).apply {
+    // the review it opened on: its summary is that one's, whatever is under way when the popup closes
+    val key = service.meta?.target?.key ?: return
+    val saved = drafts.summary(key)
+    val summary = JBTextArea(saved.orEmpty(), 4, 0).apply {
         lineWrap = true; wrapStyleWord = true; font = JBFont.label(); emptyText.text = "Leave a summary (optional)"
     }
     // the threads read again, for what changed since the review loaded: null while reading, false when it failed
@@ -124,7 +126,7 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
     // every redraw reads the review as it is now: the threads read again, a tick or a draft since the popup opened
     val update = {
         val outbox = drafts.outbox()
-        val scopeEnd = service.meta?.range?.to.orEmpty()
+        val scopeEnd = service.scopeEnd.orEmpty()
         val viewed = service.reviewedCount()
         // Mark as reviewed records the files viewed, so before every one is it would record nothing
         val markLocked = if (allViewed(viewed, service.changes.size)) null else "View every file first: $viewed of ${service.changes.size} viewed"
@@ -136,25 +138,26 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         val idle = service.ending == null
         val busy = greyedBy(service.ending, "Finish review")
         val posting = service.ending == ReviewService.Ending.POSTING
+        // signed out: a verdict has nobody to go as (prototype: submitPop); Mark as reviewed posts nothing, so goes on
+        val signedOut = service.lost?.takeIf { v != null }
         // a review started on the host's website is adopted, and a held one is said in place of "will be posted"
-        val said = finishWords(v, outbox, slot?.started ?: 0, slot?.held(outbox, scopeEnd), waiting, viewed, service.changes.size, host)
+        val said = finishWords(v, outbox, slot?.started ?: 0, signedOut?.let { "${it.login} is signed out, so this can't be submitted yet. Your comments and summary are kept." } ?: slot?.held(outbox, scopeEnd), waiting, viewed, service.changes.size, host)
         choices.forEach { (c, radio) ->
             radio.toolTipText = choiceLock(c, markLocked, slot) ?: busy // why it is greyed, on hover
             radio.isEnabled = radio.toolTipText == null
         }
-        // the review's sign-in is lost: Submit asks for it (prototype: submitPop); Mark as reviewed posts nothing, so goes on
-        val signIn = service.lost?.takeIf { v != null }
-        val blocker = submitBlocker(v, markLocked, slot, checked, summary.text, outbox, scopeEnd, host).takeIf { signIn == null }
+        val blocker = submitBlocker(v, markLocked, slot, checked, summary.text, outbox, scopeEnd, host).takeIf { signedOut == null }
         submit.isEnabled = blocker == null && idle
         submit.toolTipText = blocker ?: busy // a greyed-out Submit says why on hover
-        submit.text = if (posting) ReviewService.Ending.POSTING.busy else signIn?.let { "Sign in as ${it.login} to submit" } ?: said.submit
+        submit.text = if (posting) ReviewService.Ending.POSTING.busy else if (signedOut != null) "Exit to sign in" else said.submit
         submit.icon = if (posting) AnimatedIcon.Default.INSTANCE else null
         cancel.isEnabled = !posting
-        summary.isEnabled = v != null && idle // nothing is posted, so a summary has nowhere to go
+        // marked as reviewed posts nothing, so a summary has nowhere to go; a sign-in's load starts by itself, so it never takes the box typed in
+        summary.isEnabled = v != null && (idle || service.ending == ReviewService.Ending.SIGN_IN)
         keep.text = said.keep.orEmpty()
         keep.isVisible = said.keep != null
         fineprint.text = said.fineprint
-        check.isVisible = checked != true
+        check.isVisible = checked != true && service.lost == null
         if (checked == false) { check.text = "Couldn't check $host for new comments. Your review goes as it is."; check.icon = null; check.foreground = ReviewColors.warn }
         notes.removeAll()
         if (checked != null) replyNotes(service.meta?.drafts.orEmpty(), threads.threads, host).forEach { note ->
@@ -165,13 +168,10 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         popup?.pack(false, true) // the notes and the drafts warning come and go
     }
     submit.addActionListener {
-        // the sign-in card is in the Review panel: brought forward, as the popup closes
-        service.lost?.takeIf { verdict() != null }?.let { lost ->
-            popup?.cancel()
-            return@addActionListener ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate { ReviewPanel.of(project)?.signInHere(lost.account) } ?: Unit
-        }
+        // signing in is for the list: the review exits, this popup with it, its summary kept
+        if (service.lost != null && verdict() != null) return@addActionListener exitReview(project)
         refused.isVisible = false
-        finishReview(project, summary.text.trim(), verdict(), posted = { popup?.cancel() }) { reason ->
+        finishReview(project, summary.text.trim(), verdict()) { reason ->
             // the host said no: say why here, where the click was; the comments are still drafts
             refused.text = reason
             refused.isVisible = true
@@ -179,7 +179,7 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         }
     }
     summary.document.addDocumentListener(object : DocumentAdapter() {
-        override fun textChanged(e: DocumentEvent) { drafts.summary = summary.text; update() }
+        override fun textChanged(e: DocumentEvent) { drafts.typeSummary(key, summary.text); update() }
     })
     choices.values.forEach { it.addActionListener { update() } }
     update()
@@ -189,6 +189,8 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         JBLabel("Finish your review").apply { font = JBFont.label().asBold() }, vgap(4),
         fineprint, vgap(6),
         check, notes, vgap(4),
+        *(if (saved != null) emptyArray() else arrayOf(wrappingText("Couldn't read your saved summary, so this box is empty. The saved one won't be changed.", JBFont.small())
+            .apply { foreground = ReviewColors.warn; setSize(JBUI.scale(356), Short.MAX_VALUE.toInt()) }, vgap(6))),
         JBScrollPane(summary), vgap(8),
         *choices.filterKeys { it != null }.flatMap { (v, radio) -> option(v, radio) }.toTypedArray(),
         JSeparator(), vgap(6),
@@ -202,16 +204,18 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         .setCancelCallback { service.ending != ReviewService.Ending.POSTING } // while it posts, the popup stays: it is where the answer shows
         .createPopup()
     project.putUserData(OPEN_FINISH, popup)
-    Disposer.register(popup) { if (project.getUserData(OPEN_FINISH) === popup) project.putUserData(OPEN_FINISH, null) }
+    Disposer.register(popup) { drafts.keepSummary(); if (project.getUserData(OPEN_FINISH) === popup) project.putUserData(OPEN_FINISH, null) }
     service.onChanged(popup) { if (!popup.isDisposed) update() } // posting, exiting, a refusal: the one ending state redraws it
     popup.showUnder(anchor, project)
     // the same review only: a failure landing after Exit's sweep would never be expired
-    val key = service.meta?.target?.key
     if (checked == null) background(project, "Checking $host for new comments", { threads.reload() }, current = { !popup.isDisposed && service.meta?.target?.key == key }, inReview = true) { read ->
         checked = read
         update()
     }
 }
+
+/** The review ends: its Finish popup goes with it, the summary saved unless it was posted. */
+internal fun closeFinishReview(project: Project) { project.getUserData(OPEN_FINISH)?.cancel() }
 
 private val OPEN_FINISH = Key.create<JBPopup>("review-lens.finishPopup")
 

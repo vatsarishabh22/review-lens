@@ -71,7 +71,7 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
         val next = flat("Next unviewed", AllIcons.Actions.Forward, iconRight = true) {
             service.nextUnreviewed(change?.path)?.let { openChange(project, it) }
                 ?: notifyInReview(project, "Every file is viewed", if (meta.target.reviewable) "Finish the review when you're ready." else "Exit the review when you're done.")
-        }.apply { toolTipText = "Next unviewed file (⌥N)" }
+        }.apply { toolTipText = "Next unviewed file${keyHint("ReviewLens.NextFile")}" }
         val finish = finishButton(project)
         val exit = exitButton(project, AllIcons.Actions.Exit).flatLook()
         return JPanel(BorderLayout()).apply {
@@ -107,7 +107,7 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
                     whenItemSelected { diff -> if (diff != diffShown) { showView(project, file, diff); selectedItem = diffShown } }
                 }
             }
-        }.apply { isOpaque = false; toolTipText = "⌥D" }
+        }.apply { isOpaque = false; toolTipText = keysOf("ReviewLens.ShowDiff").ifEmpty { null } }
         val toggle = JButton("Viewed").apply {
             isOpaque = false
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -137,6 +137,7 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
      * fetches the PR again, so commits pushed after the review started show up (and move the checkout to the new head).
      */
     private fun scopeMenu(project: Project, meta: ReviewMeta, anchor: JComponent, fetch: Boolean = false) {
+        if (fetch && refusedSignedOut(project, { "Can't check for new commits: $it is signed out" }, "Exit and sign in, then try again.")) return
         val service = ReviewService.of(project)
         val git = service.git ?: return
         val head = service.active?.head ?: return
@@ -208,8 +209,8 @@ class ReviewBanner : EditorNotificationProvider, DumbAware {
 }
 
 /** The Viewed button's tooltip; [localOnly] says why the host won't take this tick on a review called a [unit]. */
-fun viewedTip(viewed: Boolean, localOnly: HostViewed.LocalOnly?, unit: ReviewUnit, hostName: String): String =
-    (if (viewed) "Viewed — click to unmark (⌥R)" else "Mark viewed (⌥R)") + when (localOnly) {
+fun viewedTip(viewed: Boolean, localOnly: HostViewed.LocalOnly?, unit: ReviewUnit, hostName: String, key: String = keyHint("ReviewLens.MarkReviewed")): String =
+    (if (viewed) "Viewed — click to unmark" else "Mark viewed") + key + when (localOnly) {
         HostViewed.LocalOnly.HOST_KEEPS_NONE -> ". ${unit.heading}s keep Viewed in the browser only, so it's ticked here only."
         HostViewed.LocalOnly.NOT_LISTED -> ". Not in the ${unit.short}'s files on $hostName (its net change is empty), so it's ticked here only."
         null -> ""
