@@ -206,9 +206,9 @@ class ForkFetchTest {
         assertEquals(own, ReviewSession(work) { ReviewHosts.onRepositoryOf(work, on("fakehost"), it) }.load(mine).commits.map { it.subject })
         git(work.root, "remote", "set-url", "origin", "https://github.com/acme/shop") // a mirror on another server, the same path
         val e = assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, on("github.com"), mine) }
-        assertEquals("This review is on fakehost, but `origin` is on github.com: remove `origin` or point it back to fakehost, or exit the review", e.message)
+        assertEquals("This review is on fakehost, but `upstream` isn't any more: point it back there, or exit the review", e.message)
         val parents = ReviewTarget.forPr(7, "t", "feat", "main", "acme/shop", "fakehost", unit = ReviewUnit.PR)
-        assertEquals("a parent's review too", e.message, assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, on("github.com"), parents) }.message)
+        assertEquals("a parent's review too, which names no remote", "This review is on fakehost, but no remote is any more: add one there, or exit the review", assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, on("github.com"), parents) }.message)
         assertEquals("one saved before servers were goes on as it did", "acme/shop", ReviewHosts.onRepositoryOf(work, on("github.com"), mine.copy(server = null)).repository)
         git(work.root, "remote", "set-url", "origin", "git@fakehost:me/shop")
         assertEquals("acme/shop", ReviewHosts.repositoryOf(work, mine.copy(origin = null)))
@@ -312,7 +312,7 @@ class ForkFetchTest {
     @Test
     fun `offline, a review reads the stack the last list saw only when that list was of its repository`() {
         fun pr(n: Int, commits: List<String>) = PullRequest(n, "t", "b$n", commits.last(), "main", Person("a", "A"), commits = commits)
-        StackStore(work).observe(listOf(pr(6, listOf("a")), pr(7, listOf("a", "b"))), "acme/shop") // the parent's #7 sits on its #6
+        StackStore(work).observe(listOf(pr(6, listOf("a")), pr(7, listOf("a", "b"))), "github.com/acme/shop") // the parent's #7 sits on its #6
         val offline = ReviewSession(work) { throw CliException("Can't reach github.com") }
         assertEquals(StackParent(6), offline.current(target).second)
         val mine = ReviewTarget.forPr(7, "t", "feat", "origin/main", unit = ReviewUnit.PR) // origin's #7 is another PR
@@ -460,13 +460,13 @@ class ForkFetchTest {
 
     @Test
     fun `the pick is kept for the checkout`() {
-        assertEquals(null, ListedPick(work).repo())
-        ListedPick(work).pick("me/shop")
-        assertEquals("me/shop", ListedPick(work).repo())
+        assertEquals(null, ListedPick(work).repo("github.com"))
+        ListedPick(work).pick("github.com", "me/shop")
+        assertEquals("me/shop", ListedPick(work).repo("github.com"))
         val listing = ReviewTargets(work, { Pick(host, switch = Switch(Fork("me/shop", "acme/shop"))) }, held = { _, _, _ -> emptyList() }).list()
         assertEquals(Fork("me/shop", "acme/shop") to "acme/shop", listing.switch.fork to listing.listed)
-        ListedPick(work).pick(null)
-        assertEquals("gh's default forgets the pick", null, ListedPick(work).repo())
+        ListedPick(work).pick("github.com", null)
+        assertEquals("gh's default forgets the pick", null, ListedPick(work).repo("github.com"))
     }
 
     @Test

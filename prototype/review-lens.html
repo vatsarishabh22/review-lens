@@ -1152,10 +1152,10 @@ function whereRow() {
   return choice() ? `<div class="acct" style="position:relative;padding-bottom:0"><button class="acct-btn where-btn" data-act="pop" data-pop="where">${text} ▾</button>${S.pop === "where" ? wherePop() : ""}</div>` : `<div class="repo-row">${text}</div>`;
 }
 function wherePop() {
-  if (S.fork !== "no") return repoPop();
+  if (!S.two) return repoPop();
   const off = S.mode === "review", item = (on, name, at, o) => `<button class="item" data-act="where-use" data-o="${o}" ${off ? "disabled" : ""}><span class="tick">${on ? "✓" : ""}</span><span><b>${name}</b> <span class="who">${at}</span></span></button>`;
   const rows = item(!S.gl, hub("GitHub"), hub("github.com/acme/invoices"), "httpsNone") + item(S.gl, "GitLab", "gitlab.com/acme/invoices", "labHttps");
-  return `<div class="pop acct-pop"><div class="pop-label">Review this project on</div>${rows}${off ? '<div class="why fineprint">Exit this review first to change it.</div>' : ""}</div>`;
+  return `<div class="pop acct-pop"><div class="pop-label">Review this project on</div>${rows}${S.fork !== "no" ? forkRows() : ""}${off ? '<div class="why fineprint">Exit this review first to change it.</div>' : ""}</div>`;
 }
 // ---------- the setup page: once per project, the whole way on one page ----------
 const settingUp = () => S.mode !== "review" && !S.stuck && (S.linkless || ["where", "other", "out", "code", "mismatch"].includes(S.auth)) && !S.notGit;
@@ -1310,11 +1310,14 @@ function addCard() {
 // beside them, which forgets the pick; while the lookup gets no answer, only what is listed (greyed) and gh's choice.
 // One line per row: the platform's list popup sizes each row for one (two were clipped in the plugin)
 function repoPop() {
+  return `<div class="pop acct-pop" style="width:300px">${forkRows()}${S.mode === "review" ? '<div class="why fineprint">Exit this review first to change it.</div>' : ""}</div>`;
+}
+function forkRows() {
   const item = (v, name, note, off) => `<button class="item" data-act="repo-use" data-v="${v}" ${off || S.mode === "review" ? "disabled" : ""}><span class="tick">${listedOf(S) === v ? "✓" : ""}</span><span><b class="wrap">${wrapName(name)}</b> <span class="who" style="display:inline">${note}</span></span></button>`;
   const gh = S.fork === "third" ? item("third", THIRD_REPO, "gh's default (gh repo set-default)") : "";
   const rows = S.fork === "failed" ? item(listedOf(S), repoOf(S), "Fork not looked up yet", true)
     : item("parent", PARENT_REPO, S.fork === "gone" ? "The fork's parent can't be read" : "The repository this fork was made from", S.fork === "gone") + item("origin", FORK_REPO, "This fork");
-  return `<div class="pop acct-pop" style="width:300px"><div class="pop-label">Pull requests from</div>${rows}${gh}${S.mode === "review" ? '<div class="why fineprint">Exit this review first to change it.</div>' : ""}</div>`;
+  return `<div class="pop-label">Pull requests from</div>${rows}${gh}`;
 }
 // Review Lens's own sign-in can't be read (spec/gitlab.md, Signing in, step 6) or wasn't saved (step 3): said, with no card and no other tool asked
 const refusedOpt = () => document.getElementById("opt-refused").value;

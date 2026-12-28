@@ -395,7 +395,7 @@ class ReviewHostTest {
         assertFalse("a list never replaces it", file.rememberIfNone("github.com", "work", "gh"))
         assertEquals("Octo", file.login("github.com"))
         assertNull("another server: origin moved", file.login("gitlab.com"))
-        for (text in listOf("", "{", "[1]", """{"server":"github.com","login":""}""", """{"server":"github.com"}""")) {
+        for (text in listOf("", "{", "[1]", """{"server":"github.com","login":""}""", """{"server":"github.com"}""", """{"accounts":{"github.com":{"login":""}}}""", """{"accounts":{"github.com":"octo"}}""", """{"server":"github.com","login":"octo"}""")) {
             Files.writeString(path, text)
             assertNull("read as nothing remembered: $text", file.login("github.com"))
         }

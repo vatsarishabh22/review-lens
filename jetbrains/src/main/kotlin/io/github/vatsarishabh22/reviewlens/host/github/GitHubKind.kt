@@ -49,7 +49,7 @@ object GitHubKind : HostKind {
             if (!list) return@chooseAccount found.copy(host = GitHubClient(api, gh))
             val origin = git.originUrl()?.let(::remotePath)
             val looked = origin?.let(GitHubRepo::of)?.let { forkOf("$server/${it.path.lowercase()}/${TokenAccount.keyOf(token)}") { GitHubClient(api, it).fork() } }
-            val (repo, switch) = listedOf(gh, ghChose(remotes, gh, origin), looked, ListedPick(git).repo(), origin)
+            val (repo, switch) = listedOf(gh, ghChose(remotes, gh, origin), looked, ListedPick(git).repo(server), origin)
             found.copy(host = GitHubClient(api, repo), switch = switch)
         }
 

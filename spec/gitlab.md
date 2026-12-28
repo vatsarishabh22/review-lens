@@ -71,12 +71,12 @@ Self-managed GitLab works the same way: the host is whatever `origin` points at.
 
 ## Setting up a project
 
-The rule for remotes on one host, the line afterwards and the page for a first sign-in on a public server are built, the rest isn't yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
+The rule for remotes on one host, the question for two, the line afterwards and the page for a first sign-in on a public server are built, the rest isn't yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
 reviews for <project>", that asks in this order and skips what is already known: **Where is the code? Who are you there?
 Which repository is it?** (only when the project has no remote) and then the list. No text says "remote" or "origin".
 Afterwards the list has one line on top, "Repository: <repository> on <host>", plain text; it is a menu only when there is
-something to choose (two hosts, or a fork), greyed during a review. In a fork the menu is README's
-[Forks](README.md#forks) switch. `<host>` is the provider's name on its public server ("GitLab"), else the server with the
+something to choose, greyed during a review: one part for each choice, "Review this project on" with two hosts, and in a fork README's
+[Forks](README.md#forks) switch under it. `<host>` is the provider's name on its public server ("GitLab"), else the server with the
 provider ("git.acme.com (GitLab)"), else, when nobody holds an account there and none answered, the server alone, its
 badge a "?". While branches stand in for the list it is the project's own repository, as they are. In a review it is the review's own repository and server, whatever the project uses now. No line without a
 remote that names a repository on a server. The page also takes the place of the sign-in card above the branches ([Signing in](#signing-in)) while
@@ -85,9 +85,17 @@ and "Review a branch instead" shows or hides the branches under it. A reason for
 ("Update gh …") is said under the title. An account signed out, ended or to be chosen keeps its own card above the branches.
 
 - **One remote**, whatever its name: it is the project's. **Several on one host**: `origin`, else of
-  those whose URL names a repository on a server (a backup on a disk is passed over) `upstream`, else the first by name. Until the question for two hosts is built, the same rule picks there.
-- **Remotes on GitHub and on GitLab**: asked once, "Which one do you review on?", remembered for this checkout,
-  changeable in the line's menu. Every read, fetch and account then follows that remote, not the name `origin`.
+  those whose URL names a repository on a server (a backup on a disk is passed over) `upstream`, else the first by name.
+- **Remotes on GitHub and on GitLab**: asked once, "Which one do you review on?", remembered for this checkout
+  (`website.json`), changeable in the line's menu, and by "Change" in the page's first step. Every read, fetch and account then follows that remote, not the name `origin`.
+  - One row for each website, however many remotes it has: the rule above picks one of them. Websites are told apart
+    once an SSH alias is resolved, so two aliases of github.com are one. The one that rule would use with no question comes selected.
+  - Only websites whose kind is known count, and the one the rule above picks, whatever it is, so there is always a way
+    there and back: a deploy server or a backup beside a GitHub `origin` asks nothing.
+  - It is asked before any account is used: no list is read, no key greeted, no account's token used (glab may be asked whether it knows a company's server). A review never waits on it:
+    it stays on its own remote, and with no answer the rule above goes on.
+  - It can't be changed while a review opens or an account switch is under way. Changing it drops the connection made for the other website. A list on its way then isn't shown: the new website's is.
+  - Each website keeps its own account, Sign out, fork's pick and stack notes, so going there and back changes none of them.
 - **A company's server**: its kind as in step 4 of [Picking the host](#picking-the-host), then a pasted token. A button opens the server's own
   token page. The token is kept in the IDE's password store, never in the project.
 - **A host that is neither**: says it isn't supported yet, lists the branches, and offers "Request <host>": a new issue
@@ -188,7 +196,7 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
    - **The last one** using Review Lens's sign-in of the account takes that sign-in out of the IDE too: off the list, then
      its entry, so one the keychain wouldn't remove is never used again. A repository on gh's or glab's sign-in never takes Review Lens's out. The list keeps the folders whose calls go through
      each account's own sign-in, whatever `via` says (it standing in for a gh signed out counts); one going through its tool
-     again leaves. A folder counts while its own `account.json` names that account; a deleted one doesn't, one that can't be
+     again leaves. A folder counts while its own `account.json` names that account, also while you review on its other website (going back finds you signed in); a deleted one doesn't, one that can't be
      checked (its drive not there) does. It stays while any window reviews as the account, opens a review or switches account, whatever is remembered.
      The host still trusts what it gave: the balloon says so, with "Open GitHub settings"
      (`github.com/settings/applications`, `gitlab.com/-/user_settings/applications`).
@@ -243,9 +251,9 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
    switches; nothing else changes the account in silence. The row names the account (step 5), and a repository remembers
    its account, which every list and review then uses.
    - **A repository remembers its account and a review follows it** (built). The account a repository is first
-     listed as is kept in `account.json` (server, login as the host spells it, and `via`: which sign-in of it, Review
+     listed as is kept in `account.json`, for that server (login as the host spells it, and `via`: which sign-in of it, Review
      Lens, gh or glab) with no click; a file without `via` gets the one in use at its next list. A list read never
-     replaces the account, and a file naming another server than origin's (origin moved) counts as nothing remembered, as does a
+     replaces the account, and a file with no entry for origin's server (origin moved) counts as nothing remembered, as does a
      blank one. The remembered login and `via` say whose token is used, so signing in to Review Lens as an account a
      repository uses through gh leaves it on gh. With no token there, the same account's other sign-in stands in (gh or
      glab for Review Lens's own is said, once, in an IDE whose own sign-in of the account ended; one that never held it says nothing, as nothing ended there: the menu's ticked line says it, as it does the other way), and `via` stays, so the first

@@ -1,5 +1,13 @@
 {
-  "server": "github.com",
-  "login": "octo-reviewer",
-  "via": "Review Lens"
+  "accounts": {
+    "github.com": {
+      "login": "octo-reviewer",
+      "via": "Review Lens"
+    },
+    "gitlab.com": {
+      "login": "octo-reviewer",
+      "via": "glab",
+      "out": true
+    }
+  }
 }

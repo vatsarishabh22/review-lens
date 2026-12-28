@@ -1,6 +1,7 @@
 package io.github.vatsarishabh22.reviewlens.ui
 
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.ListSeparator
 import com.intellij.openapi.ui.popup.PopupStep
 import com.intellij.openapi.ui.popup.util.BaseListPopupStep
 import com.intellij.openapi.util.text.StringUtil.escapeXmlEntities as escapeXml
@@ -14,17 +15,15 @@ import java.awt.Dimension
 import javax.swing.JButton
 
 /**
- * "Repository: acme/shop on GitLab", the panel's first line (spec/gitlab.md, Setting up a project): plain text, and in a
- * fork the switch of the repository listed (spec/README.md, Forks), its choices greyed [inReview].
+ * "Repository: acme/shop on GitLab", the panel's first line (spec/gitlab.md, Setting up a project): plain text, and with
+ * something to choose a menu, whatever the [LineChoice]s are, greyed [inReview].
  */
-class RepositoryLine(private val onListFrom: (SwitchRow) -> Unit, private val inReview: () -> Boolean) : JButton() {
+class RepositoryLine(private val inReview: () -> Boolean) : JButton() {
     private val badge = JBLabel()
     // the one part that gives way: a long name ends in "…", the host after it stays
     private val repository = JBLabel().apply { font = JBFont.small().asBold(); minimumSize = Dimension(0, 0) }
     private val host = mutedLabel()
-    private var listed: String? = null
-    private var rows: List<SwitchRow> = emptyList()
-    private var unit = ReviewUnit.PR
+    private var rows: List<LineChoice> = emptyList()
 
     // a button sizes itself by its own text; this one by the line it holds, as wide as the panel
     override fun getPreferredSize(): Dimension = layout.preferredLayoutSize(this)
@@ -38,9 +37,9 @@ class RepositoryLine(private val onListFrom: (SwitchRow) -> Unit, private val in
         addActionListener { popup() }
     }
 
-    /** Names [place], null hiding the line, and offers [rows], [listed] ticked: with none it is text, not a button. */
-    fun show(place: Place?, rows: List<SwitchRow>, listed: String?, unit: ReviewUnit) {
-        this.rows = rows; this.listed = listed; this.unit = unit
+    /** Names [place], null hiding the line, and offers [rows]: with none it is text, not a button. */
+    fun show(place: Place?, rows: List<LineChoice>) {
+        this.rows = rows
         isVisible = place != null
         if (place == null) return
         badge.icon = HostBadgeIcon(place.badge); repository.text = place.repository
@@ -52,19 +51,17 @@ class RepositoryLine(private val onListFrom: (SwitchRow) -> Unit, private val in
     }
 
     /** The rows as they can be picked now: none [inReview], which keeps its repository. */
-    internal fun choices(): List<SwitchRow> = if (inReview()) rows.map { it.copy(enabled = false) } else rows
+    internal fun choices(): List<LineChoice> = if (inReview()) rows.map(LineChoice::greyed) else rows
 
-    /** [choices], a tick on the one [listed]; a greyed row can't be picked, the popup staying open, as in the prototype. */
+    /** [choices], each part under its title, a tick on the one in use; a greyed row can't be picked, the popup staying open, as in the prototype. */
     private fun popup() {
-        val popup = JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<SwitchRow>("${unit.heading}s from", choices()) {
-            override fun isSelectable(value: SwitchRow) = value.enabled
-            override fun getTextFor(value: SwitchRow): String {
-                val tick = if (value.repo.equals(listed, ignoreCase = true)) "✓" else "&nbsp;&nbsp;"
-                // one line: the platform's list popup sizes each row for one (two were clipped, seen in the sandbox)
-                return "<html>$tick&nbsp;<b>${escapeXml(value.name)}</b>&nbsp;&nbsp;<small>${value.note}</small></html>"
-            }
-            override fun onChosen(selectedValue: SwitchRow, finalChoice: Boolean): PopupStep<*>? {
-                onListFrom(selectedValue) // even the listed one: a pick is remembered, so a later upstream doesn't move it
+        val choices = choices()
+        val popup = JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<LineChoice>(null, choices) {
+            override fun isSelectable(value: LineChoice) = value.enabled
+            override fun getSeparatorAbove(value: LineChoice) = ListSeparator(value.part).takeIf { value === choices.first { it.part == value.part } }
+            override fun getTextFor(value: LineChoice) = value.html
+            override fun onChosen(selectedValue: LineChoice, finalChoice: Boolean): PopupStep<*>? {
+                selectedValue.pick() // even the ticked one: a pick is remembered, so a later upstream doesn't move it
                 return FINAL_CHOICE
             }
         })
@@ -73,8 +70,16 @@ class RepositoryLine(private val onListFrom: (SwitchRow) -> Unit, private val in
     }
 }
 
+/** One row of the line's menu, under its [part]'s title; one not [enabled] is shown greyed. What it stands for is only [pick]'s to know. */
+class LineChoice(val part: String, val name: String, val note: String, val ticked: Boolean, val enabled: Boolean = true, val pick: () -> Unit) {
+    fun greyed() = LineChoice(part, name, note, ticked, enabled = false, pick)
+
+    /** The row as drawn, on one line: the platform's list popup sizes each row for one (two were clipped, seen in the sandbox). */
+    val html get() = "<html>${if (ticked) "✓" else "&nbsp;&nbsp;"}&nbsp;<b>${escapeXml(name)}</b>&nbsp;&nbsp;<small>${escapeXml(note)}</small></html>"
+}
+
 /**
- * A row of the repository line's switch: [repo] null when the fork's parent can't be read; [default] for the host's tool's own, which
+ * A row of a fork's switch: [repo] null when the fork's parent can't be read; [default] for the host's tool's own, which
  * [forgets] your pick; a row not [enabled] is shown greyed.
  */
 data class SwitchRow(val name: String, val note: String, val repo: String?, val default: ToolDefault? = null, val enabled: Boolean = repo != null) {

@@ -33,6 +33,8 @@ class PrListView(
     private val signInCard: SignInCard,
     /** The project's name, in the setup page's title. */
     project: String,
+    /** The setup page's answer: the website to review on. */
+    onWebsite: (Website) -> Unit = {},
 ) : JPanel(BorderLayout()) {
 
     /** What the last listing's host calls a review: the list's words follow it. */
@@ -73,7 +75,7 @@ class PrListView(
         }
         refresh = ActionButton(action, action.templatePresentation.clone(), ActionPlaces.TOOLWINDOW_CONTENT, ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE)
             .apply { cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) }
-        page = SetupPage(project, signInCard, refresh) { branches = !branches; lay() }
+        page = SetupPage(project, signInCard, refresh, onWebsite) { branches = !branches; lay() }
         bar.border = JBUI.Borders.empty(6, 10, 6, 6)
         bar.add(search)
         head = stack(notice, page, bar, fallbackNote)
@@ -90,17 +92,18 @@ class PrListView(
         this.unit = unit; search.textEditor.emptyText.text = "Search ${unit.noun}s"; refresh.update()
     }
 
-    fun loading(unit: ReviewUnit) {
+    /** The list is on its way; [answered], the page's question which website is behind you. */
+    fun loading(unit: ReviewUnit, answered: Boolean = false) {
         named(unit)
         all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; note(null)
-        empty.text = "Loading ${unit.noun}s…"; page.leaveIfDone(); lay()
+        empty.text = "Loading ${unit.noun}s…"; if (answered) page.leave() else page.leaveIfDone(); lay()
     }
 
     fun failed(unit: ReviewUnit) {
         named(unit)
         all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false
         note(null); signInCard.offer(null, null, unit) // an old offer never sits above a list that failed outright
-        empty.text = "Couldn't list ${unit.noun}s"; page.leaveIfDone(); lay()
+        empty.text = "Couldn't list ${unit.noun}s"; page.leave(); lay()
     }
 
     /** [progress] per target key, for PRs this reviewer started before (the "Resume" pill). */

@@ -32,7 +32,9 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
                 /** Whom you signed out as in this checkout ([AccountFile.signedOut]): no account is used, nobody was asked. */
                 val signedOut: String? = null,
                 /** What a list's first open asks, known once read ([FirstQuestion]); with no [host], asked before any account was used. */
-                val question: Lazy<FirstQuestion?>? = null) {
+                val question: Lazy<FirstQuestion?>? = null,
+                /** For a list, the websites there are to choose from; null with one. Not answered: asked before any account was used. */
+                val websites: Websites? = null) {
     /** Why a call finds no host, in the words the list would use. */
     val said: String? get() = why ?: notice
 

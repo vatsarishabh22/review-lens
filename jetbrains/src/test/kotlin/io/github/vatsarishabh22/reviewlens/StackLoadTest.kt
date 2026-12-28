@@ -160,7 +160,7 @@ class StackLoadTest {
         stack()
         fun pr(n: Int, head: String, base: String, sha: String) = PullRequest(n, "t", head, sha, base, Person("a", "a"), commits = listOf(sha))
         sh("remote", "add", "origin", "https://github.com/acme/shop.git") // the repository the last list was of
-        StackStore(git).observe(listOf(pr(1, "parent", "main", "p1"), pr(2, "child", "parent", "c1")), "acme/shop")
+        StackStore(git).observe(listOf(pr(1, "parent", "main", "p1"), pr(2, "child", "parent", "c1")), "github.com/acme/shop")
         assertEquals(child to StackParent(1, onBranch = true), session.current(child)) // this repo has no host: the note answers
     }
 

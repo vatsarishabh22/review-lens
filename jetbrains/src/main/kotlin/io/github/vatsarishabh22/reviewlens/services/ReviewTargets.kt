@@ -41,6 +41,8 @@ data class Listing(
     val question: FirstQuestion? = null,
     /** Where the listed repository is ([ReviewHosts.place]); null for a checkout with no server. */
     val place: Place? = null,
+    /** The websites this project can be reviewed on ([Pick.websites]); null with one. */
+    val websites: Websites? = null,
 ) {
     /**
      * The row above the list: none while the card offers a sign-in (the prototype's list draws one or the other), nor with
@@ -50,10 +52,10 @@ data class Listing(
     val row: InUse? get() = inUse.takeIf { signIn == null && host != null && question == null }
 
     /**
-     * Whether the panel is still the setup page (spec/gitlab.md, Setting up a project): a sign-in is offered and no account
+     * Whether the panel is still the setup page (spec/gitlab.md, Setting up a project): which website is still to be said, or a sign-in is offered and no account
      * was ever this repository's. One signed out, ended or to be chosen has its own card.
      */
-    val settingUp: Boolean get() = signIn != null && place != null && inUse == null && signedOut == null && question == null
+    val settingUp: Boolean get() = websites?.answered == false || signIn != null && place != null && inUse == null && signedOut == null && question == null
 
     /** Whether this list knows [login] works here: listed as it (true), or its card shows (false); null when it can't say. */
     fun worksAs(login: String): Boolean? = if (signIn != null && inUse?.login.equals(login, ignoreCase = true)) false else true.takeIf { row?.let { it.signedIn && it.login.equals(login, ignoreCase = true) } == true }
@@ -97,7 +99,7 @@ class ReviewTargets(
     fun list(): Listing {
         fun once() = pick().let { it to load(it) }
         val (picked, load) = once().let { first -> if (first.second.again) once() else first }
-        return load.listing.let { it.copy(place = ReviewHosts.place(git, picked, it.listed.takeUnless { _ -> it.branchesOnly })) }
+        return load.listing.let { it.copy(place = ReviewHosts.place(git, picked, it.listed.takeUnless { _ -> it.branchesOnly }), websites = picked.websites) }
     }
 
     private class Load(val listing: Listing, val again: Boolean)
@@ -147,7 +149,7 @@ class ReviewTargets(
         }
         if (asks == null) read.viewer?.let { remember(host.server, it, picked.via) }
         // what this list sees is written down, so a parent pushed to before the next list is said to have moved, not guessed
-        val parents = StackStore(git).observe(prs, host.repository)
+        val parents = StackStore(git).observe(prs, StackStore.at(host.server, host.repository))
         val repo = listedRepo(git.originUrl(), host.repository)
         val remote = git.ownRemoteName()
         val targets = prs.map { pr ->

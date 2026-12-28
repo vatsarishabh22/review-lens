@@ -249,6 +249,9 @@ class ReviewService(private val project: Project, cs: CoroutineScope) : Disposab
     private fun signOutHere(g: GitClient, server: String, login: String): Boolean =
         busy.whileFree { !isActive && true.also { ReviewHosts.signOutHere(g, server, login); HostViewed.of(project).drop() } } == true
 
+    /** Your pick of [website] for [g], whether it was made: never under a review, nor while one opens or an account switch is under way, whose list would land after it. */
+    fun reviewOn(g: GitClient, website: Website): Boolean = busy.whileFree { !isActive && true.also { ReviewHosts.reviewOn(g, website) } } == true
+
     /** The "is signed out" balloon while its review stays signed out: it ends with that. */
     @Volatile private var lostWarning: Notification? = null
 

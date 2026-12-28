@@ -29,8 +29,8 @@ class GitClient(val root: Path) {
         return ref
     }
 
-    /** The project's own remote, usually `origin`; null without remotes. */
-    fun ownRemote(): Remote? = ownRemote(parseRemotes(remoteUrls()))
+    /** The project's own remote [among] all of them, or some, usually `origin`; null without remotes. */
+    fun ownRemote(among: List<Remote> = parseRemotes(remoteUrls())): Remote? = ownRemote(among, if (among.size > 1) WebsiteChoice(this).remote() else null)
 
     /** [ownRemote]'s URL: "origin" in this code's words is the project's own remote, whatever its name. */
     fun originUrl(): String? = ownRemote()?.url
@@ -55,7 +55,12 @@ class GitClient(val root: Path) {
 
     fun defaultBase(remote: String): String =
         // not --short: beside a local branch of the same name git answers `remotes/upstream/main`
-        runCatching { git("symbolic-ref", "refs/remotes/$remote/HEAD").removePrefix("refs/remotes/") }.getOrDefault("$remote/main")
+        runCatching { git("symbolic-ref", "refs/remotes/$remote/HEAD").removePrefix("refs/remotes/") }.getOrNull()
+            // a remote added by hand names none before git 2.48's fetch: the usual name it has
+            ?: listOf("$remote/main", "$remote/master").let { usual -> usual.firstOrNull { it in remoteBranches() } ?: usual.first() }
+
+    /** The remote [branch] (`upstream/feat`) is on; null when none has its name. A remote's name may hold a `/`. */
+    fun remoteOf(branch: String): Remote? = parseRemotes(remoteUrls()).filter { branch.startsWith("${it.name}/") }.maxByOrNull { it.name.length }
 
     /** The ref of [remoteBranch] (`upstream/main`) by its full name: a local branch may have the short one, and git reads that first. */
     fun remoteRef(remoteBranch: String) = "refs/remotes/$remoteBranch"

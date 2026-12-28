@@ -213,16 +213,11 @@ class SignInCard(
     fun stop() { run?.cancel(); run = null }
 
     private fun cancelButton() = JButton("Cancel").apply { isOpaque = false; addActionListener { stop(); showOffer() } }
-    private fun primary(text: String, act: () -> Unit) = JButton(text).apply { putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true); isOpaque = false; addActionListener { act() } }
     private fun bold(text: String) = wrappingText(text, JBFont.label().asBold())
     private fun fine(text: String) = wrappingText(text, JBFont.small()).apply { foreground = ReviewColors.muted }
     private fun line(text: String) = JBLabel(text).apply { font = JBFont.small(); foreground = ReviewColors.muted }
-    private fun card(vararg parts: JComponent) = stack(*parts).apply {
-        // a step of the setup page asks for any account: plain, as nothing is wrong yet
-        val first = asked == null && question == null
-        isOpaque = true; background = if (first) ReviewColors.surface else ReviewColors.review
-        border = JBUI.Borders.compound(RoundedLineBorder(if (first) ReviewColors.line else ReviewColors.reviewLine, JBUI.scale(8)), JBUI.Borders.empty(10, 12))
-    }
+    // a step of the setup page asks for any account: plain, as nothing is wrong yet
+    private fun card(vararg parts: JComponent) = framed(*parts, plain = asked == null && question == null)
 
     private fun show(card: JComponent, below: String? = null) {
         removeAll()
@@ -232,6 +227,14 @@ class SignInCard(
 
     companion object {
         /** Buttons, or the code and its Copy, side by side, the next line taking what the panel is too narrow for (prototype: .btns): two naming accounts often don't fit. */
+        internal fun primary(text: String, act: () -> Unit) = JButton(text).apply { putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true); isOpaque = false; addActionListener { act() } }
+
+        /** A card's frame, in the review's colours unless [plain]. */
+        internal fun framed(vararg parts: JComponent, plain: Boolean) = stack(*parts).apply {
+            isOpaque = true; background = if (plain) ReviewColors.surface else ReviewColors.review
+            border = JBUI.Borders.compound(RoundedLineBorder(if (plain) ReviewColors.line else ReviewColors.reviewLine, JBUI.scale(8)), JBUI.Borders.empty(10, 12))
+        }
+
         internal fun buttons(vararg all: JComponent) = JPanel(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
             isOpaque = false
             // the gaps are each button's own: the layout's would indent the first from the card's text

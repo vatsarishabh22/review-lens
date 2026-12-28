@@ -103,7 +103,7 @@ object ReviewHosts {
     fun unitOf(git: GitClient?): ReviewUnit = git?.let { picked[it.root]?.unit } ?: ReviewUnit.PR
 
     /** [of] for a call that can't go on without the host; the balloon's title already says which call. */
-    fun required(git: GitClient, target: ReviewTarget? = null): ReviewHost = of(git, target) ?: throw notSignedIn(git)
+    fun required(git: GitClient, target: ReviewTarget? = null): ReviewHost = now(git, target).let { it.host ?: throw noHost(it.said) }
 
     /**
      * [required] for the review of [target], naming its own repository (spec/README.md, Forks): whatever the list shows
@@ -121,7 +121,7 @@ object ReviewHosts {
      * the review's, once the project's own remote is there: a mirror has the same path.
      */
     fun onRepositoryOf(git: GitClient, host: ReviewHost, target: ReviewTarget): ReviewHost {
-        elsewhere(git, host.server, target)?.let { throw CliException(it) }
+        elsewhere(host.server, target)?.let { throw CliException(it) }
         target.repo?.let { return host.on(it) }
         val remote = target.ownRemote
         val now = git.remoteUrl(remote)?.let(::remotePath) ?: throw CliException("Can't tell which repository this review is on: `$remote` no longer names one")
@@ -130,10 +130,14 @@ object ReviewHosts {
     }
 
     /** Why nothing on [server] may answer for the review of [target], which is on another; null when it may. */
-    private fun elsewhere(git: GitClient, server: String?, target: ReviewTarget?): String? {
+    private fun elsewhere(server: String?, target: ReviewTarget?): String? {
         val on = target?.server?.takeIf { server != null && it != server } ?: return null
-        return git.ownRemoteName().let { "This review is on $on, but `$it` is on $server: remove `$it` or point it back to $on, or exit the review" }
+        return "This review is on $on, but " + (if (target.repo == null) "`${target.ownRemote}` isn't any more: point it back there" else "no remote is any more: add one there") + ", or exit the review"
     }
+
+    /** [repositoryOf] with its server, as the stack notes name it ([StackStore.at]); one saved before 0.2.0 names no server, so origin's. */
+    fun addressOf(git: GitClient, target: ReviewTarget): String? =
+        repositoryOf(git, target)?.let { StackStore.at(target.server ?: originsHost(git)?.first ?: return null, it) }
 
     /** The repository [target] is in (`acme/shop`): its own, else origin's when listed, else origin's now; null for a local-path origin. */
     fun repositoryOf(git: GitClient, target: ReviewTarget): String? = target.repo ?: target.origin ?: git.remoteUrl(target.ownRemote)?.let(::remotePath)
@@ -150,7 +154,7 @@ object ReviewHosts {
      * remote's; a branch's own remote, as the branches of every remote are listed. May ask a CLI, for a branch only: off EDT.
      */
     fun place(git: GitClient, target: ReviewTarget): Place? {
-        val on = parseRemotes(git.remoteUrls()).let { all -> if (target.reviewable) all.firstOrNull { it.name == target.ownRemote } else all.filter { target.head.startsWith("${it.name}/") }.maxByOrNull { it.name.length } }
+        val on = if (target.reviewable) parseRemotes(git.remoteUrls()).firstOrNull { it.name == target.ownRemote } else git.remoteOf(target.head)
         val server = target.server ?: on?.let { remoteHost(it.url) }?.let { h -> resolvedHost(h) { sshHostname(git.root, it) } } ?: return null
         // a saved review's words say its kind, whatever a CLI knows now
         val kind = kinds.filter { !target.reviewable || it.unit == target.unit }.let { it.singleOrNull() ?: kindOf(server, git.machine, it) }
@@ -182,7 +186,16 @@ object ReviewHosts {
      */
     fun signOutHere(git: GitClient, server: String, login: String) {
         AccountFile(git).signOut(server, login)
-        synchronized(picked) { forgets += { false }; picked[git.root]?.let { picked[git.root] = kindOnly(it) } }
+        drop(git) { it?.let(::kindOnly) }
+    }
+
+    /** Leaves [git] only the [words] of its pick, one under way made again ([keep]): what it read has changed. */
+    private fun drop(git: GitClient, words: (Pick?) -> Pick?) = synchronized(picked) { forgets += { false }; words(picked[git.root])?.let { picked[git.root] = it } }
+
+    /** Your answer, or your pick in the menu (spec/gitlab.md, Setting up a project): [git] is reviewed on [website] from now on. */
+    fun reviewOn(git: GitClient, website: Website) {
+        WebsiteChoice(git).choose(website.remote)
+        drop(git) { Pick(null, unit = website.unit, name = website.name, server = website.server) }
     }
 
     /**
@@ -217,9 +230,6 @@ object ReviewHosts {
     private fun names(folder: Path, server: String, login: String): Boolean =
         if (Files.notExists(folder.resolve(".git"))) Files.notExists(folder) && folder.parent?.let(Files::notExists) == true
         else runCatching { AccountFile(GitClient(folder)).login(server).equals(login, ignoreCase = true) }.getOrDefault(true)
-
-    /** No host for [git]: the reason the last pick found (an old `gh`), else sign in. */
-    fun notSignedIn(git: GitClient) = noHost(picked[git.root]?.said)
 
     /**
      * Remembers [login] through [via], the one [git]'s first list was read as on [server], while none is (spec/gitlab.md, Signing in, step 7).
@@ -281,8 +291,8 @@ object ReviewHosts {
      * [target], one made on another server is no host and names no account, so the review never goes, is lost or is
      * remembered as an account there: only why is said. Picks: off EDT.
      */
-    fun fresh(git: GitClient, target: ReviewTarget? = null): Pick = keep(git) { pick(git, list = false) }.let { p ->
-        elsewhere(git, p.host?.server ?: p.server, target)?.let { Pick(null, it, unit = p.unit, name = p.name) } ?: p
+    fun fresh(git: GitClient, target: ReviewTarget? = null): Pick = keep(git) { pick(git, list = false, target = target) }.let { p ->
+        elsewhere(p.host?.server ?: p.server, target)?.let { Pick(null, it, unit = p.unit, name = p.name) } ?: p
     }
 
     /**
@@ -390,21 +400,64 @@ object ReviewHosts {
      * Where [repo] is fetched from (spec/README.md, Forks): the remote on origin's host that names it, with its own URL and
      * credentials, by name so git rewrites its URL once; else origin's URL with the path swapped; null for a local origin.
      */
-    fun fetchSource(git: GitClient, repo: String): String? =
-        originsHost(git)?.second?.firstOrNull { remotePath(it.url).equals(repo, ignoreCase = true) }?.name ?: git.originUrl()?.let { withPath(it, repo) }
+    fun fetchSource(git: GitClient, repo: String, target: ReviewTarget? = null): String? {
+        val on = servers(git)
+        return originsHost(git, on, target)?.second?.firstOrNull { remotePath(it.url).equals(repo, ignoreCase = true) }?.name ?: ownRemote(git, on, target)?.let { withPath(it.url, repo) }
+    }
 
-    /** origin's host (an SSH alias resolved to its real name) and the remotes on it, as gh reads them; null for a local origin. */
-    private fun originsHost(git: GitClient): Pair<String, List<Remote>>? {
+    /** Every remote of [git] and its server, an SSH alias resolved to its real name; null for a local path. */
+    private fun servers(git: GitClient): Map<Remote, String?> {
         val aliases = HashMap<String, String>()
-        fun hostOf(remote: RemoteHost) = resolvedHost(remote) { alias -> aliases.getOrPut(alias) { sshHostname(git.root, alias) } }
-        val remotes = parseRemotes(git.remoteUrls())
-        val host = hostOf(remoteHost((ownRemote(remotes) ?: return null).url) ?: return null)
-        return host to remotes.filter { r -> remoteHost(r.url)?.let(::hostOf) == host }
+        return parseRemotes(git.remoteUrls()).associateWith { r -> remoteHost(r.url)?.let { at -> resolvedHost(at) { alias -> aliases.getOrPut(alias) { sshHostname(git.root, alias) } } } }
+    }
+
+    /**
+     * The remote [git]'s calls go by: for the review of [target] the one it was listed on, while that is still on its server (a
+     * repository beside the project's own names no remote: any there), whichever website the project is on now; else the project's own.
+     */
+    private fun ownRemote(git: GitClient, on: Map<Remote, String?>, target: ReviewTarget?): Remote? {
+        val there = on.keys.filter { target?.server == null || on[it] == target.server }
+        return target?.let { t -> there.firstOrNull { it.name == t.ownRemote } ?: t.repo?.let { git.ownRemote(there) } } ?: git.ownRemote(on.keys.toList())
+    }
+
+    /** origin's host and the remotes on it, as gh reads them ([target]: [ownRemote]'s); null for a local origin. */
+    private fun originsHost(git: GitClient, on: Map<Remote, String?> = servers(git), target: ReviewTarget? = null): Pair<String, List<Remote>>? {
+        val host = on[ownRemote(git, on, target) ?: return null] ?: return null
+        return host to on.filterValues { it == host }.keys.toList()
+    }
+
+    /**
+     * The websites there are to review [git] on (spec/gitlab.md, Setting up a project), one for each server whose kind is known,
+     * through its own remote there, and the project's own whatever it is, so there is always a way there and back; null with fewer than two. May ask a CLI: off EDT.
+     */
+    private fun websites(git: GitClient, on: Map<Remote, String?>): Websites? {
+        val named = on.filterKeys { remotePath(it.url) != null }.entries.groupBy({ it.value }, { it.key })
+        if (named.size < 2) return null // one website: no CLI is asked what another server is
+        val own = git.ownRemote(on.keys.toList())?.let(on::get)
+        val byRule = ownRemote(on.keys.toList())?.let(on::get) // still there to go back to, once you picked another
+        val all = named.mapNotNull { (server, remotes) ->
+            val kind = server?.let { kindOf(it, git.machine) } ?: return@mapNotNull null
+            val known = kind.knows(server, git.machine)
+            if (!known && server != own && server != byRule) return@mapNotNull null
+            val remote = git.ownRemote(remotes)!!
+            Website(remote.name, server, place(git, server, remotePath(remote.url), kind, sure = known)!!, kind.name, kind.unit)
+        }.sortedBy { it.server }
+        if (all.size < 2) return null
+        return Websites(all, all.firstOrNull { it.server == own } ?: all.first(), answered = WebsiteChoice(git).remote().let { it != null && on.keys.any { r -> r.name == it } })
+    }
+
+    /** [connected]'s pick; for a [list], with the websites to choose from, and none made while you are still to say which. */
+    private fun pick(git: GitClient, list: Boolean, login: String? = null, via: String? = null, target: ReviewTarget? = null): Pick {
+        val on = servers(git)
+        // a review is on its own remote: never asked, never told
+        val websites = if (list) websites(git, on) else null
+        if (websites?.answered == false && login == null) return Pick(null, websites = websites)
+        return connected(git, originsHost(git, on, target) ?: return Pick(null, websites = websites), list, login, via).copy(websites = websites)
     }
 
     /** The host and account for [git], from the kind that claims origin's host; for a [list], on the repository it lists. */
-    private fun pick(git: GitClient, list: Boolean, login: String? = null, via: String? = null): Pick {
-        val (server, remotes) = originsHost(git) ?: return Pick(null)
+    private fun connected(git: GitClient, at: Pair<String, List<Remote>>, list: Boolean, login: String?, via: String?): Pick {
+        val (server, remotes) = at
         val file = AccountFile(git)
         // signed out here: nobody is asked, gh and glab included; the card offers the way back
         val left = try { file.signedOut(server) } catch (e: CliException) { return connect(kinds, server, git.machine) { Pick(null, e.message, unanswered = true) } }

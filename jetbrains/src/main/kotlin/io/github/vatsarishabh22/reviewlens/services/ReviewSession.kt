@@ -20,11 +20,12 @@ class ReviewSession(val git: GitClient, private val host: (ReviewTarget) -> Revi
 
     /** Fetches [target] (and its stack [parent]'s head with it, when the PR is compared from it) and lists what it adds. */
     fun load(target: ReviewTarget, parent: StackParent? = null): LoadedTarget {
-        val n = target.prNumber ?: return git.fetchAll(target.ownRemote).let { local(target, git.revParse(git.remoteRef(target.head))) }
+        // the branches of every remote are listed: this one's own is fetched beside the base's
+        val n = target.prNumber ?: return setOfNotNull(target.ownRemote, git.remoteOf(target.head)?.name).forEach(git::fetchAll).let { local(target, git.revParse(git.remoteRef(target.head))) }
         val host = host(target)
         val from = parent?.takeUnless { it.moved || it.onBranch }
         // a PR in another repository is fetched from it, the way origin is reached (spec/README.md, Forks)
-        val source = target.repo?.let { repo -> ReviewHosts.fetchSource(git, repo) ?: throw CliException("Can't reach $repo: origin names no repository") }
+        val source = target.repo?.let { repo -> ReviewHosts.fetchSource(git, repo, target) ?: throw CliException("Can't reach $repo: origin names no repository") }
         val parentKey = from?.let { target.keyOf(it.number) }
         val head = git.revParse(git.fetchReview(host.headRef(n), target.key, target.baseBranch,
             from?.let { host.headRef(it.number) to parentKey!! }, source, target.repo?.let { baseInto(target) }, target.ownRemote))
@@ -53,9 +54,9 @@ class ReviewSession(val git: GitClient, private val host: (ReviewTarget) -> Revi
     fun current(target: ReviewTarget): Pair<ReviewTarget, StackParent?> {
         val n = target.prNumber ?: return target to null
         val store = StackStore(git)
-        return runCatching { host(target).let { it.repository to it.openPullRequests().items } }
-            .map { (repository, prs) -> rebased(target, prs) to store.observe(prs, repository)[n] }
-            .getOrElse { target to store.parentsIn(ReviewHosts.repositoryOf(git, target))[n]?.let { StackParent(it.number, onBranch = it.onBranch) } }
+        return runCatching { host(target).let { StackStore.at(it.server, it.repository) to it.openPullRequests().items } }
+            .map { (at, prs) -> rebased(target, prs) to store.observe(prs, at)[n] }
+            .getOrElse { target to store.parentsIn(ReviewHosts.addressOf(git, target))[n]?.let { StackParent(it.number, onBranch = it.onBranch) } }
     }
 
     /** Where a PR in another repository keeps its base, fetched from there, as no `origin/` ref holds it (spec/README.md, Forks). */

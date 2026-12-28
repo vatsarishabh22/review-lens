@@ -11,12 +11,12 @@ fun parseRemotes(urls: String): List<Remote> =
 
 /**
  * The project's own remote among [remotes] (spec/gitlab.md, Setting up a project), whose repository is listed and reviewed:
- * [GitClient.REMOTE] when there is one, else of those naming a repository on a server `upstream`, else the first by name
+ * the one [chosen] between two websites while it is there, else [GitClient.REMOTE] when there is one, else of those naming a repository on a server `upstream`, else the first by name
  * (a deploy remote sorts before it); else the first.
  */
-fun ownRemote(remotes: List<Remote>): Remote? {
+fun ownRemote(remotes: List<Remote>, chosen: String? = null): Remote? {
     val onServer = remotes.filter { remotePath(it.url) != null }
-    return remotes.firstOrNull { it.name == GitClient.REMOTE } ?: onServer.firstOrNull { it.name == "upstream" } ?: onServer.firstOrNull() ?: remotes.firstOrNull()
+    return remotes.firstOrNull { it.name == chosen } ?: remotes.firstOrNull { it.name == GitClient.REMOTE } ?: onServer.firstOrNull { it.name == "upstream" } ?: onServer.firstOrNull() ?: remotes.firstOrNull()
 }
 
 /** The repository path in a remote URL (`acme/shop` from `git@github.com:acme/shop.git`), or null for a local path. */
