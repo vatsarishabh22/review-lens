@@ -25,16 +25,17 @@ internal class ServerCard(runs: ServerRuns, again: Boolean, onAnswer: (String?) 
 
 /**
  * A server no kind here is (the prototype's "isn't supported yet"), above the branches, with a request for it to send from the browser.
- * [onBack] asks again what it runs, where you said so: a website known by its name has nothing to ask.
+ * [onBack] asks again what it runs, where you said so: a website known by its name has nothing to ask, but when it is [alone], a project
+ * with no remote and so no branches, it goes back to the other websites.
  */
-internal class UnsupportedCard(runs: ServerRuns, browse: (String) -> Unit = { BrowserUtil.browse(it) }, onBack: () -> Unit) : JPanel(BorderLayout()) {
+internal class UnsupportedCard(runs: ServerRuns, browse: (String) -> Unit = { BrowserUtil.browse(it) }, alone: Boolean = false, onBack: () -> Unit) : JPanel(BorderLayout()) {
     init {
-        isOpaque = false; border = JBUI.Borders.empty(8, 10, 4, 10)
+        isOpaque = false; if (!alone) border = JBUI.Borders.empty(8, 10, 4, 10)
         val opened = fine("Your browser opened the request. Nothing is sent until you submit it there.").apply { isVisible = false }
         val request = SignInCard.primary("Request ${runs.website ?: "your website"}") { browse(UnsupportedWebsites.requestPage(runs.website)); opened.isVisible = true }
-        val back = JButton("Back").apply { isOpaque = false; addActionListener { onBack() } }.takeIf { runs.website == null }
+        val back = JButton("Back").apply { isOpaque = false; addActionListener { onBack() } }.takeIf { alone || runs.website == null }
         add(SignInCard.framed(wrappingText("${runs.website ?: "This website"} isn't supported yet", JBFont.label().asBold()),
-            fine("Review Lens works with ${runs.choices.joinToString(" and ") { it.name }} today. Requests help decide what comes next. Your branches are below."),
+            fine("Review Lens works with ${runs.choices.joinToString(" and ") { it.name }} today. Requests help decide what comes next.${if (alone) "" else " Your branches are below."}"),
             vgap(5), SignInCard.buttons(*listOfNotNull(request, back).toTypedArray()), opened, plain = true))
     }
 }

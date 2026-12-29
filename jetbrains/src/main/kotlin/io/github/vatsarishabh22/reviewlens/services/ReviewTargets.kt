@@ -45,6 +45,8 @@ data class Listing(
     val websites: Websites? = null,
     /** What a company's own server runs, known or to be asked ([Pick.runs]); null on a public one. */
     val runs: ServerRuns? = null,
+    /** A project with no remote: how far connecting it has come, and what finds its repository ([Pick.unlinked]); null for any other. */
+    val unlinked: Unlinked? = null, val finder: RepositoryFinder? = null,
 ) {
     /**
      * The row above the list: none while the card offers a sign-in (the prototype's list draws one or the other), nor with
@@ -57,7 +59,7 @@ data class Listing(
      * Whether the panel is still the setup page (spec/gitlab.md, Setting up a project): which website, or what its server runs, is still to be said, or a sign-in is offered and no account
      * was ever this repository's. One signed out, ended or to be chosen has its own card.
      */
-    val settingUp: Boolean get() = websites?.answered == false || runs?.asks == true && place != null || signIn != null && place != null && inUse == null && signedOut == null && question == null
+    val settingUp: Boolean get() = unlinked != null || websites?.answered == false || runs?.asks == true && place != null || signIn != null && place != null && inUse == null && signedOut == null && question == null
 
     /** Whether this list knows [login] works here: listed as it (true), or its card shows (false); null when it can't say. */
     fun worksAs(login: String): Boolean? = if (signIn != null && inUse?.login.equals(login, ignoreCase = true)) false else true.takeIf { row?.let { it.signedIn && it.login.equals(login, ignoreCase = true) } == true }
@@ -67,6 +69,8 @@ data class Listing(
      * checkout's account, in the host's own words where it gave some, through a tool's [via] naming the tool; null when it listed the repository as [login].
      */
     fun refusal(login: String, via: String? = null): String? = when {
+        // nothing to list yet: whose repositories were found says it
+        unlinked?.found != null -> unlinked.found.viewer.takeUnless { it.equals(login, ignoreCase = true) }?.let { "$hostName read your repositories as $it, not $login" }
         host == null -> why ?: tool(via, login) ?: notice ?: "$login isn't signed in to ${signIn ?: hostName}"
         // read as another account (glab holds one): named, also where the card stands in for the words
         branchesOnly -> why ?: viewer?.takeUnless { it.equals(login, ignoreCase = true) }?.let { "$hostName read ${listed ?: "this repository"} as $it, not $login" }
@@ -101,7 +105,7 @@ class ReviewTargets(
     fun list(): Listing {
         fun once() = pick().let { it to load(it) }
         val (picked, load) = once().let { first -> if (first.second.again) once() else first }
-        return load.listing.let { it.copy(place = ReviewHosts.place(git, picked, it.listed.takeUnless { _ -> it.branchesOnly }), websites = picked.websites, runs = picked.runs) }
+        return load.listing.let { it.copy(place = ReviewHosts.place(git, picked, it.listed.takeUnless { _ -> it.branchesOnly }), websites = picked.websites, runs = picked.runs, unlinked = it.unlinked ?: picked.unlinked, finder = picked.finder) }
     }
 
     private class Load(val listing: Listing, val again: Boolean)
@@ -118,18 +122,25 @@ class ReviewTargets(
         if (asks?.beforeList == true) return Load(Listing(branches(), branchesOnly = true, picked.name ?: ReviewHosts.nameOf(null), unit = picked.unit, repository = git.originUrl()?.let(::remotePath), held = asks.held, question = asks), again = false)
         // the host's own reason (a refused token, an untrusted certificate) is one the user can act on
         if (prs == null) {
-            val failure = answer?.exceptionOrNull() as? CliException
+            val found = picked.finder?.let { f -> runCatching {
+                val to = picked.unlinked?.to
+                // an SSH address you pasted is how you reach it, by an alias maybe: before the host's own
+                to?.path?.let(f::at)?.let { r -> r.copy(all = r.all.map { it.copy(ssh = to.ssh ?: it.ssh) }) } ?: f.recent()
+            } }
+            val failure = answer?.exceptionOrNull() as? CliException ?: found?.exceptionOrNull()?.let { it as? CliException ?: CliException("${picked.name}'s answer couldn't be read") }
+            // the page names the account, so another one connected meanwhile changes nothing by itself
+            if (asks == null) found?.getOrNull()?.let { remember(picked.server!!, it.viewer, picked.via) }
             val card = signInOffered(picked, failure)
             // no answer says nothing of the account: the row names the one the pick took, through its tool
-            val all = (host?.server ?: card)?.let { held(it, null, null) }.orEmpty()
+            val all = (host?.server ?: card ?: picked.server?.takeIf { picked.finder != null })?.let { held(it, null, null) }.orEmpty()
             // the card says why branches stand in; a reason it doesn't carry still shows: the host's own, else the pick's (an
             // old gh, a keychain that didn't answer: why no other sign-in took over from a refused token)
             val said = failure?.message.takeIf { card == null }
-            return Load(Listing(branches(), branchesOnly = true, host?.name ?: ReviewHosts.nameOf(null), why = said?.takeUnless { failure?.refused == true } ?: picked.why ?: said, notice = picked.notice.takeIf { card != null },
+            return Load(Listing(branches(), branchesOnly = true, host?.name ?: picked.name?.takeIf { picked.finder != null } ?: ReviewHosts.nameOf(null), why = said?.takeUnless { failure?.refused == true } ?: picked.why ?: said, notice = picked.notice.takeIf { card != null },
                 switch = picked.switch, listed = host?.repository, host = host, unit = picked.unit, signIn = card, account = picked.account, remembered = picked.remembered,
                 repository = host?.repository ?: git.originUrl()?.let(::remotePath), held = all,
                 // a refused token (401) is signed out, as the card says; no answer says nothing of the account
-                inUse = picked.inUse(all, signedIn = failure?.refused != true), signedOut = picked.signedOut, question = asks.takeIf { card == null }),
+                inUse = picked.inUse(all, signedIn = failure?.refused != true), signedOut = picked.signedOut, question = asks.takeIf { card == null }, unlinked = picked.unlinked?.copy(found = found?.getOrNull())),
                 // a tool stuck after a 401 says so, not refused; Review Lens's own sign-in of the account still lists
                 again = all.any { it.login.equals(picked.remembered, ignoreCase = true) && HeldAccount.OWN in it.from }.let { ours ->
                     failure?.refused == true && (picked.account != null || ours) || picked.cli != null && ours && host?.refused == true })
@@ -170,7 +181,7 @@ class ReviewTargets(
      * pick still finds its pair.
      */
     internal fun signInOffered(picked: Pick, failure: CliException?): String? =
-        picked.signIn?.takeIf { picked.host == null || failure?.refused == true && picked.account == null }
+        picked.signIn?.takeIf { picked.host == null && picked.finder == null || failure?.refused == true && picked.account == null }
 
     /**
      * Progress of a review this reviewer started (a tick, a pending draft, a posted verdict, or words still being

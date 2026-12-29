@@ -36,6 +36,8 @@ class PrListView(
     /** The setup page's answer: the website to review on. */
     onWebsite: (Website) -> Unit = {},
     onServer: (String, String?) -> Unit = { _, _ -> },
+    /** What connects a project with no remote, in the setup page. */
+    connects: Connects,
     /** The setup page took the branches' place, by a click in it. */
     onSettingUp: () -> Unit = {},
 ) : JPanel(BorderLayout()) {
@@ -80,7 +82,7 @@ class PrListView(
         }
         refresh = ActionButton(action, action.templatePresentation.clone(), ActionPlaces.TOOLWINDOW_CONTENT, ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE)
             .apply { cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) }
-        page = SetupPage(project, signInCard, refresh, onWebsite, onServer, onAgain = { lay(); onSettingUp() }) { branches = !branches; lay() }
+        page = SetupPage(project, signInCard, refresh, onWebsite, onServer, onAgain = { lay(); onSettingUp() }, connects) { branches = !branches; lay() }
         bar.border = JBUI.Borders.empty(6, 10, 6, 6)
         bar.add(search)
         head = stack(notice, page, bar, fallbackNote)
@@ -101,7 +103,7 @@ class PrListView(
     fun loading(unit: ReviewUnit, answered: Boolean = false) {
         named(unit)
         all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; note(null)
-        empty.text = "Loading ${unit.noun}s…"; if (answered) page.leave() else page.leaveIfDone(); lay()
+        empty.text = "Loading ${unit.noun}s…"; if (answered) page.answered() else page.leaveIfDone(); lay()
     }
 
     fun failed(unit: ReviewUnit) {

@@ -111,7 +111,7 @@ class HostHttp(
         // is one with no time left to ask for a replacement, as one might have answered
         val refusal = response.statusCode() == 401 && token == sent && (again || reading > 0)
         refused = refusal || refused && response.statusCode() == 401 && token == sent
-        if (response.statusCode() !in 200..299) throw CliException(other ?: dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body, refused = refusal)
+        if (response.statusCode() !in 200..299) throw CliException(other ?: dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body, refused = refusal, status = response.statusCode())
         headers(response.headers())
         return runCatching { JsonParser.parseString(body) }.getOrNull()?.takeUnless { it.isJsonNull } ?: throw unread()
     }

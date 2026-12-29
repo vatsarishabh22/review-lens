@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
  */
 /** [refused]: the host answered 401 and no other token could be had: the account must sign in again (spec/gitlab.md, Signing in). */
 class CliException(message: String, val stdout: String = "", val stderr: String = "", val timedOut: Boolean = false, val unsent: Boolean = false,
-                   val refused: Boolean = false) : RuntimeException(message)
+                   val refused: Boolean = false, /** The HTTP status the host answered with; null when it is no answer of a host. */ val status: Int? = null) : RuntimeException(message)
 
 /** The first line of [stderr] without git's `fatal:` / `error:` prefix, e.g. "Could not read from remote repository." */
 fun cliReason(stderr: String, program: String): String =

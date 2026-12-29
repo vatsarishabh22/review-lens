@@ -345,7 +345,7 @@ class SignInTest {
         assertEquals(listOf(null, null, "me", true), listOf(glOffline.host, glOffline.signIn, glOffline.standsIn, glOffline.unanswered))
         // signed in, but no remote names a repository: the branches, and no card saying the sign-in ended
         val vault = MapVault().also { signedIn(it) }
-        assertEquals(Pick(null), io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", emptyList(), true, null, { ownAccount("github.com", Accounts(vault)) }, cli))
+        assertEquals(Pick(null), io.github.vatsarishabh22.reviewlens.host.github.GitHubKind.connect(nowhere, "github.com", listOf(Remote("origin", "https://github.com/acme")), true, null, { ownAccount("github.com", Accounts(vault)) }, cli))
     }
 
     @Test

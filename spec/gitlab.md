@@ -79,7 +79,7 @@ Self-managed GitLab works the same way: the host is whatever `origin` points at.
 
 ## Setting up a project
 
-The rule for remotes on one host, the question for two, the line afterwards, the page for a first sign-in and a company's server are built, the rest isn't yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
+The rule for remotes on one host, the question for two, the line afterwards, the page for a first sign-in, a company's server and connecting a project with no remote are built, a new repository isn't yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
 reviews for <project>", that asks in this order and skips what is already known: **Where is the code? Who are you there?
 Which repository is it?** (only when the project has no remote) and then the list. No text says "remote" or "origin".
 Afterwards the list has one line on top, "Repository: <repository> on <host>", plain text; it is a menu only when there is
@@ -128,6 +128,17 @@ and "Review a branch instead" shows or hides the branches under it. A reason for
 - **No remote**: you pick the website, sign in, then pick one of your repositories there; one with the project's folder
   name comes selected. "Connect" adds it as `origin` and uploads nothing. "Paste an address" takes any other.
   A repository that holds other code (it isn't empty and shares no commit with the project) is not connected, and the page says why.
+  - Only with no remote at all: one on a disk is a project's own choice, and its branches show. What you picked is kept while the IDE runs, not written: nothing is decided before "Connect".
+  - The repositories are the account's and its teams', the last 100 worked on: GitHub's `user/repos?sort=pushed` (2.3 s for 25, measured), GitLab's
+    `projects?membership=true&order_by=last_activity_at` (0.6 s, measured), with the scopes a review needs. More than six get a search. "Who are you there?" names the account the list was read as;
+    "Use <login>" goes on as another account held there, "Use another account" connects one more. That account goes on for this project once it is named. A sign-in that couldn't be asked stays on that step, with the reason.
+  - "Paste an address" takes a page's address or a clone one, on any server, a company's too: its kind, then its sign-in, come first, as for a remote. Nothing in it but the server and the repository is kept, and for an SSH one how it is reached (never a password).
+  - Other code is told with no download: two histories meet exactly when one holds a first commit of the other, so the host is asked for the project's first commits, of every branch (0.5 s each, measured). GitHub
+    answers a commit that only a fork has too (measured), and that fork shares the history. Empty is GitHub's 409 (measured) or GitLab's `empty_repo`. A project copied without its history shares none, so it counts as other code; one with no commit yet has nothing to compare.
+    A call that failed is said, never taken as other code.
+  - `origin` gets the address git itself opens, as every fetch goes by git's sign-in, not the account's: the SSH one, a pasted one before the host's own (it may be an alias of yours), when `git ls-remote` opens it (10 s at most), else `https://<server>/<path>.git`, whether or not git opens that. An SSH address on a server of another name is never used.
+    `git remote add` only ever adds: it refuses when there is an `origin` by then (measured), and nothing is changed; nor when you chose another place while it connected.
+  - A website no kind works with yet: "Request <website>", with "Back"; the project is not connected to it.
 - **Not on any website yet**: "Create on <host>" opens the host's own page for a new repository, as only that page asks
   everything the host supports. GitHub's takes `name` and `visibility` from the address (GitHub's docs); GitLab's form
   reads no name there (its source, not tried signed in). The card says to leave the README box off, which GitLab ticks by

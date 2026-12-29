@@ -153,7 +153,7 @@ fun switchAccount(project: Project, git: GitClient, login: String, via: String?,
             { ReviewTargets(git, { ReviewHosts.pickAs(git, login, via).also { pick = it } }, remember = { _, _, _ -> }).list().also { listing = it }.let { it.refusal(login, via) ?: otherSignIn(pick, login, via) }
                 ?: service.meta?.takeIf { reviewing }?.let { meta -> pick?.host?.let { seesReview(git, it, meta.target, listing?.listed, login) } } },
             {
-                val server = pick!!.host!!.server
+                val server = pick!!.let { it.host?.server ?: it.server!! }
                 val same = ReviewHosts.goesAs(git, server, login) && (service.account == null || service.goesAs(server, login))
                 changed = same && via != null && ReviewHosts.viaInUse(git, server, login, service.account) != via
                 service.carry(claim, git, listing!!.heads, same)

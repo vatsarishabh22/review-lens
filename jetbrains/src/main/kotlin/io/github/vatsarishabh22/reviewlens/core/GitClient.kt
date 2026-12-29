@@ -61,6 +61,15 @@ class GitClient(val root: Path) {
     /** Every remote's own [setting] as `remote.<name>.<setting> <value>` lines; empty without one. */
     fun remoteSettings(setting: String): String = runCatching { git("config", "--get-regexp", "^remote\\..*\\.$setting$") }.getOrDefault("")
 
+    /** The first commits of the project, on any branch: another repository holds one of them exactly when the two share history. None before a first commit. */
+    fun roots(): List<String> = git("rev-list", "--max-parents=0", "--exclude=refs/stash", "--exclude=refs/review-lens/*", "--all").lines().filter { it.isNotBlank() }
+
+    /** Whether git opens [url] with its own sign-in, as every fetch will. Uses the network: off EDT. */
+    fun opens(url: String): Boolean = runCatching { runCli(root, "git", "ls-remote", "--", url, "HEAD", timeoutMs = 10_000) }.isSuccess
+
+    /** Connects the project to [url] as `origin`. Only ever adds: git refuses when there is one, and changes nothing. */
+    fun addOrigin(url: String) { git("remote", "add", "--", REMOTE, url) }
+
     fun fetchAll(remote: String) = git("fetch", "--no-tags", remote)
 
     fun remoteBranches(): List<String> =

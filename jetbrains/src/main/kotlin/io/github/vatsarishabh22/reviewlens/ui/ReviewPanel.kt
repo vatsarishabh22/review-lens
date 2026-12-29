@@ -34,7 +34,7 @@ class ReviewToolWindowFactory : ToolWindowFactory, DumbAware {
  * The Review tool window: where the code is and "Reviewing as" above the PR list and one PR's detail before a review, and
  * above its changed files during one.
  */
-class ReviewPanel(private val project: Project, private val toolWindow: ToolWindow, signIn: (String) -> SignIn? = ReviewHosts::signIn) : JPanel(CardLayout()), Disposable {
+class ReviewPanel(private val project: Project, private val toolWindow: ToolWindow, private val signIn: (String) -> SignIn? = ReviewHosts::signIn) : JPanel(CardLayout()), Disposable {
 
     private val service = ReviewService.of(project)
     private val cards = JPanel(CardLayout())
@@ -46,7 +46,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         onBack = { login, code -> use(login, null) { read -> sayNotice(read); code() } }, signIn = signIn, onFailed = { t, w -> signInFailed(project, t, w) })
     /** The first open's question (spec/gitlab.md, Signing in, step 7), above the list and a pull request's page alike. */
     private val asks: SignInCard = SignInCard({ project.isDisposed }, { s, l, t -> signedIn(s, l, t, answers = l.equals(listing?.question?.takeUnless { it.beforeList }?.git?.login, ignoreCase = true)) }, ::answer, ::storedAs, heard = { s, l -> signInChanged(s, l, git) }, onFailed = { t, w -> signInFailed(project, t, w) }, onConnect = ::connectNew)
-    private val list = PrListView(::openDetail, ::loadList, listCard, project.name, ::reviewOn, ::serverRuns, { says(null) })
+    private val list = PrListView(::openDetail, ::loadList, listCard, project.name, ::reviewOn, ::serverRuns, Linking()) { says(null) }
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
     /** A review that couldn't be opened: why, and Exit ([unopenedCard]). */
@@ -115,7 +115,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun question(listing: Listing?) {
         val q = listing?.question
         asks.ask(q, listing?.unit ?: unit(), listing?.repository ?: listing?.listed, listing?.runs)
-        cards.isVisible = q?.beforeList != true || asks.refusing
+        cards.isVisible = q?.beforeList != true || asks.refusing || listing.unlinked != null // with no remote the page has the way back to another website
         detail.asked = q != null
     }
 
@@ -192,14 +192,45 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Your answer to what a company's [server] runs, a kind's name or null for none of them (spec/gitlab.md, Setting up a project): remembered for every project on it, then its list. */
     private fun serverRuns(server: String, kind: String?) = settle("Remembering what $server runs", "Changing what $server runs", { service.serverRuns(it, server, kind) })
 
+    /** The setup page's answers for a project with no remote (spec/gitlab.md, Setting up a project, No remote). */
+    private inner class Linking : Connects {
+        override fun to(server: String?) = head(server?.let(::Destination))
+
+        private fun head(to: Destination?) = settle("Choosing a website", "Choosing a website", { service.headFor(it, to) })
+
+        override fun paste(address: String, refused: (String) -> Unit) {
+            val git = git ?: return
+            background(project, "Reading the address", { ReviewHosts.destination(git, address) }, current = { true }) { to ->
+                if (to == null) refused("That isn't a repository's address: copy it from your browser") else head(to)
+            }
+        }
+
+        override fun connect(repository: RemoteRepository, ended: (Boolean) -> Unit) {
+            val git = git ?: return ended(false)
+            val to = listing?.unlinked?.to ?: return ended(false); val finder = listing?.finder ?: return ended(false)
+            background(project, "Connecting to ${repository.path}", { ReviewHosts.addressOf(git, to.server, repository, finder) },
+                // another website, account or list since: nothing is written for a card that is gone
+                current = { listing?.finder === finder }, failed = { ended(false) }) { url ->
+                if (url == null) return@background ended(true)
+                settle("Connecting to ${repository.path}", "Connecting the project", { service.connect(it, url, to) }, failed = { ended(false) }) {
+                    notify(project, "This project is connected to ${repository.path}", "Its reviews show here from now on. Nothing was uploaded.")
+                }
+            }
+        }
+
+        override fun use(login: String) = use(login, null)
+
+        override fun another(server: String) = signIn(server)?.let { { connectNew(server) } }
+    }
+
     /** One of the setup page's answers, [doing] it off EDT with [take] (false: a review or a switch holds it, said as [what]), [then] the list it leads to. */
-    private fun settle(doing: String, what: String, take: (GitClient) -> Boolean, then: () -> Unit = {}) {
+    private fun settle(doing: String, what: String, take: (GitClient) -> Boolean, failed: () -> Unit = {}, then: () -> Unit = {}) {
         val git = git ?: return
         if (service.isActive) return // a review began since the menu opened
-        background(project, doing, { take(git) }, current = { true }) { picked ->
+        background(project, doing, { take(git) }, current = { true }, failed = failed) { picked ->
             if (!picked) {
                 // what held it may be done by now: then the pick goes through, as a click never vanishes without a word
-                if (!service.isActive && !refusedBusy(project, what)) settle(doing, what, take, then)
+                if (!service.isActive && !refusedBusy(project, what)) settle(doing, what, take, failed, then) else failed()
                 return@background
             }
             then()
@@ -243,7 +274,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         val started = switchAccount(project, git, login, via, accountRow.login, noSignIn, onRefused) { listing ->
             // only the switch ends "Switching to…", naming whom its own read was made as: answers landing meanwhile waited (AccountRow.show)
             accountRow.switched(listing?.row)
-            if (listing != null && answered) notify(project, "Reviewing ${listing.repository ?: listing.listed} as $login", "Remembered for this repository.")
+            // with no remote yet, the page itself names the account
+            if (answered) (listing?.repository ?: listing?.listed)?.let { notify(project, "Reviewing $it as $login", "Remembered for this repository.") }
             when {
                 listing == null -> askAgain()
                 service.isActive -> showReviewer()

@@ -71,7 +71,8 @@ object GitLabKind : HostKind {
     override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick =
         // a list compares glab's account itself, with its words, so only a review's pick checks the first token; a token
         // renewed after a 401 is checked for every pick, a list's included, as a review goes on with the list's pick
-        clis(git.machine, server, remembered, list).let { (cli, checked) -> listPick(connect(git, server, remembered, { ownOn(server, remembered) }, cli, checked, via), list) }
+        // nor does a project with no remote yet: there is no list of it to name the account
+        (list && remotes.isNotEmpty()).let { named -> clis(git.machine, server, remembered, named).let { (cli, checked) -> listPick(connect(git, server, remembered, { ownOn(server, remembered) }, cli, checked, via, remotes.isEmpty()), named) } }
 
     /** glab's token as a pick asks it, and checked: one and the same for a review, so it is asked once and never taken unchecked. */
     internal fun clis(on: Machine, server: String, remembered: String?, list: Boolean): Pair<(String?) -> GlabToken, (String?) -> GlabToken> =
@@ -90,10 +91,12 @@ object GitLabKind : HostKind {
      * [connect] as the account [chooseAccount] picks from Review Lens's own ([ownRead]) and glab's ([cli]): glab holds one,
      * so whose it is the list's read says, except with our own store unread ([checked]: another's would show as signed out).
      */
-    internal fun connect(git: GitClient, server: String, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource, checked: (String?) -> TokenSource = cli, via: String? = null): Pick =
+    internal fun connect(git: GitClient, server: String, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource, checked: (String?) -> TokenSource = cli, via: String? = null, noRemote: Boolean = false): Pick =
         chooseAccount(server, remembered, ownRead, Lender("glab", cli, checked), via) { token, tokens, found ->
+            val api = GitLabApi(server, token, tokens = tokens)
+            if (noRemote) return@chooseAccount found.copy(finder = GitLabRepositories(api))
             val project = git.originUrl()?.let(::remotePath) ?: return@chooseAccount Pick(null)
-            found.copy(host = GitLabClient(GitLabApi(server, token, tokens = tokens), project))
+            found.copy(host = GitLabClient(api, project))
         }
 }
 

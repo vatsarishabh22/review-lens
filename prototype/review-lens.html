@@ -1166,7 +1166,7 @@ function setupPage() {
   if (S.auth === "other" || S.other) return `<div class="setup">${S.noRemote ? head : ""}${signIn()}</div>${S.noRemote ? "" : branchList()}`;
   if (S.linkless) { const inn = S.auth === "in";
     return `<div class="setup">${head}<div class="way">${leg("done", 1, "Where is the code?", `<span class="ans fineprint">${badgeOfHost(kind)}<span>On ${placeWords()}</span><button class="link" data-act="site-back">Change</button></span>`)}
-      ${inn ? leg("done", 2, "Who are you there?", `<span class="fineprint"><b style="color:var(--fg)">${esc(S.account)}</b></span>`) : leg("now", 2, `Who are you on ${hub(kind)}?`, signIn())}
+      ${inn ? leg("done", 2, "Who are you there?", `<span class="fineprint"><b style="color:var(--fg)">${esc(S.account)}</b></span><button class="link" data-act="add">Use another account</button>`) : leg("now", 2, `Who are you on ${hub(kind)}?`, signIn())}
       ${inn ? leg("now", 3, "Which repository is it?", signIn()) : leg("later", 3, "Which repository is it?")}${leg("later", 4, "Start reviewing", `<span class="fineprint">${units} waiting for you show here.</span>`)}</div></div>`; }
   const fix = S.two ? '<button class="link" data-act="reask">Change</button>' : S.self && S.auth === "out" ? `<button class="link" data-act="reask">Not ${hub(kind || "")}?</button>` : "";
   return `<div class="setup">${head}<div class="way">
@@ -1192,7 +1192,7 @@ function whereCard() {
 const siteBtn = (v, badge, name, note) => `<button class="site" data-act="site" data-v="${v}">${badge}<span><b>${name}</b>${note ? `<span class="fineprint" style="display:block">${note}</span>` : ""}</span></button>`;
 const greyBadge = '<span class="host-badge" style="background:#8b8f98">…</span>';
 function siteCard() {
-  if (S.site === "more") return `<div class="detail signin"><div class="card"><b>Which website?</b><div class="sites">${["Bitbucket", "Azure DevOps", "Gitea"].map(n => siteBtn(n, greyBadge, n)).join("")}${siteBtn("another website", greyBadge, "Another one")}</div><div class="btns"><button class="secondary" data-act="site-back">Back</button></div></div></div>`;
+  if (S.site === "more") return `<div class="detail signin"><div class="card"><b>Which website?</b><div class="sites">${["Bitbucket", "Azure DevOps", "Codeberg", "Gitea"].map(n => siteBtn(n, greyBadge, n)).join("")}${siteBtn("another website", greyBadge, "Another one")}</div><div class="btns"><button class="secondary" data-act="site-back">Back</button></div></div></div>`;
   if (S.site === "company") return `<div class="detail signin"><div class="card"><b>Paste the repository's address</b><label class="f">Copy it from your browser<input id="link-url" value="https://git.acme.dev/billing/invoices"></label><span class="fineprint">Not there yet? Create it on your company's website first, with no README.</span><div class="btns"><button class="primary" data-act="link-ok">Continue</button><button class="secondary" data-act="site-back">Back</button></div></div></div>`;
   return `<div class="detail signin"><div class="card"><b>This project isn't connected to a website yet</b><span class="fineprint">Where do you keep it, or where do you want to?</span>
     <div class="sites">${siteBtn("httpsNone", badgeOfHost("GitHub"), hub("GitHub"))}${siteBtn("labHttps", badgeOfHost("GitLab"), "GitLab")}${siteBtn("company", greyBadge, "My company's own server")}${siteBtn("more", greyBadge, "Another website")}</div></div></div>`;

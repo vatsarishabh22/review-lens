@@ -7,6 +7,9 @@ import java.net.URLEncoder
  * for. A new [io.github.vatsarishabh22.reviewlens.core.HostKind] with an app on one is asked first, so its line here only has to go.
  */
 object UnsupportedWebsites {
+    /** What they call themselves, to choose from. */
+    val names = listOf("Bitbucket", "Azure DevOps", "Codeberg", "Gitea")
+
     /** What the website at [server] calls itself; null when it isn't one of them. */
     fun nameOf(server: String): String? = when {
         server == "bitbucket.org" || server == "altssh.bitbucket.org" -> "Bitbucket"

@@ -36,7 +36,9 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
                 /** For a list, the websites there are to choose from; null with one. Not answered: asked before any account was used. */
                 val websites: Websites? = null,
                 /** On a company's own server, what it runs, known or to be asked, or the public website it is that no kind works with; null on a public one of theirs. */
-                val runs: ServerRuns? = null) {
+                val runs: ServerRuns? = null,
+                /** For a list of a project with no remote: how far connecting it has come, and once an account is known there, what [finder] finds with it, in [host]'s place. */
+                val unlinked: Unlinked? = null, val finder: RepositoryFinder? = null) {
     /** Why a call finds no host, in the words the list would use. */
     val said: String? get() = why ?: notice
 
@@ -88,6 +90,7 @@ interface HostKind {
      * The host for [git] on [server], whose [remotes] are the ones on that server: the account's token, the repository
      * every call names, and for a [list] the one it lists and its header's switch, as the [remembered] account (spec/gitlab.md,
      * Signing in, step 7; null while none is) through the sign-in [via] names (null: any). No account: a [Pick] without a host.
+     * With no [remotes], a project not connected yet: a [Pick.finder] in the host's place.
      */
     fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick
 

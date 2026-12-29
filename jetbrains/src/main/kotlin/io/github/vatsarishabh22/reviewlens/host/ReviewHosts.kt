@@ -165,8 +165,11 @@ object ReviewHosts {
 
     private fun place(server: String?, repository: String?, kind: HostKind?): Place? {
         if (server == null || repository == null) return null
-        return Place(repository, if (kind == null) server else if (kind.appOn(server) != null) kind.name else "$server (${kind.name})", kind?.badge)
+        return Place(repository, wordsFor(server, kind), kind?.badge)
     }
+
+    /** [server] in words, one of [kind]. */
+    private fun wordsFor(server: String, kind: HostKind?) = if (kind == null) server else if (kind.appOn(server) != null) kind.name else "$server (${kind.name})"
 
     private fun named(kind: String?): HostKind? = kinds.firstOrNull { it.name == kind }
 
@@ -206,6 +209,46 @@ object ReviewHosts {
         WebsiteChoice(git).choose(website.remote)
         drop(git) { Pick(null, unit = website.unit, name = website.name, server = website.server) }
     }
+
+    /** Where each checkout with no remote is to be connected, until it is ([connect]): kept while the IDE runs, as nothing is decided before. */
+    private val headed = ConcurrentHashMap<Path, Destination>()
+
+    /** Your pick of where [git], which has no remote, is to be connected; null to choose again. */
+    fun headFor(git: GitClient, to: Destination?) {
+        if (to == null) headed.remove(git.root) else headed[git.root] = to
+        drop(git) { Pick(null, server = to?.server) }
+    }
+
+    /** What a pasted [address] names, as copied from a browser or a clone button; null when it is no repository's address. May run `ssh -G`: off EDT. */
+    fun destination(git: GitClient, address: String): Destination? {
+        val text = address.trim().substringBefore('#').substringBefore('?')
+        // copied without its scheme: `git.acme.com:8443/acme/shop` is a port then, not SSH's `host:path`
+        val url = if (remoteHost(text) == null || Regex("^[^@/:]+:\\d+/").containsMatchIn(text)) "https://$text" else text
+        val at = remoteHost(url)?.takeIf { it.ssh || '.' in it.name } ?: return null
+        return Destination(serverOf(git, at), remotePath(url)?.takeIf { Regex("[\\w.~+-]+(/[\\w.~+-]+)+").matches(it) } ?: return null,
+            // never a password in it; the user stays, as SSH needs one
+            url.takeIf { at.ssh }?.replace(Regex("^(ssh://[^:@/]*):[^@/]*@"), "$1@"))
+    }
+
+    /**
+     * The address [git] reaches [repository] on [server] by, whichever git itself opens, as its sign-in and not the account's makes every fetch: SSH's
+     * when it does, else the web's; null when the repository holds other code, seen by [finder]. Nothing is changed. Off EDT.
+     */
+    fun addressOf(git: GitClient, server: String, repository: RemoteRepository, finder: RepositoryFinder): String? {
+        if (git.roots().let { it.isNotEmpty() && !finder.takes(repository, it) }) return null
+        // asked of SSH alone: the web's is the answer whether or not it opens. One naming another server would take the project there
+        return repository.ssh?.takeIf { url -> remoteHost(url)?.let { serverOf(git, it) } == server && git.opens(url) } ?: "https://$server/${repository.path}.git"
+    }
+
+    /** Connects [git] to [url], found for going [to]: its first remote, the one write to its settings. Throws, nothing changed, when it has one by now, or you chose another place meanwhile. */
+    fun connect(git: GitClient, url: String, to: Destination) {
+        if (headed[git.root] != to) throw CliException("You chose another place meanwhile, so nothing was changed")
+        git.addOrigin(url)
+        headed.remove(git.root)
+        drop(git) { it?.let(::kindOnly) }
+    }
+
+    private fun serverOf(git: GitClient, at: RemoteHost) = resolvedHost(at) { sshHost(git.sshHostname(it)) }
 
     /** Your answer to what a company's [server] runs, a kind's name or null for none of them (spec/gitlab.md, Picking the host, step 4): kept for every project on it. */
     fun serverRuns(git: GitClient, server: String, kind: String?) {
@@ -385,7 +428,7 @@ object ReviewHosts {
      * another stands in for it now, as the first is used again once it works. Throws when the pick has no host, so a switch never reports done without a write.
      */
     fun switchTo(git: GitClient, pick: Pick, since: Int = forgetCount(), via: String? = null) {
-        val server = pick.host?.server ?: throw CliException("No host to switch on")
+        val server = pick.host?.server ?: pick.server?.takeIf { pick.finder != null } ?: throw CliException("No host to switch on")
         val login = pick.remembered ?: throw CliException("No account to switch to")
         AccountFile(git).let { it.remember(server, login, via ?: it.leftVia(server, login) ?: pick.via) }
         // its list read named the account: checked
@@ -463,10 +506,21 @@ object ReviewHosts {
     /** [connected]'s pick; for a [list], with the websites to choose from, and none made while you are still to say which. */
     private fun pick(git: GitClient, list: Boolean, login: String? = null, via: String? = null, target: ReviewTarget? = null): Pick {
         val on = servers(git)
+        if (on.isEmpty() && list) return unlinked(git, login, via)
         // a review is on its own remote: never asked, never told
         val websites = if (list) websites(git, on) else null
         if (websites?.answered == false && login == null) return Pick(null, websites = websites)
         return connected(git, originsHost(git, on, target) ?: return Pick(null, websites = websites), list, login, via, target).copy(websites = websites)
+    }
+
+    /** A list's pick for [git] with no remote: where it can go, and once that is picked, the account there. */
+    private fun unlinked(git: GitClient, login: String?, via: String?): Pick {
+        val to = headed[git.root]
+        val start = Unlinked(git.root.fileName?.toString().orEmpty(), kinds.mapNotNull { k -> k.signInApp?.let { OfferedWebsite(k.name, it.server, k.badge) } }.sortedBy { it.name }, to)
+        if (to == null) return Pick(null, unlinked = start)
+        val p = connected(git, to.server to emptyList(), list = true, login, via, target = null)
+        val kind = named(p.name)
+        return p.copy(unlinked = start.copy(host = wordsFor(to.server, kind), badge = kind?.badge))
     }
 
     /** The host and account for [git], from the kind origin's host is; for a [list], on the repository it lists. */

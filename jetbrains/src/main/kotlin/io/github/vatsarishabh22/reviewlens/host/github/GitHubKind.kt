@@ -64,8 +64,9 @@ object GitHubKind : HostKind {
     /** [connect] as the account [chooseAccount] picks from Review Lens's own ([ownRead]) and gh's by the login given ([cli]). */
     internal fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, ownRead: () -> OwnAccount?, cli: (String?) -> TokenSource, via: String? = null): Pick =
         chooseAccount(server, remembered, ownRead, Lender("gh", cli), via) { token, tokens, found ->
-            val gh = ghDefaultRepo(remotes) ?: return@chooseAccount Pick(null) // no remote names a repository: the branches, no card
             val api = GitHubApi(server, token, tokens = tokens)
+            if (remotes.isEmpty()) return@chooseAccount found.copy(finder = GitHubRepositories(api))
+            val gh = ghDefaultRepo(remotes) ?: return@chooseAccount Pick(null) // no remote names a repository: the branches, no card
             if (!list) return@chooseAccount found.copy(host = GitHubClient(api, gh))
             val origin = git.originUrl()?.let(::remotePath)
             val looked = origin?.let(GitHubRepo::of)?.let { forkOf("$server/${it.path.lowercase()}/${TokenAccount.keyOf(token)}") { GitHubClient(api, it).fork() } }
