@@ -15,7 +15,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
  * [unsent] holds ticks GitHub has not confirmed yet (path → viewed); each load sends them again and they win until confirmed.
  * [drafts] are the reviewer's inline comments, kept here (across exit) until Finish review posts them.
  * [typing] are the comments still being typed when the review ended, oldest first, for the next Start; [summary] the Finish summary not
- * posted yet (null when empty).
+ * posted yet (null when empty); [uncertain] a Finish not known to have reached the host.
  * [verdict] is the last verdict GitHub accepted from this reviewer (Mark as reviewed leaves it), for the PR list.
  * [checked] holds the impact map's ticks: per changed function (`path#Class.method`), the places outside the PR the
  * reviewer checked, kept with a hash of the function's text so a later change to it clears them (spec/impact.md).
@@ -31,6 +31,7 @@ data class ReviewMeta(
     val drafts: List<Draft>? = null,
     val typing: List<Typing>? = null,
     val summary: String? = null,
+    val uncertain: Unsettled? = null,
     val verdict: Verdict? = null,
     val checked: Map<String, CheckedFunction>? = null,
 ) {

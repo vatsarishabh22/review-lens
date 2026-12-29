@@ -246,6 +246,46 @@
           ],
           "description": "the Finish review summary not posted yet; absent when empty"
         },
+        "uncertain": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "sent",
+            "known"
+          ],
+          "description": "a Finish not known to have reached the host (spec/README.md, An unsettled Finish); saved before anything is sent, gone once it is settled",
+          "properties": {
+            "by": {
+              "type": "string",
+              "description": "the account it went as; absent when no sign-in names one"
+            },
+            "sent": {
+              "type": "array",
+              "description": "the comments and replies it sent, as drafts holds them; no Finish sends them again",
+              "items": {
+                "$ref": "#/$defs/draft"
+              }
+            },
+            "known": {
+              "type": "array",
+              "description": "the ids of your own comments on the host before it, with the words of one of sent",
+              "items": {
+                "type": "string"
+              }
+            },
+            "summary": {
+              "type": "string",
+              "description": "the summary it carried; absent when it had none"
+            },
+            "resent": {
+              "type": "boolean",
+              "description": "true once it was sent again and the host still keeps some of it unpublished; else absent"
+            }
+          }
+        },
         "verdict": {
           "type": [
             "string",

@@ -1476,15 +1476,8 @@ const olderScope = () => gl() && S.scope === "pick" && !S.picked.has(COMMITS.len
 // GitLab places a new comment only on a push's last commit; here every commit but the last was pushed with it
 const HELD = "GitLab takes new comments only on the last commit of a push, and this scope ends inside one. Review up to the latest push to post yours.";
 const heldComments = () => olderScope() && pendingComments();
-// A Finish that couldn't tell what reached GitLab holds the next one (#19): drafts still on the MR, or a summary not yet seen
-function heldPop(where) {
-  const drafts = S.held === "drafts";
-  return `<div class="pop submit-pop" style="${where}"><h3>Finish your review</h3>
-    <span class="keep">${drafts ? "Your last Finish couldn't tell what reached GitLab, so 3 of your comments are still drafts on !148. Open the merge request on GitLab and publish or delete them there; Review Lens then works out which ones posted and keeps the rest for your next Finish."
-      : "Your last Finish couldn't tell whether your summary reached GitLab. It shows as posted once GitLab has it; check the merge request if it doesn't."}</span>
-    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="secondary" data-act="held-open">Open !148 on GitLab</button>
-    ${drafts ? '<button class="primary" disabled title="Waiting for your drafts on GitLab">Submit to GitLab</button>' : '<button class="primary" data-act="held-resend">Not posted, send again</button>'}</div></div>`;
-}
+// A Finish that stopped, with nobody knowing what reached GitLab (#19): its drafts wait there, or only its summary is in doubt
+const STOPPED = "Your last Finish stopped: 3 comments of yours wait on GitLab unpublished. Send again publishes them and adds no comment twice.";
 // the review's own file can't be read or written: said where it was needed, the text never lost, nothing written over it
 const fileOpt = () => document.getElementById("opt-file").value;
 const fileWhy = () => fileOpt() === "read" ? "Review Lens couldn't read this review's file." : fileOpt() === "write" ? "Review Lens couldn't write this review's file." : "";
@@ -1499,17 +1492,18 @@ function summaryClosed() {
   S.sumNew = false;
 }
 function submitPop(where) {
-  if (S.held) return heldPop(where);
+  const again = S.held === "drafts" && S.vPick !== 3;
   const pend = pendingCount(), v = S.vPick, mark = v === 3, keepText = pend ? `Your ${drafts()} won't be posted; ${pend > 1 ? "they're" : "it's"} kept for next time.` : "";
   const radio = (i, label, hint) => `<label><input type="radio" name="v" ${v === i ? "checked" : ""}> <span>${label}<small>${hint}</small></span></label>`;
   const waiting = S.checking && !mark; // Submit needs GitHub's latest threads; Mark as reviewed posts nothing, so it never waits
   const go = S.busy === "posting" ? `<button class="primary busy" disabled><span class="spin"></span> ${mark ? "Finishing…" : "Posting…"}</button>`
     : !mark && lost() ? `<button class="primary" data-act="exit">Exit to sign in</button>`
-    : `<button class="primary" id="finish-go" data-act="submit" ${!mark && heldComments() ? `disabled title="${HELD}"` : waiting ? 'disabled title="Waiting for GitHub\'s latest comments"' : ""}>${mark ? "Finish review" : `Submit as ${esc(acctLogin())}`}</button>`;
+    : `<button class="primary" id="finish-go" data-act="submit" ${!mark && heldComments() ? `disabled title="${HELD}"` : waiting ? 'disabled title="Waiting for GitHub\'s latest comments"' : ""}>${mark ? "Finish review" : again ? "Send again" : `Submit as ${esc(acctLogin())}`}</button>`;
   return `<div class="pop submit-pop" style="${where}">
     <h3>Finish your review</h3>
-    <span class="fineprint">${mark && keepText ? "" : `<span id="posting">${!mark && lost() ? `${esc(S.lostAs)} is signed out, so this can't be submitted yet. Your comments and summary are kept.` : heldComments() ? HELD : pend ? `${drafts()} will be posted with it, as one review.` : "No inline comments yet."}</span> `}${viewedCount()} of ${scopedFiles().length} files viewed.</span>
+    <span class="fineprint">${mark && keepText ? "" : `<span id="posting">${!mark && lost() ? `${esc(S.lostAs)} is signed out, so this can't be submitted yet. Your comments and summary are kept.` : again ? STOPPED : heldComments() ? HELD : pend ? `${drafts()} will be posted with it, as one review.` : "No inline comments yet."}</span> `}${viewedCount()} of ${scopedFiles().length} files viewed.</span>
     ${S.checking && !lost() ? '<span class="fineprint checking"><span class="spin"></span> Checking GitHub for new comments…</span>' : ""}
+    ${S.held === "summary" ? '<span class="fineprint race">Your last Finish may have posted this summary. Check GitLab before you send it again.</span>' : ""}
     ${S.webDrafts ? '<span class="fineprint race">The 2 comments you started on GitLab will be posted with it.</span>' : ""}
     ${racedThreads().map(t => `<span class="fineprint race">${person(t.resolvedBy).name} resolved a thread you replied to since the review loaded. Your reply still posts; the thread stays resolved.</span>`).join("")}
     ${S.sumSaved != null ? '<span class="fineprint race">Couldn\'t read your saved summary, so this box is empty. The saved one won\'t be changed.</span>' : ""}
@@ -2059,8 +2053,6 @@ document.getElementById("ide").addEventListener("click", e => {
     case "runs": S.pop = null; if (t.dataset.v === "other") { S.other = SELF; S.reaskable = true; break; } S.other = null; if (S.tokenKind !== t.dataset.v) { S.tokenKind = t.dataset.v; S.tokens = []; S.tokText = ""; S.auth = "out"; } S.other = null; break;
     case "token-page": S.tokText = "glpat-sample-token"; S.tokenErr = null; say(`Opens ${SELF} in your browser`, "In this prototype a sample token is already pasted for you."); break;
     case "branch": say("Opens the branch for review", "This prototype has sample files for #148 only."); break;
-    case "held-open": say("Opens !148 on GitLab in your browser", "Publish or delete your drafts there, then open Finish review again."); break;
-    case "held-resend": S.held = null; S.pop = null; say("Summary sent again", "Posted on !148."); break;
     case "caret": if (e.target.closest(".blame,.plus,.bar button")) return;
       // shift-click selects lines from the caret, as in the IDE; a "+" inside the selection comments on all of them
       S.sel = e.shiftKey && S.caret ? { from: Math.min(S.caret, +t.dataset.line), to: Math.max(S.caret, +t.dataset.line) } : null;
@@ -2148,6 +2140,7 @@ document.getElementById("ide").addEventListener("click", e => {
   render();
 });
 function submitReview() {
+  S.held = null;
   if (gl() && S.vPick === 1 && S.refuseApprove) {
     S.pop = null;
     say("GitLab refused the approval (401)", `Nothing was posted${pendingCount() ? `: your ${drafts()} ${pendingCount() > 1 ? "are" : "is"} kept here as drafts` : ""}. Your project may not let the author approve.`, null, "err");
@@ -2328,7 +2321,7 @@ document.getElementById("opt-limited").addEventListener("click", () => { glOn();
 const toFinish = () => { if (S.mode === "review") { S.pop = "submit"; S.popAt = S.tabs.length ? "bar" : "panel"; if (S.popAt === "panel") S.tool = "review"; } else say("Start the review of !148 first", "Then open Finish review."); };
 document.getElementById("opt-webdrafts").addEventListener("click", () => { glOn(); S.webDrafts = true; toFinish(); render(); });
 document.getElementById("opt-held").addEventListener("click", () => { glOn(); S.held = "drafts"; toFinish(); render(); });
-document.getElementById("opt-heldsum").addEventListener("click", () => { glOn(); S.held = "summary"; toFinish(); render(); });
+document.getElementById("opt-heldsum").addEventListener("click", () => { glOn(); S.held = "summary"; S.sumText = "Good shape. One question on the retries"; toFinish(); render(); });
 document.getElementById("opt-refuse").addEventListener("click", () => { glOn(); S.refuseApprove = true; toFinish(); render(); });
 document.getElementById("opt-wide").addEventListener("click", () => { S.impactWide = !S.impactWide; render(); });
 document.getElementById("opt-slow").addEventListener("click", () => { S.impactSlow = !S.impactSlow; render(); });

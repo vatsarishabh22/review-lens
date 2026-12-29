@@ -65,8 +65,8 @@ class ReviewDrafts(private val project: Project) : Disposable {
     /** [pendingReplies] to [thread]. */
     fun repliesTo(thread: ReviewThread): List<Draft> = pendingReplies(review.meta?.drafts.orEmpty(), thread)
 
-    /** What Finish review would post now: comments on the versions this scope shows, and replies to threads GitHub still has. */
-    fun outbox(): Outbox = review.meta?.drafts.orEmpty().let { Outbox(toPost(it, review.changes), repliesToPost(it, HostThreads.of(project).threads)) }
+    /** What Finish review would post now: comments on the versions this scope shows, and replies to threads GitHub still has; never one an unsettled Finish sent. */
+    fun outbox(): Outbox = review.meta?.let { it.drafts.orEmpty().minusEach(it.uncertain?.sent.orEmpty()) }.orEmpty().let { Outbox(toPost(it, review.changes), repliesToPost(it, HostThreads.of(project).threads)) }
 
     fun add(change: FileChange, line: Int, body: String, startLine: Int? = null) = update(NOT_SAVED) { it + Draft(change.path, line, change.newBlob, body, startLine = startLine) }
 
@@ -74,10 +74,26 @@ class ReviewDrafts(private val project: Project) : Disposable {
     fun reply(change: FileChange, line: Int, thread: ReviewThread, body: String) = update(NOT_SAVED) { it + Draft(change.path, line, change.newBlob, body, replyTo = thread.id) }
 
     /** Replaces a pending comment's text, keeping its line and its place among the drafts. Each change says whether it was made ([update]). */
-    fun edit(draft: Draft, body: String) = changePending(draft, NOT_SAVED) { it.copy(body = body) }
+    fun edit(draft: Draft, body: String): Boolean {
+        if (!onItsWay(draft)) return changePending(draft, NOT_SAVED) { it.copy(body = body) }
+        notifyInReview(project, "Your last Finish may have posted this comment", "Open Finish review to check, then edit it. Your text is still in the box.", NotificationType.WARNING)
+        return false
+    }
+
+    /** Whether an unsettled Finish sent [draft]. */
+    private fun onItsWay(draft: Draft) = draft in review.meta?.uncertain?.sent.orEmpty()
 
     /** Removes a pending comment; the way out when GitHub refuses one, which would otherwise block every Finish review. */
-    fun delete(draft: Draft) = changePending(draft, "Your comment wasn't deleted" to "") { null }
+    fun delete(draft: Draft): Boolean {
+        val sent = onItsWay(draft)
+        val deleted = changePending(draft, "Your comment wasn't deleted" to "") { null }
+        if (deleted && sent) {
+            // nothing of it is left here to settle
+            review.updateOrSay("Your comment wasn't deleted") { m -> m.copy(uncertain = m.uncertain?.let { u -> u.copy(sent = u.sent - draft) }?.takeIf { it.sent.isNotEmpty() || it.summary != null }) }
+            notifyInReview(project, "Deleted here only", "Your last Finish had sent this comment to ${review.hostName}, so it may be there too.", NotificationType.WARNING)
+        }
+        return deleted
+    }
 
     /** Whether [draft] still waits for Finish: not posted or deleted since, its review not ended. */
     fun waits(draft: Draft): Boolean = !draft.posted && draft in review.meta?.drafts.orEmpty()
@@ -92,10 +108,33 @@ class ReviewDrafts(private val project: Project) : Disposable {
         return found
     }
 
+    /** Who a Finish goes as; null when no sign-in names anyone. */
+    val viewer: String? get() = review.account?.let { it.account ?: it.remembered }
+
+    /** The review is marked as reviewed: a Finish that sent no comment, its end never known, is asked about no more. */
+    fun forgetDoubt() { runCatching { review.update { m -> if (m.uncertain?.sent?.isEmpty() == true) m.copy(uncertain = null) else m } } }
+
+    /** Your comment [id] on the host is about to be edited or deleted there: the draft it came from, if an unsettled Finish sent it, is posted, as its words won't tell any more. */
+    fun handled(id: String) { runCatching { review.update { it.settled(HostThreads.of(project).threads.orEmpty(), final = false, only = id).first } } }
+
+    /**
+     * Holds [last], the unsettled Finish the read was made for, against the slot and threads just read, [final] when the box was opened anew since it stopped;
+     * null while it can't be: something of yours is unpublished on the host, it went as another account, or another Finish began since.
+     */
+    fun settle(last: Unsettled?, final: Boolean): Settled? {
+        val threads = HostThreads.of(project)
+        val now = last?.takeIf { it.by == null || viewer == null || it.by.equals(viewer, ignoreCase = true) } ?: return null
+        val there = threads.threads?.takeIf { threads.slot?.open == false && now.sent.isNotEmpty() } ?: return null
+        var said: Settled? = null
+        review.update { m -> if (m.uncertain != now || review.ending == ReviewService.Ending.POSTING) m else m.settled(there, final).let { (then, settled) -> said = settled; then } }
+        return said
+    }
+
     /**
      * Posts the pending comments and replies with [summary] and [verdict] as one GitHub review, remembers [verdict], and
      * returns what went ("1 comment and 1 reply"). Once posted it never fails: a file that can't be saved then is said, as after a restart its
-     * drafts read as pending again. Calls the host: call off EDT.
+     * drafts read as pending again. What goes is saved as unsettled first, so neither a call that stops nor an IDE that ends
+     * lets the next Finish add it twice; one unsettled already is published by this one ("Send again"). Calls the host: call off EDT.
      */
     fun submit(summary: String, verdict: Verdict): String {
         // read first: another IDE on this folder may have posted some of them; and a file that can't be saved fails here, as
@@ -106,16 +145,40 @@ class ReviewDrafts(private val project: Project) : Disposable {
         if (ReviewLifecycle(review.git!!).active()?.head != review.scopeEnd) throw CliException("This review was changed in another IDE. Exit and start it again here")
         val sending = outbox() // the comments on the files as this window shows them, so they post on its commit ([ReviewService.scopeEnd]), the one checked out
         val host = review.callHost()
-        (host.finish ?: throw CliException("${host.name} takes no review here")).submitReview(number, review.scopeEnd!!, summary, verdict, sending.comments, sending.replies)
-        val sent = (sending.comments + sending.replies).toSet()
+        val finish = host.finish ?: throw CliException("${host.name} takes no review here")
+        val sent = sending.comments + sending.replies
+        // read here only when no read of them ever answered: without them an older comment of yours would pass for one of these
+        val there = HostThreads.of(project).threads ?: if (sent.isEmpty()) emptyList() else host.threads?.reviewThreads(number).orEmpty()
+        val before = meta.uncertain
+        review.update { it.copy(uncertain = Unsettled.going(viewer, sent, there, summary, before)) }
+        try { finish.submitReview(number, review.scopeEnd!!, summary, verdict, sending.comments, sending.replies) } catch (e: Exception) {
+            if (e !is CantTell) runCatching { review.updateHappened { it.copy(uncertain = before) } } // refused: nothing of it is there
+            throw e
+        }
+        val again = before?.takeIf { it.sent.isNotEmpty() }?.let { publishedBy(host, number, it, sent) }
         typed = null // posted: the box closing after this saves nothing back
         // a saved summary its box couldn't show didn't go: it stays
         val kept = unread == meta.target.key
-        try { review.updateHappened { m -> m.copy(drafts = m.drafts?.map { if (it in sent) it.copy(posted = true) else it }, summary = m.summary.takeIf { kept }, verdict = verdict) } } catch (e: CliException) {
+        try { review.updateHappened { m ->
+            m.posted(sent + again?.posted.orEmpty()).copy(summary = m.summary.takeIf { kept }, verdict = verdict, uncertain = again?.left)
+        } } catch (e: CliException) {
             notify(project, "Posted on ${host.name}, but not saved here", "${e.message}." +
-                if (sent.isEmpty()) "" else " If these comments still show as pending later, delete them, or Finish will post them again.", NotificationType.WARNING)
+                if (sent.isEmpty()) "" else " If these comments still show as pending later, open Finish review: it checks which of them posted.", NotificationType.WARNING)
         }
-        return sending.text
+        if (again?.left != null) notify(project, "Some comments of your last Finish may not show on ${host.name}", "The next time you open Finish review here, it checks them.", NotificationType.WARNING)
+        return again?.posted.orEmpty().let { old -> draftsText(sending.comments.size + old.count { it.replyTo == null }, sending.replies.size + old.count { it.replyTo != null }) }
+    }
+
+    private class Again(val posted: List<Draft>, val left: Unsettled?)
+
+    /** What of [before], sent again just now with [new] ones, is on [host]: read back, as publishing says nothing of a comment it left behind; all of it unsettled still when it can't be read. */
+    private fun publishedBy(host: ReviewHost, number: Int, before: Unsettled, new: List<Draft>): Again {
+        val now = before.copy(summary = null, resent = true)
+        val open = runCatching { host.finish!!.reviewSlot(number).open to host.threads?.reviewThreads(number).orEmpty() }.getOrNull() ?: return Again(emptyList(), now)
+        // the new ones first: a comment there with their words is theirs
+        val (landed, left) = now.copy(sent = new + now.sent).landed(open.second).let { (landed, left) -> landed.minusEach(new) to left.copy(sent = left.sent.minusEach(new)) }
+        // what doesn't show yet is no proof it won't: the next Finish box checks it, as after any stop
+        return Again(landed, left.copy(resent = true.takeIf { open.first }).takeIf { it.sent.isNotEmpty() })
     }
 
     /**

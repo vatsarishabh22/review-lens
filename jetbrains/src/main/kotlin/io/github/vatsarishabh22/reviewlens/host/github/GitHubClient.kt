@@ -120,7 +120,7 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
         }
     }
 
-    private fun failure(e: CliException, undone: Boolean) = finishFailure(e, undone, name, GitHubKind.unit)
+    private fun failure(e: CliException, undone: Boolean) = finishFailure(e, undone, name)
 
     /** One review read by its id: its state and comment count, replies included; a review that is gone fails the read. */
     private fun reviewRead(id: String): ReviewRead = parseReviewRead(read(REVIEW_READ_QUERY, mapOf("id" to id)))
@@ -196,6 +196,7 @@ data class PendingReview(val id: String, val comments: Int)
 /** GitHub's [ReviewSlot]: the PR's id, its latest push ([head]), your pending review if one exists, and whether you opened the PR. */
 data class GitHubSlot(val id: String, val head: String, val pending: PendingReview?, val ownPullRequest: Boolean) : ReviewSlot {
     override val started get() = pending?.comments ?: 0
+    override val open get() = pending != null
 
     /** GitHub refuses Approve and Request changes on your own pull request. */
     override fun denied(verdict: Verdict, scopeEnd: String) =

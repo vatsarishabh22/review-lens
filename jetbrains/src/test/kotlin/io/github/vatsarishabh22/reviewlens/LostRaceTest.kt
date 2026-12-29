@@ -80,6 +80,10 @@ class LostRaceTest : BasePlatformTestCase() {
     @Volatile private var finishRefusedMidway = false
     /** Finish is taken: what it posted. */
     @Volatile private var finishTakes = false
+    /** How Finish fails in place of posting; null: it posts. */
+    @Volatile private var finishStops: Exception? = null
+    /** What the viewer has unpublished on the host as Finish reads it; null: the read fails. */
+    @Volatile private var waiting: Int? = null
     private val posted = java.util.concurrent.CopyOnWriteArrayList<String>()
     /** What happens on this laptop right after a taken Finish posted. */
     @Volatile private var afterPost: () -> Unit = {}
@@ -150,11 +154,15 @@ class LostRaceTest : BasePlatformTestCase() {
             override fun deleteComment(commentId: String) = Unit
         }
         override val finish: FinishSync? get() = if (!finishRefusedMidway && !finishTakes) null else object : FinishSync {
-            override fun reviewSlot(number: Int): ReviewSlot = throw UnsupportedOperationException()
+            override fun reviewSlot(number: Int): ReviewSlot = waiting.let { n -> object : ReviewSlot {
+                override val started = n ?: throw UnsupportedOperationException(); override val open = started > 0
+                override fun denied(verdict: Verdict, scopeEnd: String) = null; override fun held(outbox: Outbox, scopeEnd: String) = null
+            } }
             override fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>) {
+                finishStops?.let { throw it }
                 if (finishTakes) { posted += summary; postedOn += commit; postedComments += (comments + replies).map { it.body }; afterPost(); return }
                 this@LostRaceTest.refused += n; working = false
-                throw CliException("Review Lens can't tell what reached GitHub")
+                throw CantTell("GitHub")
             }
         }
         override val checks: ChecksSource? = null
@@ -3154,7 +3162,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val first = finish(); Files.writeString(reviewFile, good); afterPost = {}
         startAgain(); start("two"); val second = finish()
         assertEquals("nothing posted twice", "[one, two]", "$postedComments"); assertEquals("[, ]", "$posted")
-        assertTrue(first, first.startsWith("open=false") && "Posted on GitHub, but not saved here: Review Lens couldn't read this review's file. If these comments still show as pending later, delete them, or Finish will post them again." in first && "kept as drafts" !in first)
+        assertTrue(first, first.startsWith("open=false") && "Posted on GitHub, but not saved here: Review Lens couldn't read this review's file. If these comments still show as pending later, open Finish review: it checks which of them posted." in first && "kept as drafts" !in first)
         assertFalse(second, "Posted on GitHub" in second)
         assertEquals("[one posted, two posted]", savedReview().drafts!!.map { it.body + if (it.posted) " posted" else "" }.toString())
         // the folder can't be written: Exit can't end the review either, which stays open knowing what went
@@ -3167,6 +3175,95 @@ class LostRaceTest : BasePlatformTestCase() {
         // an approval with nothing under it has no comments to warn about
         startAgain(); afterPost = { Files.writeString(reviewFile, "{broken") }
         assertTrue(finish().let { "Posted on GitHub, but not saved here: Review Lens couldn't read this review's file.[]" in it })
+    }
+
+    fun `test a Finish nobody can tell the end of is settled from the host before another, and sent again it adds nothing twice`() {
+        loadWorking(); finishTakes = true; waiting = 0
+        val drafts = ReviewDrafts.of(project); val change = service.changes.single { it.path == "a.kt" }
+        fun mine(vararg bodies: String) { threadsNow = bodies.map { ReviewThread("T$it", "a.kt", 1, 1, false, head, false, null, "u", true, listOf(ThreadComment("me", it, "C$it", mine = true))) } }
+        fun stops(because: Exception? = CantTell("GitHub")) { finishStops = because; io.github.vatsarishabh22.reviewlens.ui.finishReview(project, "Sum", Verdict.COMMENT) { posted += "refused: $it" }; assertTrue(waitUntil { service.busy.ending == null }); pump(300); finishStops = null }
+        fun unsettled() = savedReview().uncertain?.let { u -> "${u.sent.map { it.body }}${u.summary?.let { " and $it" }.orEmpty()}${if (u.resent == true) " again" else ""}" }
+        fun kept() = "${savedReview().drafts.orEmpty().map { it.body + if (it.posted) " posted" else "" }} unsettled ${unsettled()}"
+        fun <T> box(then: (javax.swing.JButton) -> T): String = inFinish { _, popup ->
+            val go = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.JButton::class.java).single { it.text != "Cancel" }
+            assertTrue(waitUntil { go.toolTipText != "Waiting for GitHub's latest comments" }); then(go)
+            val said = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.text.JTextComponent::class.java).filter { it.isVisible && !it.isEditable }.map { it.text }
+            "${go.text} ${go.isEnabled}: ${said.filter { "Finish" in it }.joinToString(" / ") { it.substringBefore(" 0 of ") }}"
+        }
+        val waits = "Your last Finish stopped: 1 comment of yours waits on GitHub unpublished. Send again publishes it and adds no comment twice."
+
+        drafts.add(change, 1, "one"); stops(CliException("GitHub said no"))
+        assertEquals("refused: nothing of it is there", "[one] unsettled null", kept())
+        stops(); assertEquals("[one] unsettled [one] and Sum", kept()); assertEquals("no other Finish takes it", 0, drafts.outbox().size)
+        waiting = null; assertEquals("Submit to GitHub false: Couldn't read from GitHub what your last Finish posted. Open Finish review again to check.", box {})
+        waiting = 1; assertEquals("Send again true: $waits", box {})
+        assertEquals("an empty review left there", true, io.github.vatsarishabh22.reviewlens.ui.holdOf(savedReview().uncertain, io.github.vatsarishabh22.reviewlens.host.github.GitHubSlot("P", head, io.github.vatsarishabh22.reviewlens.host.github.PendingReview("R", 0), false), true, null, Outbox(emptyList(), emptyList()), "GitHub")!!.let { it.again && "no comments in it" in it.words })
+        notes.clear(); assertFalse(drafts.edit(drafts.mine().single(), "one, edited")); saidNow().let { said -> assertTrue("$said", said.any { "may have posted this comment" in it }) }
+        drafts.add(change, 1, "since"); assertEquals("Send again true: $waits 1 comment you wrote since will be posted too.", box {})
+        ReviewMeta.change(git, target.key) { m -> m!!.copy(uncertain = m.uncertain!!.copy(by = "someone-else")) }; service.update { it }
+        assertTrue(box {}.startsWith("Submit to GitHub false: Your last Finish went as someone-else, and only that account"))
+        ReviewMeta.change(git, target.key) { m -> m!!.copy(uncertain = m.uncertain!!.copy(by = null)) }; service.update { it }
+
+        // sent again, stopped again: both wait there, and sending a third time is no way out
+        waiting = 1; stops(); assertEquals("[one, since] unsettled [one, since] and Sum again", kept())
+        waiting = 2; assertEquals("Submit to GitHub false: GitHub still keeps some of your last Finish unpublished. Publish or delete it on GitHub, then open Finish review again.", box {})
+        // published on the website
+        waiting = 0; mine("one", "since")
+        assertEquals("nothing left to say but what is typed", "Submit to GitHub false: Your last Finish did post 2 comments on GitHub.", box {}); assertEquals("[one posted, since posted] unsettled [] and Sum", kept())
+        assertEquals("its summary, typed again", "Your last Finish may have posted this summary. Check GitHub before you send it again.", io.github.vatsarishabh22.reviewlens.ui.summaryDoubt(savedReview().uncertain, " Sum ", "GitHub"))
+
+        // sent again, it is published with nothing added, and read back
+        drafts.add(change, 1, "three"); stops(); waiting = 1; postedComments.clear(); notes.clear()
+        afterPost = { waiting = 0; mine("one", "since", "three") }; stops(null); afterPost = {}
+        assertEquals("[]", "$postedComments"); assertEquals("[one posted, since posted, three posted] unsettled null", kept()); saidNow().let { said -> assertTrue("$said", said.any { "Commented on GitHub with 1 comment" in it }) }
+
+        // one left behind all the same: said, and still not taken by a next Finish
+        startAgain(); drafts.add(change, 1, "four"); stops(); waiting = 1; notes.clear(); stops(null)
+        assertEquals("[one posted, since posted, three posted, four] unsettled [four] again", kept()); saidNow().let { said -> assertTrue("$said", said.any { "may not show on GitHub" in it }) }
+        startAgain(); notes.clear(); assertTrue(drafts.delete(drafts.mine().single { it.body == "four" })); assertEquals("[one posted, since posted, three posted] unsettled null", kept())
+        saidNow().let { said -> assertTrue("$said", said.any { "Deleted here only" in it }) }
+
+        // right after it stopped a read proves nothing gone: it waits, and pends again once the box is opened anew
+        waiting = 0; drafts.add(change, 1, "five")
+        finishStops = CantTell("GitHub")
+        assertEquals("Submit to GitHub false: Your last Finish doesn't show on GitHub yet. Open Finish review again to check once more.", box { go -> go.doClick(); assertTrue(waitUntil { service.busy.ending == null && savedReview().uncertain != null }); pump(500) })
+        finishStops = null
+        assertEquals("Submit to GitHub true: Your last Finish didn't post 1 comment: pending again.", box {})
+        assertEquals(1, drafts.outbox().size); assertNull(unsettled())
+        // the box reads the host again after a stop: what the stopped call left there can be sent again at once
+        finishStops = CantTell("GitHub")
+        assertEquals("Send again true: $waits", box { go -> waiting = 1; go.doClick(); assertTrue(waitUntil { service.busy.ending == null && savedReview().uncertain != null }); pump(500) })
+        // sent again, nothing is unpublished and it doesn't show yet: unsettled still, never pending by that read
+        afterPost = { waiting = 0 }; stops(null); afterPost = {}; assertEquals("[five]", unsettled())
+        startAgain(); assertEquals("Submit to GitHub true: Your last Finish didn't post 1 comment: pending again.", box {}); assertNull(unsettled())
+        assertNotNull("sent again, its summary may be there", io.github.vatsarishabh22.reviewlens.ui.summaryDoubt(Unsettled(null, listOf(Draft("a", 1, "b", "c")), emptyList(), "Sum"), "Sum", "GitHub", again = true))
+        // a box closed since, its read landing late, settles no Finish begun after it
+        stops(); val old = savedReview().uncertain!!.copy(summary = "an older one"); io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).reload(); assertNull(drafts.settle(old, final = true)); assertEquals("[five] and Sum", unsettled())
+        val claim = hold(ReviewService.Ending.POSTING); assertNull(drafts.settle(savedReview().uncertain, final = true)); service.busy.release(claim)
+        // a new one with the same words goes out, and the old one stays behind: the comment there is the new one's
+        drafts.add(change, 1, "five"); mine("one", "since", "three"); waiting = 1; ReviewMeta.change(git, target.key) { m -> m!!.copy(drafts = m.drafts!!.dropLast(1) + m.drafts!!.last().copy(line = 1, blob = change.newBlob, startLine = 1)) }; service.update { it }
+        afterPost = { mine("one", "since", "three", "five") }; stops(null); afterPost = {}
+        assertEquals("[five] again", unsettled()); assertEquals(listOf(false, true), savedReview().drafts!!.takeLast(2).map { it.posted })
+        // its comment there edited or deleted before the box is opened: posted, as its words won't tell any more
+        startAgain(); ReviewMeta.change(git, target.key) { m -> m!!.copy(uncertain = m.uncertain!!.copy(known = emptyList())) }; service.update { it }; io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).reload(); drafts.handled("Cthree"); assertEquals("[five] again", unsettled()); drafts.handled("Cfive")
+        assertEquals(null, unsettled()); assertTrue(savedReview().drafts!!.all { it.posted }); waiting = 0; mine("one", "since", "three"); drafts.add(change, 1, "five")
+        // the IDE ending while it posts leaves what it had saved before the first call
+        val saved = java.util.concurrent.CopyOnWriteArrayList<String>(); afterPost = { saved += kept() }; stops(null); afterPost = {}
+        assertTrue("$saved", saved.single().endsWith("five] unsettled [five] and Sum"))
+        // while it posts, the box says what it said: the Finish on its way is no last one
+        startAgain(); drafts.add(change, 1, "six"); var during = ""
+        inFinish { _, popup ->
+            fun words() = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.text.JTextComponent::class.java).filter { it.isVisible && !it.isEditable }.map { it.text }.filter { "Finish" in it || "posted with it" in it }
+            val go = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.JButton::class.java).single { it.text != "Cancel" }
+            assertTrue(waitUntil { go.isEnabled })
+            afterPost = { com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait { service.update { it }; during = "${words().joinToString()} ${go.text}" } }
+            go.doClick(); assertTrue(waitUntil { !service.isActive }); afterPost = {}
+        }
+        assertEquals("1 comment will be posted with it, as one review. 0 of 1 files viewed. Posting…", during)
+        // a verdict alone leaves nothing to read back: said each time, until the review is marked as reviewed
+        startAgain(); finishStops = CantTell("GitHub"); io.github.vatsarishabh22.reviewlens.ui.finishReview(project, "", Verdict.APPROVE) {}; assertTrue(waitUntil { service.busy.ending == null }); finishStops = null
+        assertEquals("Submit to GitHub false: Your last Finish may have reached GitHub. Check there before you send it again.", box {})
+        io.github.vatsarishabh22.reviewlens.ui.finishReview(project, "", null) {}; assertTrue(waitUntil { !service.isActive }); assertNull(savedReview().uncertain)
     }
 
     fun `test what posted but couldn't be saved is known everywhere in this session, whatever saves the file next`() {

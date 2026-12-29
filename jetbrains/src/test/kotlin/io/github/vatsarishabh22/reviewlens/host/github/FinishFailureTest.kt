@@ -85,7 +85,7 @@ class FinishFailureTest {
             "addPullRequestReviewThread(" to """{"data":{"addPullRequestReviewThread":{"thread":{"comments":{"nodes":null}}}}}""",
             "node(id:" to """{"data":{"node":{"state":"PENDING","comments":{"totalCount":2}}}}""")
         val e = try { client.submitReview(1, "h1", "", Verdict.COMMENT, listOf(Draft("a.py", 3, "a1", "why?")), emptyList()); null } catch (e: CliException) { e }
-        assertEquals("Review Lens can't tell what reached GitHub. Open the pull request on GitHub before you finish again", e?.message)
+        assertEquals("Review Lens can't tell what reached GitHub", e?.message)
         assertTrue(sent.any { "node(id:" in it })
         assertFalse("an adopted review is never undone after a call that may land", sent.any { "delete" in it })
     }

@@ -64,6 +64,7 @@ class GitLabFinishTest {
     /** What a Finish says (null: posted), what it wrote on GitLab, and what is left there. */
     private fun GitLabClient.finish(verdict: Verdict = Verdict.COMMENT, summary: String = "Sum", comments: List<Draft> = listOf(comment), replies: List<Draft> = listOf(reply), at: String = "h2"): String {
         val said = runCatching { finish.submitReview(5, at, summary, verdict, comments, replies) }.exceptionOrNull()
+        assertEquals("only a can't-tell is one", said?.message == cantTell, said is CantTell)
         return "${said?.message} | ${sent.joinToString()} | drafts $drafts, approved $approved, signed out ${(said as? CliException)?.refused == true || refused}"
     }
     private fun note() = JsonParser.parseString(bodies[sent.lastIndexOf("POST notes")]).asJsonObject["body"].asString
@@ -127,7 +128,7 @@ class GitLabFinishTest {
         assertEquals("no | POST approve | drafts [], approved false, signed out true", alone("POST approve" to Answer(401, no), "GET user" to Answer(401, no)))
     }
 
-    private val cantTell = "Review Lens can't tell what reached GitLab. Open the merge request on GitLab before you finish again"
+    private val cantTell = "Review Lens can't tell what reached GitLab"
 
     @Test
     fun `a call stopped unanswered is never undone by a delete unless it was the approval`() {

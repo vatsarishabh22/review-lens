@@ -547,8 +547,6 @@ approvals, so Review Lens builds the review from REST steps it can undo.
 3. Read the diff versions: `projects/<p>/merge_requests/<iid>/versions`. A new comment can be placed only on a version
    whose `head_commit_sha` is `range.to`: the last commit of a push. When none matches (a scope ending inside a push), the
    comments wait for their scope: Submit says why (the slot's `held`), replies alone still post.
-4. Read the newest note id on the MR (`…/notes?sort=desc&order_by=created_at&per_page=1`), kept for a Finish that
-   can't tell what posted (below).
 
 **Where a comment goes.** From the matching version: `base_sha`, `start_sha`, `head_sha`. A line the diff adds has
 `new_line` only. A line the diff doesn't change needs `old_line` too, its number in the version's `base_sha` file,
@@ -629,22 +627,9 @@ what GitLab holds.
 | A create (1–2), or a publish with only a summary | Can't tell: a stopped create still lands, with no id (7 of 7, each seen on the next read), and nothing is sent after it; a stopped publish landed whole every time (30 of 30 at each of 3 stops), and once its drafts were gone their notes were visible (0 of 10 gone without one) |
 | Approve (3) | Its drafts were never published, so they are deleted; then unapprove (404 when it didn't land, measured, and as good); the attempt failed. An approve landing after the unapprove leaves the MR approved, the verdict you chose, and the next Finish skips step 3 |
 
-**Can't tell** keeps every draft on GitLab and sets `uncertain`: the newest note id this Finish read before posting,
-and the drafts it sent. GitLab keeps no link from a note back to its draft (none of a published note's fields names
-it, measured), but note ids only grow (19 of 19), so "newer than that id" means "posted by this or a later call". The
-next Finish is greyed, saying to open the merge request on GitLab, while you have any draft on the MR; this also waits
-for a create that landed without an id. A held Finish's drafts can't be edited until it settles (rule 5), since an
-edited one would no longer match. Once no draft is left, each sent draft settles once:
-
-- **Posted** when GitLab holds a note of yours newer than the saved id with the same text on the same file (the same
-  thread, for a reply), one note for each such draft: `posted: true`. Never by line: GitLab moves a note's line with
-  each push (14 became 17, measured). Published late, or published by you on GitLab, it never posts twice.
-- **Not posted** otherwise (you deleted it on GitLab): it stays a local draft, and the next Finish sends it.
-- `verdict` is stored only when your `reviewState` or `user_has_approved` shows it.
-
-A Finish with only a summary sends no draft, so nothing waits on GitLab: it is posted once a note of yours with the
-summary's text, newer than the saved id, is seen; until then the held popup says to check the merge request and offers
-**Not posted, send again**.
+**Can't tell** keeps every draft on GitLab and leaves the Finish unsettled, as on GitHub
+([README](README.md#an-unsettled-finish)). "Send again" is steps 3 and 4 with the drafts already there: publishing posts them
+all. A draft left behind even so (one GitLab can't place, one it answers 500 for) is yours to publish or delete on GitLab.
 
 ### Your own MR
 
@@ -664,7 +649,7 @@ GitLab's docs say the author can't approve by default; that refusal comes at ste
 | `target.prNumber` | Holds the MR's `iid` when the key starts with `mr-` (renaming it `number` would break every saved file) |
 | `<key>.json` `unsent` | Always empty for `mr-` keys |
 | `drafts[].replyTo` | A GitLab discussion's global id for `mr-` keys |
-| `<key>.json` `uncertain` | New, for both hosts (issue #19): a Finish that couldn't tell what reached the host. GitHub: the pending review's id. GitLab: the newest note id read before posting and the drafts sent. While set, the next Finish greys Submit with the reason (settle it on the host first). It clears once the host's read shows it settled, and settles the drafts as it does: GitHub, the review submitted holding what was sent → `posted: true`, the review gone → they stay drafts (one read of the review by its id, as Finish already does); GitLab, no draft of yours left on the MR, then each sent draft as above |
+| `<key>.json` `uncertain` | New, for both hosts (issue #19): a Finish not known to have reached the host ([README](README.md#an-unsettled-finish)) |
 | Fixtures | `mr-5.json`, a GitLab review (its key, `!` label and ticks); with a reply and a verdict |
 | Cases | `cases/gitlab/`: the list answer (`list-answer.json`), a refusal's words (`refusal.json`), checks, a new comment's draft (`comment-draft.json`: its position, its suggestions' reach). Run only by a GitLab client, as `cases/github/` is |
 

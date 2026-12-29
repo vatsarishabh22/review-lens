@@ -210,4 +210,4 @@ private fun JsonObject.flag(name: String): Boolean = get(name)?.takeUnless { it.
 
 const val REVIEW_THREADS_QUERY = "query(\$owner:String!,\$name:String!,\$number:Int!,\$endCursor:String){viewer{login} repository(owner:\$owner,name:\$name)" +
     "{pullRequest(number:\$number){reviewThreads(first:100,after:\$endCursor){pageInfo{hasNextPage endCursor} nodes{id path line startLine originalLine diffSide isResolved resolvedBy{login} viewerCanResolve viewerCanUnresolve " +
-    "comments(first:50){nodes{id author{login} body url commit{oid} viewerCanUpdate viewerCanDelete}}}}}}}"
+    "comments(first:100){nodes{id author{login} body url commit{oid} viewerCanUpdate viewerCanDelete}}}}}}}"

@@ -105,7 +105,7 @@ fun finishReview(project: Project, summary: String, verdict: Verdict?, failed: (
     val service = ReviewService.of(project)
     val finished = service.meta?.target?.takeIf { it.prNumber != null } ?: return
     val claim = claimed(project, ReviewService.Ending.POSTING, "Finish review") ?: return
-    if (verdict == null) return endReview(project, claim, finished, "Marked as reviewed. Nothing was posted to ${service.hostName}.")
+    if (verdict == null) return ReviewDrafts.of(project).forgetDoubt().let { endReview(project, claim, finished, "Marked as reviewed. Nothing was posted to ${service.hostName}.") }
     // the host's refusal is the popup's to say, where the click was: caught here, so no second balloon says it too
     // a refusal may be the sign-in lost (a 401 no renewal replaced): the review then says so, its row and Finish ask
     background(project, "Posting your review", { runCatching { ReviewDrafts.of(project).submit(summary, verdict) }.onFailure(service::recheck) }, current = { true }) { result ->

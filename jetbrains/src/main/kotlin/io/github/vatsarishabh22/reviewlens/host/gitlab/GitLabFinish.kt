@@ -87,7 +87,7 @@ internal class GitLabFinish(
         fun undone(e: CliException): CliException {
             val gone = !loose && (drafts.map { done { api.delete("${mr(number)}/draft_notes/$it", WRITE_TIMEOUT_MS) } } +
                 (!approved || done(orStatus = 404) { api.post("${mr(number)}/unapprove", emptyMap(), WRITE_TIMEOUT_MS) })).all { it }
-            return finishFailure(e, gone, GitLabKind.name, GitLabKind.unit)
+            return finishFailure(e, gone, GitLabKind.name)
         }
 
         /** An answer that can't be read: what the call did is unknown. */
@@ -117,6 +117,7 @@ internal class GitLabFinish(
 /** GitLab's [ReviewSlot]: the MR's [pushes], newest first, and the [drafts] you have on it, which publishing posts too, each as the thread it answers (null: none). */
 internal data class GitLabSlot(val pushes: List<Push>, val drafts: List<String?>) : ReviewSlot {
     override val started get() = drafts.size
+    override val open get() = drafts.isNotEmpty()
 
     override fun denied(verdict: Verdict, scopeEnd: String) = if (verdict == Verdict.APPROVE && scopeEnd != pushes.firstOrNull()?.head) LATEST_ONLY else null
 

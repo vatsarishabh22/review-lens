@@ -96,6 +96,7 @@ class GitHubWireTest {
         assertEquals(own, slot(own = true).denied(Verdict.REQUEST_CHANGES, "h2"))
         assertNull(slot(own = true).denied(Verdict.COMMENT, "h2"))
         assertNull(slot().denied(Verdict.APPROVE, "h2"))
+        assertEquals("a pending review waits even with no comment", listOf(false, true), listOf(slot(), slot().copy(pending = PendingReview("PRR_1", 0))).map { it.open })
         assertEquals(own, slot(own = true).refusal(Verdict.APPROVE, "LGTM", box(comments = 2), "h2"))
         assertNull(slot(own = true).refusal(Verdict.COMMENT, "x", box(), "h2"))
     }

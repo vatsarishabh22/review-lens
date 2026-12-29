@@ -89,6 +89,18 @@ class SpecCasesTest(private val rule: String) {
                 val scope = g.changes("changes")
                 JsonObject().apply { add("comments", tree(toPost(drafts, scope).map { it.body })); add("replies", tree(repliesToPost(drafts, threads).map { it.body })) }
             },
+            "finish-settled" to { g ->
+                val threads = g["threads"].asJsonArray.map { it.asJsonObject }.map { t -> thread(t.str("id")!!).copy(path = t.str("path")!!, comments = t["comments"].asJsonArray.map { GSON.fromJson(it, ThreadComment::class.java) }) }
+                val sent = GSON.fromJson(g["sent"], Array<Draft>::class.java).toList()
+                val review = ReviewMeta(ReviewTarget("pr-1", "t", 1, "h", "main"), ScopeRange("a", "b"), "All", drafts = sent, uncertain = Unsettled(null, sent, g["known"].asJsonArray.map { it.asString }, g.str("summary")))
+                val (after, said) = review.settled(threads, g["final"].asBoolean)
+                after.uncertain?.takeIf { it.sent.isNotEmpty() }?.let { assertEquals("a second read of the same settles no other", emptyList<Draft>(), it.landed(threads).first) }
+                assertEquals("each posted one is marked once", said.posted.map { it.body }.sorted(), after.drafts!!.filter { it.posted }.map { it.body }.sorted())
+                JsonObject().apply {
+                    add("posted", tree(said.posted.map { it.body })); add("again", tree(said.again.map { it.body }))
+                    add("still", after.uncertain?.let { u -> tree(linkedMapOf("sent" to u.sent.map { it.body }) + u.summary?.let { mapOf("summary" to it) }.orEmpty()) } ?: JsonNull.INSTANCE)
+                }
+            },
             "state-key" to { g ->
                 val unit = if (g.has("mr")) ReviewUnit.MR else ReviewUnit.PR
                 tree((g["pr"] ?: g["mr"])?.let { ReviewTarget.forPr(it.asInt, "t", "h", "origin/main", g.str("repo"), g.str("host"), unit = unit).key } ?: ReviewTarget.forBranch(g.str("branch")!!, "origin/main").key)

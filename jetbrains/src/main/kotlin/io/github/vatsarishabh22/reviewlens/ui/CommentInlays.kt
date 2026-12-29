@@ -247,6 +247,7 @@ class CommentInlays(private val project: Project) : Disposable {
         val comments = ReviewDrafts.of(project)
         if (open.posted != null) {
             kept(open, body) // until the host has it: the editor may close before it answers
+            ReviewDrafts.of(project).handled(open.posted.id)
             HostThreads.of(project).edit(open.posted, body, saved = { forget(open); next() }) { refused(it, "Couldn't save the edit"); reopen(open, body) }
             return
         }
@@ -464,7 +465,7 @@ class CommentInlays(private val project: Project) : Disposable {
             add(row(ActionLink("Cancel") { confirming = null; editors().forEach(::render) }, ActionLink("Delete") {
                 confirming = null
                 if (notSent()) editors().forEach(::render) // no write to redraw it: the question goes
-                else HostThreads.of(project).delete(comment) { refused(it, "Couldn't delete the comment") }
+                else ReviewDrafts.of(project).handled(comment.id).also { HostThreads.of(project).delete(comment) { refused(it, "Couldn't delete the comment") } }
             }, gap = 12).apply { components.filterIsInstance<ActionLink>().forEach { it.font = JBFont.small() } }, BorderLayout.EAST)
         }
     }

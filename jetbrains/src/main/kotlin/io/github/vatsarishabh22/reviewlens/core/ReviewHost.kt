@@ -73,13 +73,16 @@ interface FinishSync {
     /** What the host will take on review [number] now; read again each time Finish opens. */
     fun reviewSlot(number: Int): ReviewSlot
 
-    /** Posts [comments], [replies], [summary] and [verdict] as one review at [commit]; a refusal undoes what it added and throws the host's reason. */
+    /** Posts [comments], [replies], [summary] and [verdict] as one review at [commit]; a refusal undoes what it added and throws the host's reason, and one that can't be undone or told is a [CantTell]. */
     fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>)
 }
 
-/** Why a Finish on [host] failed ([e]), once what it had sent is taken back; not all [undone]: the drafts stay, and the host's page is the place to look. */
-fun finishFailure(e: CliException, undone: Boolean, host: String, unit: ReviewUnit): CliException = when {
-    !undone -> CliException("Review Lens can't tell what reached $host. Open the ${unit.noun} on $host before you finish again")
+/** A Finish that may have reached [host], whole or in part: it stays unsettled ([ReviewMeta.uncertain]) until a read says. */
+class CantTell(host: String) : CliException("Review Lens can't tell what reached $host")
+
+/** Why a Finish on [host] failed ([e]), once what it had sent is taken back; not all [undone]: nobody can tell what is there. */
+fun finishFailure(e: CliException, undone: Boolean, host: String): CliException = when {
+    !undone -> CantTell(host)
     e.timedOut -> CliException("${e.message.orEmpty().trimEnd('.')}. Nothing was posted")
     else -> e
 }
@@ -96,6 +99,9 @@ interface ChecksSource {
 interface ReviewSlot {
     /** Comments the viewer began on the host's website, which Finish posts with theirs. */
     val started: Int
+
+    /** Whether something of the viewer's waits unpublished on the host: what a Finish that stopped left, or begun on the website. */
+    val open: Boolean
 
     /** Why [verdict] can't end this review from a scope ending at [scopeEnd] whatever is written (greys its choice), or null. */
     fun denied(verdict: Verdict, scopeEnd: String): String?

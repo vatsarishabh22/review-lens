@@ -48,6 +48,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | | `FirstOpen` | The question a repository's first open asks: which account reviews it (`firstQuestion`) |
 | | `ReviewLifecycle` | Park → check out `review/<key>` → exit and restore. `active.json` |
 | | `ReviewMeta` | One PR's state, `<key>.json`: range, scope label, viewed blobs, unsent ticks, drafts, the comment and summary being typed, impact ticks; the viewed merge |
+| | `Unsettled` | A Finish not known to have reached the host, and how a read of it settles each comment ([spec](../spec/README.md#an-unsettled-finish)) |
 | | `ReviewScope` | Commit pick → `ScopeRange(from, to)` and its label; state keys |
 | | `ReviewComments`, `Remarks` | Drafts, the outbox Finish posts, suggestion blocks; the Comments tab's rows and filters |
 | | `GitClient`, `Cli`, `GitParsers`, `GitRemotes` | Thin `git` wrapper and its output parsers; remotes and the repository path in a URL |
