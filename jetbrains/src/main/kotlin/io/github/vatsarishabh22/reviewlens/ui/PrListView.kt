@@ -32,12 +32,14 @@ class PrListView(
     /** The sign-in card, when Review Lens can sign in to origin's server itself; in the setup page before a first account. */
     private val signInCard: SignInCard,
     /** The project's name, in the setup page's title. */
-    project: String,
+    private val project: String,
     /** The setup page's answer: the website to review on. */
     onWebsite: (Website) -> Unit = {},
     onServer: (String, String?) -> Unit = { _, _ -> },
     /** What connects a project with no remote, in the setup page. */
     connects: Connects,
+    /** Opens a window of the IDE's, the step before the first upload the card names, null where the project has no git. */
+    private val onStep: (IdeWindow, FirstUpload?) -> Unit = { _, _ -> },
     /** The setup page took the branches' place, by a click in it. */
     onSettingUp: () -> Unit = {},
 ) : JPanel(BorderLayout()) {
@@ -48,6 +50,12 @@ class PrListView(
     private val search = SearchTextField(false).apply { textEditor.emptyText.text = "Search pull requests" }
     private val rows = ScrollStack(JBUI.Borders.emptyBottom(8))
     private val empty = mutedLabel("Loading pull requests…", small = false).apply { border = JBUI.Borders.empty(16, 12) }
+    /** What stands in the empty list's place before a first upload, and right after it. */
+    private var instead: JComponent? = null
+    /** Whether the project is in no git repository, as the last load found. */
+    var noGit = false; private set
+    /** Where the first upload was asked for: once a branch is there, the list says so until a review opens. */
+    private var uploading: Place? = null
     private var all: List<ListedTarget> = emptyList()
     private var stacks: List<List<ListedTarget>> = emptyList()
     private var progress: Map<String, ReviewProgress> = emptyMap()
@@ -102,12 +110,15 @@ class PrListView(
     /** The list is on its way; [answered], the page's question which website is behind you. */
     fun loading(unit: ReviewUnit, answered: Boolean = false) {
         named(unit)
-        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; note(null)
+        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; note(null); instead = null; noGit = false
         empty.text = "Loading ${unit.noun}s…"; if (answered) page.answered() else page.leaveIfDone(); lay()
     }
 
-    fun failed(unit: ReviewUnit) {
+    /** The list couldn't be read, the project being in no git repository at all when [noGit]. */
+    fun failed(unit: ReviewUnit, noGit: Boolean = false) {
         named(unit)
+        instead = if (noGit) UploadCards.noGit { onStep(it, null) } else null
+        this.noGit = noGit
         all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false
         note(null); signInCard.offer(null, null, unit) // an old offer never sits above a list that failed outright
         empty.text = "Couldn't list ${unit.noun}s"; page.leave(); lay()
@@ -126,6 +137,9 @@ class PrListView(
         // the card says why branches stand in; a reason it doesn't carry (an old gh) still shows, on the setup page itself
         fallbackNote.isVisible = !page.settingUp && listing.branchesOnly && listing.question?.beforeList != true && listing.runs?.other != true && (listing.signIn == null || listing.why != null)
         fallbackNote.text = "${listing.why ?: "Couldn't get ${unit.noun}s from ${listing.hostName}"} · showing branches"
+        if (listing.upload != null) uploading = listing.place else if (!listing.branchesOnly && all.isNotEmpty()) uploading = null
+        val host = listing.place?.host ?: listing.hostName
+        instead = listing.upload?.let { up -> UploadCards.next(project, host, up) { onStep(it, up) } } ?: if (listing.uploaded && uploading != null && uploading == listing.place) UploadCards.done(host, unit) else null
         empty.text = if (listing.branchesOnly) "No branches to review" else "No open ${unit.noun}s"
         lay()
     }
@@ -156,7 +170,7 @@ class PrListView(
 
     /** Puts [head] where the setup page or the list wants it, and the rows under it. */
     private fun lay() {
-        bar.isVisible = !page.settingUp || branches
+        bar.isVisible = !page.settingUp || branches; search.isVisible = instead == null // nothing to search beside a card
         if (page.settingUp != (head.parent === rows)) { if (page.settingUp) rows.add(head, 0) else add(head, BorderLayout.NORTH) }
         if (!page.settingUp && refresh.parent !== bar) bar.add(refresh, BorderLayout.EAST) // the page had it by its title
         revalidate(); repaint() // the rows' own ends at their scroll pane
@@ -175,7 +189,7 @@ class PrListView(
             }
             section.rows.forEach { rows.add(PrRow(it, progress[it.target.key], ownFiles(it), onPick)) }
         }
-        if (rows.componentCount == above) rows.add(empty)
+        if (rows.componentCount == above) rows.add(instead ?: empty)
         rows.revalidate(); rows.repaint()
     }
 }

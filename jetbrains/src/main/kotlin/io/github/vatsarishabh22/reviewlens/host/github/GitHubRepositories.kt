@@ -6,7 +6,7 @@ import io.github.vatsarishabh22.reviewlens.host.http.*
 
 /** What [api]'s account can open on GitHub (spec/gitlab.md, Setting up a project, No remote). */
 internal class GitHubRepositories(private val api: GitHubApi) : RepositoryFinder {
-    override fun recent() = readAs(api.host, ::viewer) { api.get("user/repos?sort=pushed&per_page=100", LIST_MS).asJsonArray.map(::repository) }
+    override fun recent() = readAs(api.host, ::viewer) { api.get("user/repos?sort=pushed&per_page=${RepositoryFinder.MOST}", LIST_MS).asJsonArray.map(::repository) }
 
     override fun at(path: String): Repositories {
         // a page's address goes on below the repository: `acme/shop/pull/7`
@@ -22,6 +22,8 @@ internal class GitHubRepositories(private val api: GitHubApi) : RepositoryFinder
         if (read(repository.path) == null) throw gone(repository.path, api.host)
         return false
     }
+
+    override fun isEmpty(repository: RemoteRepository) = api.isEmpty(repository.path, CALL_MS)
 
     private fun read(path: String) = found { repository(api.get("repos/$path", CALL_MS)) }
 

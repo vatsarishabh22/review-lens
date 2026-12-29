@@ -47,6 +47,10 @@ data class Listing(
     val runs: ServerRuns? = null,
     /** A project with no remote: how far connecting it has come, and what finds its repository ([Pick.unlinked]); null for any other. */
     val unlinked: Unlinked? = null, val finder: RepositoryFinder? = null,
+    /** With no review open, what stands before the first upload to a repository that is empty; null for any other. */
+    val upload: FirstUpload? = null,
+    /** With no review open, whether a branch of the listed repository was fetched or pushed here. */
+    val uploaded: Boolean = false,
 ) {
     /**
      * The row above the list: none while the card offers a sign-in (the prototype's list draws one or the other), nor with
@@ -171,8 +175,12 @@ class ReviewTargets(
         val byNumber = targets.associateBy { it.pr!!.number }
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }
         val all = held(host.server, read.viewer, picked.cli)
+        // only a list with nothing in it, of the repository a push from here goes to, asks the host once more; no answer leaves the plain list
+        val own = prs.isEmpty() && host.repository.equals(git.originUrl()?.let(::remotePath), ignoreCase = true)
+        val before = if (own) runCatching { git.firstUpload(remote) } else null
+        val upload = before?.getOrNull()?.takeIf { runCatching { host.isEmpty() }.getOrDefault(false) }
         return Load(Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host, unit = picked.unit, account = picked.account,
-            viewer = read.viewer, cli = picked.cli, remembered = remembered, held = all, inUse = picked.inUse(all, viewer = read.viewer), question = asks), again = false)
+            viewer = read.viewer, cli = picked.cli, remembered = remembered, held = all, inUse = picked.inUse(all, viewer = read.viewer), question = asks, upload = upload, uploaded = before?.isSuccess == true && before.getOrNull() == null), again = false)
     }
 
     /**

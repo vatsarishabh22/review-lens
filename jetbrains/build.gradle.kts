@@ -29,6 +29,8 @@ dependencies {
         bundledPlugins("com.intellij.java", "org.jetbrains.kotlin")
         plugin("PythonCore", providers.gradleProperty("pythonCoreVersion").get())
         bundledModule("intellij.platform.vcs.impl") // SimpleLocalLineStatusTracker for the review gutter
+        bundledModule("intellij.platform.vcs.dvcs") // Repository, which the IDE's Push window reads
+        bundledModule("intellij.platform.vcs.dvcs.impl") // VcsRepositoryManager, which has them
         pluginVerifier()
         testFramework(TestFrameworkType.Platform) // real PSI for the impact map's language tests
         testFramework(TestFrameworkType.Plugin.Java) // a mock JDK, so Java and Kotlin references resolve in those tests

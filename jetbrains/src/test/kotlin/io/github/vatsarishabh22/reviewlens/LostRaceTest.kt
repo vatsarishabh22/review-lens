@@ -1,5 +1,6 @@
 package io.github.vatsarishabh22.reviewlens
 
+import com.intellij.testFramework.replaceService
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.vatsarishabh22.reviewlens.core.*
@@ -1639,10 +1640,12 @@ class LostRaceTest : BasePlatformTestCase() {
             override fun recent(): Repositories { asked += "recent"; broken?.let { throw it }; return Repositories(viewer, mine.map(::repository)) }
             override fun at(path: String): Repositories { asked += "at $path"; if (path != "team/app") throw CliException("Your account can't see $path"); return Repositories("tom-b", listOf(repository(path))) }
             override fun takes(repository: RemoteRepository, commits: List<String>): Boolean { asked += "takes ${repository.path} ${commits.size}"; meanwhile.also { meanwhile = {} }(); return repository.path != "tom-b/notes" }
+            override fun isEmpty(repository: RemoteRepository): Boolean { asked += "empty ${repository.path}"; return repository.path != "tom-b/full" }
         }
         fun on(site: String, called: String, u: ReviewUnit) = object : HostKind by kind {
             override val unit = u; override val name = called; override val badge = HostBadge(called.filter { it.isUpperCase() }, 0)
             override val signInApp = if (site == "gitlab.com") GitLabKind.signInApp else kind.signInApp
+            override fun newRepository(server: String, name: String) = if (site == "gitlab.com") GitLabKind.newRepository(server, name) else kind.newRepository(server, name)
             override fun claims(server: String, on: Machine) = server == site
             override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick {
                 if (!signedIn) return Pick(null, signIn = server)
@@ -1664,7 +1667,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val head = listOf("Set up reviews for ${project.name}", "You do this once for this project.", "Where is the code?")
         val later = listOf("Who are you there?", "Which repository is it?", "Start reviewing", "Reviews waiting for you show here.")
         shows("This project isn't connected to a website yet")
-        assertEquals("${head + listOf("This project isn't connected to a website yet", "Where do you keep it?", "[GitHub]", "[GitLab]", "[My company's own server]", "[Another website]") + later} null", "${words()} ${line(panel)}")
+        assertEquals("${head + listOf("This project isn't connected to a website yet", "Where do you keep it, or where do you want to?", "[GitHub]", "[GitLab]", "[My company's own server]", "[Another website]") + later} null", "${words()} ${line(panel)}")
 
         // a website no kind here is: said, with the way back, and nothing kept
         click("Another website"); click("Bitbucket")
@@ -1676,7 +1679,7 @@ class LostRaceTest : BasePlatformTestCase() {
         assertTrue("${words()}", words().containsAll(listOf("On GitLab", "[Change]", "Sign in to GitLab to see merge requests")) && "No account?" !in words())
         click("Change"); shows("This project isn't connected to a website yet"); click("GitLab"); shows("Who are you on GitLab?")
         signedIn = true; relist(); shows("Your repositories on GitLab")
-        val yours = listOf("Your repositories on GitLab", "(x)", "acme/$folder", "Same name as this project", "( )", "tom-b/recipes", "( )", "tom-b/notes", "[Connect]", "This only connects the project. Nothing is uploaded.", "[Paste an address]")
+        val yours = listOf("Your repositories on GitLab", "(x)", "acme/$folder", "Same name as this project", "( )", "tom-b/recipes", "( )", "tom-b/notes", "[Connect]", "This only connects the project. Nothing is uploaded.", "[Create a new one]", "[Paste an address]")
         val end = listOf("Start reviewing", "Merge requests waiting for you show here.")
         assertEquals("${head + listOf("On GitLab", "[Change]", "Who are you there?", "tom-b", "[Use another account]", "Which repository is it?") + yours + end} null", "${words()} ${line(panel)}")
 
@@ -1718,13 +1721,29 @@ class LostRaceTest : BasePlatformTestCase() {
 
         // no answer: why, and a way on
         broken = CliException("Can't reach gitlab.com", unsent = true); relist(); shows("Can't reach gitlab.com."); broken = null; relist(); shows("Your repositories on GitLab")
-        mine = (1..9).map { "tom-b/r$it" }; relist(); shows("tom-b/r9")
+        mine = (1..9).map { "tom-b/r$it" }; relist(); shows("None of your repositories on GitLab is called $folder"); click("Choose one of my repositories"); shows("tom-b/r9")
         assertTrue("none is its namesake: nothing to connect yet", "[Connect] off" in words())
         val search = com.intellij.util.ui.UIUtil.findComponentsOfType(list, com.intellij.ui.SearchTextField::class.java).single { it.textEditor.emptyText.text == "Search 9 repositories" }
         radio(0); assertTrue("[Connect]" in words()); search.text = "R7"
         assertEquals("never the one the search hides", "[tom-b/r7] true", "${words().filter { it.startsWith("tom-b/r") }} ${"[Connect] off" in words()}")
         radio(0); assertTrue("[Connect]" in words()); search.text = ""; assertEquals(9 to true, words().count { it.startsWith("tom-b/r") } to ("[Connect]" in words()))
-        mine = emptyList(); relist(); shows("There are none yet."); mine = listOf("acme/$folder"); relist(); shows("acme/$folder")
+        mine = emptyList(); relist(); shows("None of your repositories on GitLab is called $folder"); click("Choose one of my repositories"); assertTrue("There are none yet." in words())
+
+        // made on GitLab's own page meanwhile: none yet, one with a README, then the empty one
+        val pages = mutableListOf<String>()
+        com.intellij.openapi.application.ApplicationManager.getApplication().replaceService(com.intellij.ide.browsers.BrowserLauncher::class.java, object : com.intellij.ide.browsers.BrowserLauncher() {
+            override fun open(url: String) { pages += url }
+            override fun browse(file: java.io.File) = Unit
+            override fun browse(file: java.nio.file.Path) = Unit
+            override fun browse(url: String, browser: com.intellij.ide.browsers.WebBrowser?, project: com.intellij.openapi.project.Project?) { pages += url }
+        }, testRootDisposable)
+        click("Create a new one"); click("Create on GitLab"); assertEquals("[https://gitlab.com/projects/new#blank_project]", "$pages")
+        click("I created it"); shows("No new repository found"); assertTrue("${words()}", "You are signed in here as tom-b. Check that your browser uses the same account on GitLab." in words())
+        broken = CliException("Can't reach gitlab.com"); click("Look again"); assertTrue(waitUntil { notes.any { it.title == "Looking for your new repository failed" } }); pump(200); broken = null
+        mine = listOf("tom-b/full"); click("Look again"); shows("tom-b/full already has files in it")
+        click("Create another one"); assertEquals(2, pages.size); mine = listOf("tom-b/full", "tom-b/billing"); relist(); shows("Create the repository in your browser"); click("I created it"); shows("Is this the one you created?")
+        assertTrue("${words()}", words().containsAll(listOf("(x)", "tom-b/billing", "New and empty", "[Connect]")) && "tom-b/full" !in words())
+        click("Choose one of my repositories"); mine = listOf("acme/$folder"); relist(); shows("acme/$folder")
 
         asked.clear(); click("Connect"); assertTrue("${line(panel)} ${words()}", waitUntil { line(panel) == "Repository: acme/$folder on GitLab" }); pump(300)
         assertEquals("[takes acme/$folder 1] origin\thttps://gitlab.com/acme/$folder.git (fetch)", "$asked ${git.remoteUrls().lines().first()}")
@@ -1739,15 +1758,70 @@ class LostRaceTest : BasePlatformTestCase() {
             override fun connect(repository: RemoteRepository, ended: (Boolean) -> Unit) { calls += repository.path; endedNow = ended }
             override fun another(server: String) = null
             override fun use(login: String) = Unit
+            override fun lookFor(known: Set<String>, failed: () -> Unit, ended: (Created?) -> Unit) { calls += "look ${known.sorted()}"; notLooked = failed; lookedFor = ended }
         })
         fun go() = shown(card).filterIsInstance<javax.swing.JButton>().single { it.text == "Connect" }
         fun waits() = shown(card).any { it is javax.swing.JLabel && it.text == "Connecting…" }
         fun link() = shown(card).any { it is javax.swing.AbstractButton && it.text == "Paste an address" } // the platform hides a link that is off
         assertTrue(link()); go().doClick(); go().doClick(); assertEquals("[team/app] true false false", "$calls ${waits()} ${go().isEnabled} ${link()}")
         endedNow(false); assertEquals("false true true", "${waits()} ${go().isEnabled} ${link()}")
+        val many = io.github.vatsarishabh22.reviewlens.ui.RepositoryCard(Unlinked("app", emptyList(), Destination("gitlab.com"), "GitLab", null, Repositories("tom-b", (1..100).map { repository("team/r$it") }), NewPage("", false)), null, ReviewUnit.MR, noConnects())
+        assertTrue("only the last ones are known", shown(many).any { it is javax.swing.text.JTextComponent && it.text == "None of your last 100 repositories on GitLab is called app" })
+    }
+
+    fun `test an empty repository names the one step before the first upload, and follows what you do in the IDE`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"; val at = GitClient(repo); var empty: Boolean? = true; var open = emptyList<PullRequest>()
+        at.remoteBranches().forEach { sh("update-ref", "-d", "refs/remotes/$it") }
+        val main = at.currentRef(); sh("checkout", "-q", "-b", "work")
+        ReviewHosts.kinds = listOf(object : HostKind by kind {
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) =
+                kind.connect(git, server, remotes, list, remembered, via).let { p -> p.copy(host = object : ReviewHost by p.host!! { override fun openPullRequests() = OpenReviews(open, viewer = "me"); override fun isEmpty() = empty ?: throw CliException("offline") }) }
+        })
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        fun shown(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) shown(it) else emptyList() }
+        fun words() = shown(list).mapNotNull { when (it) { is javax.swing.text.JTextComponent -> it.text; is javax.swing.JLabel -> it.text; is javax.swing.AbstractButton -> "[${it.text}]"; else -> null }?.ifEmpty { null } }
+        fun click(text: String) = shown(list).filterIsInstance<javax.swing.AbstractButton>().single { it.text == text }.doClick()
+        fun shows(text: String) { assertTrue("$text: ${words()}", waitUntil { text in words() }); pump(100) }
+        // open in another worktree git lets nobody switch to it here: that folder is named, with nothing to click
+        val other = repo.resolveSibling("${repo.fileName}-main"); sh("worktree", "add", "-q", "$other", main)
+        fun relist() { var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again }); pump(200) }
+        relist(); shows("Upload $main first"); assertTrue("${words()}", words().any { "$other" in it || "${other.toRealPath()}" in it } && words().none { it.startsWith("[") }); sh("worktree", "remove", "$other"); relist()
+        shows("Switch to $main first"); assertTrue("${words()}", "You are on work. The first branch you upload becomes the main one on GitHub." in words())
+        // no window is on screen in a test, so the IDE opens none: said, never a click without a word
+        click("Switch branch"); assertTrue("${notes.map { it.title }}", waitUntil { notes.any { "didn't open its Branches window" in it.title } })
+        sh("checkout", "-q", main); shows("${project.name} is connected"); assertTrue("[Upload your code]" in words())
+        // another branch since the card was drawn: the step is named again, nothing is uploaded from the wrong one
+        sh("checkout", "-q", "work"); notes.clear(); click("Upload your code"); shows("Switch to $main first"); assertEquals("[]", "${notes.map { it.title }}")
+        sh("checkout", "-q", main); relist(); shows("[Upload your code]")
+        empty = null; relist(); assertEquals("no answer is never a done upload", listOf(true, false), listOf("No open pull requests" in words(), "Your code is on GitHub" in words())); empty = true; relist(); shows("[Upload your code]")
+        click("Upload your code"); assertTrue(waitUntil { notes.any { "didn't open its Push window" in it.title } })
+        sh("checkout", "-q", "work"); shows("Switch to $main first"); sh("checkout", "-q", main); shows("[Upload your code]") // one click, and the card follows to the end
+        sh("update-ref", "refs/remotes/origin/$main", "HEAD"); shows("Your code is on GitHub"); assertTrue("There are no pull requests yet. When someone opens one, it shows here." in words())
+        open = listOf(PullRequest(5, "First", "o", "h", "main", Person("tom", "Tom"))); relist(); open = emptyList(); relist()
+        assertEquals("once one was open, there were some", listOf(true, false), listOf("No open pull requests" in words(), "Your code is on GitHub" in words()))
+    }
+
+    fun `test a project in no git repository says how to start, then goes on by itself`() {
+        loadWorking(); exit(); pump(200); notes.clear()
+        val base = java.nio.file.Path.of(project.basePath!!); val made = generateSequence(base) { it.parent }.takeWhile { !java.nio.file.Files.exists(it) }.lastOrNull()
+        java.nio.file.Files.createDirectories(base); assertFalse("the test's own project folder", GitClient.isNear("$base"))
+        val panel = io.github.vatsarishabh22.reviewlens.ui.ReviewPanel(project, com.intellij.toolWindow.ToolWindowHeadlessManagerImpl.MockToolWindow(project)); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        fun words() = com.intellij.util.ui.UIUtil.findComponentsOfType(list, javax.swing.text.JTextComponent::class.java).map { it.text }
+        try {
+            assertTrue("${words()}", "This project has no git yet" in words()); assertEquals("no error beside it", "[]", "${notes.map { it.title }}")
+            var heard: Boolean? = null; panel.whenListed { heard = it }; assertEquals("nobody waits for a list there is none of", false, heard)
+            com.intellij.util.ui.UIUtil.findComponentsOfType(list, javax.swing.JButton::class.java).single { it.text == "Start git here" }.doClick()
+            assertTrue("${notes.map { it.title }}", waitUntil { notes.any { "didn't open its Create Git Repository window" in it.title } })
+            ProcessBuilder("git", "init", "-q").directory(base.toFile()).start().waitFor()
+            assertTrue("${words()}", waitUntil { "This project isn't connected to a website yet" in words() })
+        } finally { base.resolve(".git").toFile().deleteRecursively(); made?.toFile()?.deleteRecursively(); ReviewHosts.picked.remove(base) }
     }
 
     private var endedNow: (Boolean) -> Unit = {}
+    private var notLooked: () -> Unit = {}
+    private var lookedFor: (Created?) -> Unit = {}
 
     /** Lets what a click just started reach its end, from a thread that isn't the EDT. */
     private fun pumpOff() = Thread.sleep(400)

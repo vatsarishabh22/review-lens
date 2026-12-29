@@ -20,6 +20,8 @@ class GitLabClient(private val api: GitLabApi, private val project: String) : Re
         if (repository.equals(project, ignoreCase = true)) this
         else repository.takeIf { '/' in it.trim('/') }?.let { GitLabClient(api, it) } ?: throw CliException("$repository isn't a GitLab project")
 
+    override fun isEmpty() = api.isEmpty(project, READ_TIMEOUT_MS)
+
     override fun headRef(number: Int) = "refs/merge-requests/$number/head"
 
     /**

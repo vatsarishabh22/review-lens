@@ -86,6 +86,9 @@ interface HostKind {
     /** How a company's server of this kind takes a pasted token; null: the CLI's sign-in only. */
     val tokens: PersonalTokens? get() = null
 
+    /** The page on [server] that makes a new repository, [name] filled in where it takes one; null: none known, so none is offered. */
+    fun newRepository(server: String, name: String): NewPage? = null
+
     /**
      * The host for [git] on [server], whose [remotes] are the ones on that server: the account's token, the repository
      * every call names, and for a [list] the one it lists and its header's switch, as the [remembered] account (spec/gitlab.md,

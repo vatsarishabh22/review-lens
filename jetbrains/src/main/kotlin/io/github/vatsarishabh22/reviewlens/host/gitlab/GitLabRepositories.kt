@@ -8,7 +8,7 @@ import java.net.URLEncoder
 
 /** What [api]'s account can open on GitLab (spec/gitlab.md, Setting up a project, No remote). */
 internal class GitLabRepositories(private val api: GitLabApi) : RepositoryFinder {
-    override fun recent() = readAs(api.host, ::viewer) { api.get("projects?membership=true&order_by=last_activity_at&per_page=100&simple=true", LIST_MS).asJsonArray.map(::repository) }
+    override fun recent() = readAs(api.host, ::viewer) { api.get("projects?membership=true&order_by=last_activity_at&per_page=${RepositoryFinder.MOST}&simple=true", LIST_MS).asJsonArray.map(::repository) }
 
     // a page's address goes on after `/-/`: `acme/shop/-/merge_requests/7`
     override fun at(path: String) = path.substringBefore("/-/").let { project -> readOne(api.host, project, ::viewer) { read(project)?.let(::repository) } }
@@ -20,7 +20,9 @@ internal class GitLabRepositories(private val api: GitLabApi) : RepositoryFinder
         return (read(repository.path) ?: throw gone(repository.path, api.host)).get("empty_repo")?.asBoolean == true
     }
 
-    private fun read(path: String): JsonObject? = found { api.get(called(path), CALL_MS).asJsonObject }
+    override fun isEmpty(repository: RemoteRepository) = api.isEmpty(repository.path, CALL_MS)
+
+    private fun read(path: String): JsonObject? = found { api.project(path, CALL_MS) }
 
     private fun called(path: String) = "projects/${URLEncoder.encode(path, Charsets.UTF_8)}"
 

@@ -520,7 +520,7 @@ object ReviewHosts {
         if (to == null) return Pick(null, unlinked = start)
         val p = connected(git, to.server to emptyList(), list = true, login, via, target = null)
         val kind = named(p.name)
-        return p.copy(unlinked = start.copy(host = wordsFor(to.server, kind), badge = kind?.badge))
+        return p.copy(unlinked = start.copy(host = wordsFor(to.server, kind), badge = kind?.badge, new = kind?.newRepository(to.server, start.folder)))
     }
 
     /** The host and account for [git], from the kind origin's host is; for a [list], on the repository it lists. */

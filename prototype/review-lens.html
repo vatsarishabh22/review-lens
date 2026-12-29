@@ -1215,7 +1215,7 @@ function repoCard() {
 // a new repository is made on the provider's own page: it asks everything that provider supports
 function makeCard(step, at, onlyMac) {
   const again = '<button class="secondary" data-act="make-ask">Back</button>';
-  if (step === "ask") return card(`<b>${onlyMac ? `invoices isn't on ${at} yet` : `Create a new repository on ${at}`}</b>
+  if (step === "ask") return card(`<b>${onlyMac ? `None of your repositories on ${at} is called invoices` : `Create a new repository on ${at}`}</b>
     <span class="fineprint">${at} opens its own page in your browser, where you choose the name, who can see it and the rest.${S.gl ? "" : " The name and Private are already filled in."}</span>
     <span class="fineprint" style="color:var(--fg)"><b>Leave the README box off.</b> You already have the files, and a README made there blocks your first upload.</span>
     <div class="btns"><button class="primary" data-act="make-open">Create on ${at}</button>${onlyMac ? "" : '<button class="secondary" data-act="repo-mine">Back</button>'}</div>
@@ -1223,7 +1223,7 @@ function makeCard(step, at, onlyMac) {
   if (step === "wait") return card(`<b>Create the repository in your browser</b><span class="fineprint">When ${at} shows your new repository, come back here.</span>
     <div class="btns"><button class="primary" data-act="make-look">I created it</button>${again}</div><span class="links"><button class="link" data-act="make-open">Open the page again</button></span>`);
   if (step === "miss") return card(`<b>No new repository found</b><span class="fineprint">You are signed in here as <b style="color:var(--fg)">${me()}</b>. Check that your browser uses the same account on ${at}.</span>
-    <div class="btns"><button class="primary" data-act="make-look">Look again</button>${again}</div><span class="links">${LINKS.address}</span>`);
+    <div class="btns"><button class="primary" data-act="make-look">Look again</button>${again}</div><span class="links">${LINKS.mine}${LINKS.address}</span>`);
   if (step === "else") return card(`<b>${S.repoPick} holds other code</b><span class="fineprint">It shares no history with this project, so its ${S.gl ? "merge" : "pull"} requests don't belong here. Nothing was changed.</span>
     <div class="btns"><button class="primary" data-act="repo-mine">Choose another</button></div><span class="links">${LINKS.make}</span>`);
   if (step === "full") return card(`<b>${me()}/invoices already has files in it</b><span class="fineprint">It was probably created with a README. ${at} would refuse your upload, so this project isn't connected to it.</span>
@@ -1233,12 +1233,16 @@ function makeCard(step, at, onlyMac) {
   return card(`<b>Is this the one you created?</b>${repoOpt(n, "New and empty", true)}
     <div class="btns"><button class="primary" data-act="repo-link">Connect</button></div><span class="fineprint">This only connects the project. Nothing is uploaded yet.</span><span class="links">${LINKS.mine}</span>`);
 }
-// a new repository is empty: say so, and name the one next step
+// a new repository is empty: say so, and name the one next step. The first branch uploaded becomes the repository's main one, and the IDE's Push takes the one you are on
 function freshCard() {
   const at = siteName(), unit = S.gl ? "merge" : "pull";
-  return `<div class="detail signin"><div class="card" style="background:var(--win);border-color:var(--line)">${S.uploaded
-    ? `<b>Your code is on ${at}</b><span class="fineprint">There are no ${unit} requests yet. When someone opens one, it shows here.</span>`
-    : `<b>invoices is connected</b><span class="fineprint">The repository on ${at} is empty, so there is nothing to review yet. Next, upload your code.</span><div class="btns"><button class="primary" data-act="upload">Upload your code</button></div>`}</div></div>`;
+  const said = (title, why, act, name) => `<b>${title}</b><span class="fineprint">${why}</span>${act ? `<div class="btns"><button class="primary" data-act="${act}">${name}</button></div>` : ""}`;
+  const body = S.uploaded ? said(`Your code is on ${at}`, `There are no ${unit} requests yet. When someone opens one, it shows here.`)
+    : project === "nocommit" ? said("Make your first commit", `invoices is connected, but git has no commit of it yet, so there is nothing to upload to ${at}.`, "first-commit", "Open Commit")
+    : project === "elsewhere" ? said("Upload main first", `It is open in another folder, ~/invoices-main: open that one and upload from there. The first branch you upload becomes the main one on ${at}.`)
+    : project === "feature" ? said("Switch to main first", `You are on <b style="color:var(--fg)">feature</b>. The first branch you upload becomes the main one on ${at}.`, "to-main", "Switch branch")
+    : said("invoices is connected", `The repository on ${at} is empty, so there is nothing to review yet. Next, upload your code.`, "upload", "Upload your code") + `<span class="fineprint">Git may ask you to sign in once more: it has a sign-in of its own.</span>`;
+  return `<div class="detail signin"><div class="card" style="background:var(--win);border-color:var(--line)">${body}</div></div>`;
 }
 function pushDialog() {
   return S.pushing ? `<div class="link-dlg"><div><b>Push Commits to invoices</b><span>main → origin : <b>main</b> <span class="fineprint">New</span></span><span class="fineprint">This is PyCharm's own window. Git may ask you to sign in once.</span>
@@ -1392,8 +1396,10 @@ function signInCard() {
       ${(S.choices || S.tokens).map(withLook).map(a => `<label class="opt"><input type="radio" name="acct" data-act="acct-pick" data-login="${a.login}" ${S.account === a.login ? "checked" : ""}><span class="avatar" style="width:18px;height:18px;font-size:8px;grid-row:auto;background:${a.color}">${a.initials}</span><span><b>${a.login}</b> <span class="fineprint">from ${esc(S.tokens.filter(t => t.login === a.login).map(howOf).join(" and "))}${!S.gl && a.login === S.expect ? " · git connects here as this account" : ""}</span></span></label>`).join("")}
       <div class="btns"><button class="primary" data-act="pick-go">Review as ${esc(S.account)}</button><button class="secondary" data-act="add">Connect a new account…</button></div></div>${S.pickWas ? `<p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p>` : ""}</div>`;
   // not a Git repository: nothing to review, and nothing here would make one reviewable
-  if (S.notGit) return `<div class="detail signin"><div class="card"><b>This folder isn't a Git repository</b>
-      <span class="fineprint">Review Lens reviews pull requests from GitHub and merge requests from GitLab. Open a project cloned from one of them to review its changes here.</span></div></div>`;
+  if (S.notGit) return `<div class="detail signin"><div class="card" style="background:var(--win);border-color:var(--line)"><b>This project has no git yet</b>
+      <span class="fineprint">A review compares versions of your code, and git keeps those versions. PyCharm can start git here.</span>
+      <div class="btns"><button class="primary" data-act="git-init">Start git here</button></div>
+      <span class="fineprint">Is the code on a website already? Then clone it from there instead.</span></div></div>`;
   // signed out
   const kind = hostKind(), units = kind === "GitLab" ? "merge requests" : kind ? "pull requests" : "pull or merge requests";
   const as = S.expect ? ` as ${S.expect}` : "";
@@ -2038,6 +2044,9 @@ document.getElementById("ide").addEventListener("click", e => {
     case "repo-mine": S.make = null; S.mine = true; S.newName = null; S.repoPick = null; break;
     case "make-open": S.make = "wait"; say(`Opens ${S.gl ? "GitLab" : "GitHub"}'s own "New ${S.gl ? "project" : "repository"}" page`, "In your browser, where you are normally signed in already."); break;
     case "make-look": S.newName = made === "other" ? me() + "/billing-app" : null; S.make = { miss: "miss", full: "full" }[made] || "found"; if (S.make !== "found") { made = "ok"; drawPeople(); } break;
+    case "first-commit": project = "ready"; drawPeople(); say("Opens PyCharm's own Commit window", "You choose the files and write the message."); break;
+    case "to-main": project = "ready"; drawPeople(); say("Opens PyCharm's own branch list", "You pick main there. This card follows."); break;
+    case "git-init": project = "nocommit"; goTo("none", "none"); drawPeople(); say("PyCharm started git here", "It asked you which folder first."); break;
     case "upload": S.pushing = true; break;
     case "push-cancel": S.pushing = false; break;
     case "push-ok": S.pushing = false; S.uploaded = true; say("Pushed main to origin", "PyCharm uploaded your code."); break;
@@ -2266,7 +2275,8 @@ const HUMANS = [
 ];
 let human = null;
 // what the person did on the provider's page: a switch of this prototype, outside the window
-let made = "ok";
+let made = "ok", project = "ready";
+const PROJECT = [["ready", "Is on main"], ["feature", "Is on another branch"], ["elsewhere", "Has main open in another folder"], ["nocommit", "Has no commit yet"], ["notgit", "Has no git yet"]];
 const MADE = [["ok", "All went well"], ["other", "Used another name"], ["full", "Left the README box on"], ["miss", "Didn't create it"]];
 // text only, never an attribute: the page's own names stay behind the words
 function asHuman(html) {
@@ -2277,17 +2287,17 @@ function drawPeople() {
   const h = HUMANS.find(x => x[0] === human);
   document.getElementById("people").innerHTML = `<h1>The first minute in Review Lens</h1><p>Seven people open the same project, <b>invoices</b>. Pick one, then use the <b>Review</b> panel in the window as they would.</p>
     <div class="row6">${HUMANS.map(([id, name, sub]) => `<button class="who6 ${id === human ? "on" : ""}" data-human="${id}"><b>${name}</b><small>${sub}</small></button>`).join("")}</div>
-    ${h ? `<div class="story"><span>${h[3]}</span><span style="display:flex;gap:8px;align-items:center;flex:none">${["none", "mac"].includes(human) ? `<label>If ${h[1]} creates a repository: <select id="made">${MADE.map(([v, w]) => `<option value="${v}" ${made === v ? "selected" : ""}>${w}</option>`).join("")}</select></label>` : ""}<button class="secondary" data-human="${h[0]}">Start again</button></span></div>` : ""}`;
+    ${h ? `<div class="story" style="flex-wrap:wrap"><span style="flex:1 1 300px">${h[3]}</span><span style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:none">${["none", "mac"].includes(human) ? `<label>If ${h[1]} creates a repository: <select id="made">${MADE.map(([v, w]) => `<option value="${v}" ${made === v ? "selected" : ""}>${w}</option>`).join("")}</select></label>` : ""}${human === "mac" ? `<label>The project: <select id="project">${PROJECT.map(([v, w]) => `<option value="${v}" ${project === v ? "selected" : ""}>${w}</option>`).join("")}</select></label>` : ""}<button class="secondary" data-human="${h[0]}">Start again</button></span></div>` : ""}`;
 }
 function beHuman(id) {
-  if (id !== human) made = "ok"; human = id; const h = HUMANS.find(x => x[0] === id);
+  if (id !== human) { made = "ok"; project = "ready"; } human = id; const h = HUMANS.find(x => x[0] === id);
   for (const m of [REMEMBERED, HOW, OUT, LEFT, SERVER_KIND, LISTED, SIGNED_AT]) for (const k in m) delete m[k];
   for (const [o, v] of [["opt-fork", "no"], ["opt-device", "ok"], ["opt-refused", ""], ["opt-file", ""]]) document.getElementById(o).value = v;
   for (const o of ["opt-first", "opt-wrongbrowser", "opt-ended", "opt-stuck"]) document.getElementById(o).checked = false;
   if (id === "two") SIGNED_AT.httpsNone = true;
-  goTo(h[4], h[5]); drawPeople(); render();
+  goTo(id === "mac" && project === "notgit" ? "notgit" : h[4], h[5]); drawPeople(); render();
 }
-document.getElementById("people").addEventListener("change", e => { if (e.target.id === "made") made = e.target.value; });
+document.getElementById("people").addEventListener("change", e => { if (e.target.id === "made") made = e.target.value; if (e.target.id === "project") { project = e.target.value; beHuman(human); } });
 document.getElementById("people").addEventListener("click", e => { const b = e.target.closest("[data-human]"); if (b) beHuman(b.dataset.human); });
 const pickOrigin = () => { S = resolve(blank()); S.tool = "review"; render(); renderTable(); };
 document.getElementById("opt-origin").addEventListener("change", pickOrigin);

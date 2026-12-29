@@ -29,6 +29,8 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
     override val checks: ChecksSource get() = this
     override val viewed: ViewedSync get() = this
 
+    override fun isEmpty() = api.isEmpty(repo.path, READ_TIMEOUT_MS)
+
     override fun headRef(number: Int) = "pull/$number/head"
 
     private val here = mapOf("owner" to repo.owner, "name" to repo.name)

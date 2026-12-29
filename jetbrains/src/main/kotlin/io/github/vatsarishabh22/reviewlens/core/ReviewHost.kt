@@ -26,6 +26,9 @@ interface ReviewHost {
     /** The open reviews, and who the host read them as. */
     fun openPullRequests(): OpenReviews
 
+    /** Whether nothing was ever uploaded to [repository]; false where the host can't say. */
+    fun isEmpty(): Boolean = false
+
     /** The refspec source that fetches review [number]'s head (`pull/7/head` on GitHub). */
     fun headRef(number: Int): String
 

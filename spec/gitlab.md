@@ -25,8 +25,8 @@ flowchart LR
 What git already knows comes first; the host is asked only when git can't say.
 
 1. Read the URL of the project's own remote (`origin` below; [Setting up a project](#setting-up-a-project) says which one when none has that name) and take its host, an SSH alias resolved to its `HostName` (as for GitHub). No remote, or remotes
-   on two hosts: [Setting up a project](#setting-up-a-project) asks. Not a Git repository: the panel says so, with no
-   button (a repository made now has nothing to review).
+   on two hosts: [Setting up a project](#setting-up-a-project) asks. Not a Git repository: the panel says so and
+   offers to start one there too.
 2. **Over SSH, the greeting names both the host's kind and the account git connects as** (whose key it is, not what it may do): `ssh -T git@<host or alias>`, the same key
    git connects with. GitHub answers `Hi <login>! You've successfully authenticated, but GitHub does not provide shell
    access.` (measured: an SSH alias and plain `github.com` greeted two different accounts, one per key); GitLab answers
@@ -141,12 +141,23 @@ and "Review a branch instead" shows or hides the branches under it. A reason for
   - A website no kind works with yet: "Request <website>", with "Back"; the project is not connected to it.
 - **Not on any website yet**: "Create on <host>" opens the host's own page for a new repository, as only that page asks
   everything the host supports. GitHub's takes `name` and `visibility` from the address (GitHub's docs); GitLab's form
-  reads no name there (its source, not tried signed in). The card says to leave the README box off, which GitLab ticks by
+  reads no name there (its source, not tried signed in), so its address only opens the blank form (`/projects/new#blank_project`). The card says to leave the README box off, which GitLab ticks by
   default (its source): a repository with a README refuses the first push, and a pull then ends in "refusing to merge
   unrelated histories" (measured on local repositories). Back in the panel, "I created it" lists your repositories again and offers the new one; none found names the
   account signed in here; one that has files already offers another. A name that exists is refused by the host's page.
-- **Connected and empty**: "Upload your code" opens the IDE's own Push on the project's main branch, as an empty GitLab
-  project takes its first branch as the default. git uses its own sign-in there: Review Lens's token never goes to git.
+  - It comes first when none of your repositories has the project's folder name, a click away otherwise. The new one is one the list hadn't before: an empty one before one with files, then the project's namesake before another.
+    An account with more than 100 repositories is told that none of the last 100 has the name.
+  - "Refresh" meanwhile changes nothing: the list as it was then is what "I created it" compares with, on the same website and account.
+  - Only on a website you picked by name: a company's server is reached by a repository's address, so its page is yours to open; the address's card says so.
+- **Connected and empty**: "Upload your code" opens the IDE's own Push. git uses its own sign-in there: Review Lens's token never goes to git.
+    So the IDE may ask for a sign-in there (its own "Add GitLab Account" window, seen), and the card says so.
+  - It stands in the list's place when there is no open review, no branch of `origin` was ever fetched or pushed here, and the host says the repository is empty (as above). So only such a list asks the host once more.
+  - The IDE is told to read git again first: it doesn't see at once a remote or a branch git changed outside it, and its window then has no place to push to (measured).
+  - An empty GitLab project takes its first branch as the default, and the IDE's Push takes the branch you are on (measured). So on any other than the main one the card asks to switch first ("Switch branch", the IDE's own list).
+    The main one is git's `init.defaultBranch`, then `main`, then `master`, whichever the project has; with none of them, the one you are on. One open in another folder (a git worktree) is uploaded from there, as git refuses to switch to it here: the card names that folder.
+  - With no commit yet there is nothing to push (the IDE's button stays off, measured): "Open Commit" opens the IDE's own.
+  - The card follows what you do in the IDE's windows: git is read again on this computer for a few minutes, never the network. "Refresh" does the same.
+- **No git yet**: a project in no git repository, and with none directly in it, gets "Start git here", the IDE's own action, then the page above.
 
 ## Signing in
 

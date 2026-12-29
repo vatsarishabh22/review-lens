@@ -5,17 +5,22 @@ import com.intellij.ide.util.PropertiesComponent
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.content.ContentFactory
+import com.intellij.util.concurrency.AppExecutorUtil
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.*
 import io.github.vatsarishabh22.reviewlens.services.*
 import java.awt.BorderLayout
 import java.awt.CardLayout
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import javax.swing.JPanel
 
 const val TOOL_WINDOW_ID = "Review"
@@ -46,7 +51,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         onBack = { login, code -> use(login, null) { read -> sayNotice(read); code() } }, signIn = signIn, onFailed = { t, w -> signInFailed(project, t, w) })
     /** The first open's question (spec/gitlab.md, Signing in, step 7), above the list and a pull request's page alike. */
     private val asks: SignInCard = SignInCard({ project.isDisposed }, { s, l, t -> signedIn(s, l, t, answers = l.equals(listing?.question?.takeUnless { it.beforeList }?.git?.login, ignoreCase = true)) }, ::answer, ::storedAs, heard = { s, l -> signInChanged(s, l, git) }, onFailed = { t, w -> signInFailed(project, t, w) }, onConnect = ::connectNew)
-    private val list = PrListView(::openDetail, ::loadList, listCard, project.name, ::reviewOn, ::serverRuns, Linking()) { says(null) }
+    private val list = PrListView(::openDetail, ::loadList, listCard, project.name, ::reviewOn, ::serverRuns, Linking(), ::openStep) { says(null) }
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
     /** A review that couldn't be opened: why, and Exit ([unopenedCard]). */
@@ -218,9 +223,45 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             }
         }
 
+        override fun lookFor(known: Set<String>, failed: () -> Unit, ended: (Created?) -> Unit) {
+            val finder = listing?.finder ?: return failed(); val folder = listing?.unlinked?.folder ?: return failed()
+            background(project, "Looking for your new repository", { finder.createdSince(known, folder) }, current = { listing?.finder === finder }, failed = failed, then = ended)
+        }
+
         override fun use(login: String) = use(login, null)
 
         override fun another(server: String) = signIn(server)?.let { { connectNew(server) } }
+    }
+
+    /** Opens the IDE's own [window], the step towards the first upload that the card named for [upload] (null: git itself); the list follows what you do there. */
+    private fun openStep(window: IdeWindow, upload: FirstUpload?) {
+        val git = git
+        background(project, "Opening the ${window.words} window", {
+            ideReadsGit(project)
+            git?.firstUpload()
+        }, current = { !service.isActive }) { now ->
+            if (now != upload) return@background listAgain() // another branch, or a commit, since: the card names the step again
+            if (git != null) follow(upload, end = null) { git.firstUpload() } else follow(false, end = true) { GitClient.isNear(project.basePath!!) }
+            openIdeWindow(project, window, this)
+        }
+    }
+
+    /** What reads git while you are in the IDE's window; one at a time. */
+    private var following: ScheduledFuture<*>? = null
+
+    /** Lists again each time [read], asked of git on this computer, has changed from [was], until it is [end]; it stops looking after five minutes, when Refresh is still there. */
+    private fun <T> follow(was: T, end: T, read: () -> T) {
+        following?.cancel(false)
+        val until = System.nanoTime() + TimeUnit.MINUTES.toNanos(5); var last = was
+        // ponytail: git is read every 2 s; the Git plugin's own change event would need a dependency on it
+        lateinit var mine: ScheduledFuture<*>
+        mine = AppExecutorUtil.getAppScheduledExecutorService().scheduleWithFixedDelay({
+            val now = runCatching(read).getOrDefault(last)
+            if (now == end || System.nanoTime() > until) mine.cancel(false)
+            if (now != last) ApplicationManager.getApplication().invokeLater({ if (following === mine && !service.isActive) listAgain() }, ModalityState.nonModal(), project.disposed)
+            last = now
+        }, 2, 2, TimeUnit.SECONDS)
+        following = mine
     }
 
     /** One of the setup page's answers, [doing] it off EDT with [take] (false: a review or a switch holds it, said as [what]), [then] the list it leads to. */
@@ -372,12 +413,14 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         // the line stays while the list is read again: the repository rarely changed, and a pick made meanwhile lists again
         list.loading(unit()); if (service.active == null) accountRow.show(null)
         // always current: the newest list is always the one to show, and every waiter must hear
-        background(project, "Listing ${unit().noun}s", {
-            val git = git ?: GitClient.forProject(project.basePath!!)
+        background<Triple<GitClient, Listing, Map<String, ReviewProgress>>?>(project, "Listing ${unit().noun}s", {
+            val git = git ?: project.basePath!!.let { base -> if (GitClient.isNear(base)) GitClient.forProject(base) else return@background null }
             val source = ReviewTargets(git)
             val listing = listed ?: source.list()
             Triple(git, listing, listing.targets.mapNotNull { t -> source.progress(t)?.let { t.target.key to it } }.toMap())
-        }, current = { true }, failed = { readBefore = false; readElsewhere = false; if (service.active == null) { askAgain(); says(null) }; list.failed(unit()); waiting.settle(false) }) { (git, listing, progress) ->
+        }, current = { true }, failed = { readBefore = false; readElsewhere = false; if (service.active == null) { askAgain(); says(null) }; list.failed(unit()); waiting.settle(false) }) { read ->
+            if (read == null) { readBefore = false; readElsewhere = false; if (service.active == null) says(null); list.failed(unit(), noGit = true); show(card); waiting.settle(false); return@background }
+            val (git, listing, progress) = read
             this.git = git
             if (readElsewhere) { readElsewhere = false; readBefore = false; waiting.settle(false); return@background } // those waiting hear, the new website's list first
             this.progress = progress
@@ -460,10 +503,10 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun show(card: String) {
         this.card = card
         (cards.layout as CardLayout).show(cards, card)
-        toolWindow.stripeTitle = if (connecting) "Connect a new account" else when (card) { LIST -> if (listing?.settingUp == true) "Review" else "${unit().heading}s"; DETAIL -> detail.heading; else -> "Review" }
+        toolWindow.stripeTitle = if (connecting) "Connect a new account" else when (card) { LIST -> if (listing?.settingUp == true || list.noGit) "Review" else "${unit().heading}s"; DETAIL -> detail.heading; else -> "Review" }
     }
 
-    override fun dispose() = Unit
+    override fun dispose() { following?.cancel(false) }
 
     companion object {
         /** A sign-in no card shows any more failed: a warning, as nothing was kept. */

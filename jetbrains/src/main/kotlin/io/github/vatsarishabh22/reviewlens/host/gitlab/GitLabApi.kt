@@ -9,6 +9,7 @@ import io.github.vatsarishabh22.reviewlens.core.TokenSource
 import io.github.vatsarishabh22.reviewlens.host.http.HostDialect
 import io.github.vatsarishabh22.reviewlens.host.http.HostHttp
 import java.net.URI
+import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 
@@ -73,6 +74,12 @@ class GitLabApi(
 
     /** A REST read, [path] under `/api/v4` (`projects/acme%2Fshop/repository/compare?…`). */
     fun get(path: String, timeoutMs: Int): JsonElement = transport.send(HttpRequest.newBuilder(URI("$root/api/v4/$path")).GET(), timeoutMs)
+
+    /** GitLab's answer about [project] (`acme/team/shop`). */
+    fun project(project: String, timeoutMs: Int): JsonObject = get("projects/${URLEncoder.encode(project, Charsets.UTF_8)}", timeoutMs).asJsonObject
+
+    /** Whether [project] has no commit. */
+    fun isEmpty(project: String, timeoutMs: Int): Boolean = project(project, timeoutMs).get("empty_repo")?.asBoolean == true
 }
 
 /** GitLab's headers and refusal words on the shared transport; an OAuth token and a personal one both go as Bearer (measured). */

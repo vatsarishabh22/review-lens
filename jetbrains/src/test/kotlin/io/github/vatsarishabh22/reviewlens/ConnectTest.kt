@@ -106,10 +106,99 @@ class ConnectTest {
         assertEquals(onLab.ssh, ssh(Destination("gitlab.com", "acme/team/invoices")))
     }
 
+    @Test
+    fun `each host's page for a new repository is its own, with what it takes filled in`() {
+        fun page(k: HostKind, server: String, name: String) = k.newRepository(server, name)
+        assertEquals(NewPage("https://github.com/new?name=my+app%26co&visibility=private", true), page(io.github.vatsarishabh22.reviewlens.host.github.GitHubKind, "github.com", "my app&co"))
+        assertEquals(NewPage("https://gitlab.com/projects/new#blank_project", false), page(io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind, "gitlab.com", "invoices"))
+        ReviewHosts.headFor(git, Destination("bitbucket.org", "acme/invoices"))
+        assertEquals("none known, none offered", null, ReviewHosts.forList(git).unlinked!!.new)
+    }
+
+    @Test
+    fun `empty is each host's own answer, never a call that failed`() {
+        val at = "/repos/acme/invoices/commits?per_page=1"
+        assertEquals(listOf(true, false), listOf(409 to """{"message":"Git Repository is empty."}""", 200 to "[{}]").map { github(at to it).isEmpty(onHub) })
+        assertEquals("broke", why { github(at to (403 to """{"message":"broke"}""")).isEmpty(onHub) })
+        val c = "projects/acme%2Fteam%2Finvoices"
+        assertEquals(listOf(true, false), listOf(lab.replace("false", "true"), lab).map { gitlab(c to (200 to it)).isEmpty(onLab) })
+        assertEquals("broke", why { gitlab(c to (403 to """{"message":"broke"}""")).isEmpty(onLab) })
+    }
+
+    @Test
+    fun `the new repository is one that wasn't there, the project's namesake before another`() {
+        fun new(vararg now: String) = object : RepositoryFinder by finder(null) {
+            override fun recent() = Repositories("zoe", now.map { RemoteRepository(it, null) }); override fun isEmpty(repository: RemoteRepository) = if ("shut" in repository.path) throw CliException("no answer") else "full" !in repository.path
+        }.createdSince(setOf("zoe/notes"), "invoices")?.let { "${it.repository.path} ${it.empty}" }
+        assertEquals(null, new("zoe/notes")); assertEquals(null, new())
+        assertEquals("another name", "zoe/billing true", new("zoe/billing", "zoe/notes"))
+        assertEquals("zoe/Invoices true", new("zoe/billing", "zoe/Invoices", "zoe/notes"))
+        assertEquals("a README in it", "zoe/full false", new("zoe/full", "zoe/notes"))
+        assertEquals("an empty one before the namesake with a README", "zoe/billing true", new("zoe/full", "acme/full/invoices", "zoe/billing", "zoe/notes"))
+        assertEquals("one that can't be asked hides none", "zoe/billing true", new("acme/shut", "zoe/billing")); assertEquals("no answer", why { new("acme/shut") })
+        assertEquals("the namesake of two with files", "acme/full/invoices false", new("zoe/full", "acme/full/invoices"))
+    }
+
+    @Test
+    fun `before a first upload there is a commit to make, or the main branch to go to`() {
+        assertEquals("nothing committed", FirstUpload(false, "main", "main"), git.firstUpload())
+        val tree = sh(dir, "hash-object", "-t", "tree", "-w", "/dev/null"); sh(dir, "update-ref", "refs/remotes/backup/main", sh(dir, "commit-tree", "-m", "x", tree))
+        assertEquals("what another remote has is no commit of yours", FirstUpload(false, "main", "main"), git.firstUpload("origin"))
+        sh(dir, "symbolic-ref", "HEAD", "refs/heads/work"); assertEquals("nor on a branch of any name", FirstUpload(false, "work", "work"), git.firstUpload())
+        commit(dir, "a"); assertEquals("the only branch is the main one", FirstUpload(true, "work", "work"), git.firstUpload())
+        sh(dir, "branch", "master"); assertEquals(FirstUpload(true, "work", "master"), git.firstUpload())
+        sh(dir, "branch", "main"); assertEquals(FirstUpload(true, "work", "main"), git.firstUpload())
+        sh(dir, "branch", "trunk"); sh(dir, "config", "init.defaultBranch", "trunk"); assertEquals("git's own setting first", FirstUpload(true, "work", "trunk"), git.firstUpload())
+        sh(dir, "checkout", "-q", "--detach"); assertEquals("on none", FirstUpload(true, null, "trunk"), git.firstUpload())
+        val other = top.resolve("other"); sh(dir, "worktree", "add", "-q", "$other", "trunk"); assertEquals("open in another folder", FirstUpload(true, null, "trunk", "$other"), git.firstUpload())
+        assertEquals("nothing of it from that folder", FirstUpload(true, "trunk", "trunk"), GitClient(other).firstUpload()); other.toFile().deleteRecursively(); assertEquals("a folder that is gone is nowhere to go", null, git.firstUpload()!!.mainAt); sh(dir, "worktree", "prune")
+        val odd = Files.createDirectory(top.resolve("odd")).also { sh(it, "init", "-q", "-b", "work"); commit(it, "a"); sh(it, "checkout", "-q", "--detach") }
+        assertEquals("one that is there, never a usual name that isn't", "work", GitClient(odd).firstUpload()!!.main)
+        sh(dir, "remote", "add", "origin", "https://gitlab.com/acme/invoices.git"); sh(dir, "update-ref", "refs/remotes/backup/main", "HEAD")
+        assertEquals("another remote's", FirstUpload(true, null, "trunk"), git.firstUpload("origin"))
+        sh(dir, "update-ref", "refs/remotes/origin/main", "HEAD"); assertEquals("uploaded", null, git.firstUpload("origin"))
+    }
+
+    @Test
+    fun `a folder is in a repository from any depth, and one that isn't says so`() {
+        val holds = Files.createDirectories(top.resolve("holds/api")).also { sh(it, "init", "-q") }.parent; assertEquals("one that holds repositories", true, GitClient.isNear("$holds"))
+        val deep = Files.createDirectories(dir.resolve("src/app")); val bare = Files.createDirectory(top.resolve("plain"))
+        assertEquals(listOf(true, true, false), listOf(dir, deep, bare).map { GitClient.isNear(it.toString()) })
+    }
+
+    @Test
+    fun `only an empty list of this project's own repository asks whether it is empty`() {
+        sh(dir, "remote", "add", "origin", "https://github.com/acme/invoices.git"); commit(dir, "a"); var asks = 0; var done = false
+        fun upload(at: String = "acme/invoices", open: List<PullRequest> = emptyList(), empty: () -> Boolean = { true }): FirstUpload? {
+            asks = 0; val none = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ReviewHost::class.java)) { _, _, _ -> null } as ReviewHost
+            val host = object : ReviewHost by none { override val name = "GitHub"; override val server = "github.com"; override val repository = at; override val refused = false
+                override fun openPullRequests() = OpenReviews(open, viewer = "zoe"); override fun isEmpty(): Boolean { asks++; return empty() } }
+            return ReviewTargets(git, { Pick(host) }, { _, _, _ -> }, { _, _, _ -> emptyList() }).list().also { done = it.uploaded }.upload
+        }
+        assertEquals(FirstUpload(true, "main", "main") to 1, upload() to asks)
+        assertEquals("case aside", 1, upload("Acme/Invoices").let { asks })
+        assertEquals("not empty", null to 1, upload { false } to asks)
+        assertEquals("no answer is no card", null to 1, upload { throw CliException("offline") } to asks); assertEquals("nor said to be done", false, done)
+        assertEquals("a fork's parent is not where a push goes", null to 0, upload("up/invoices") to asks)
+        assertEquals("a review is open", null to 0, upload(open = listOf(PullRequest(5, "t", "o", "h", "main", Person("tom", "Tom")))) to asks)
+        sh(dir, "update-ref", "refs/remotes/origin/main", "HEAD"); assertEquals("uploaded from here", null to 0, upload() to asks); assertEquals(true, done); upload("up/invoices"); assertEquals("another repository", false, done)
+    }
+
+    @Test
+    fun `a git that can't be read leaves the empty list, never a failed one nor a done upload`() {
+        sh(dir, "remote", "add", "origin", "https://github.com/acme/invoices.git"); commit(dir, "a"); sh(dir, "config", "branch.sort", "nosuch") // git lists no branch then
+        val none = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ReviewHost::class.java)) { _, _, _ -> null } as ReviewHost
+        val host = object : ReviewHost by none { override val name = "GitHub"; override val server = "github.com"; override val repository = "acme/invoices"; override val refused = false
+            override fun openPullRequests() = OpenReviews(emptyList(), viewer = "zoe"); override fun isEmpty() = true }
+        val l = ReviewTargets(git, { Pick(host) }, { _, _, _ -> }, { _, _, _ -> emptyList() }).list()
+        assertEquals("false null false", "${l.branchesOnly} ${l.upload} ${l.uploaded}")
+    }
+
     /** A finder whose repository holds [has], or is empty for null. */
     private fun finder(has: String?) = object : RepositoryFinder {
         override fun recent() = error("not asked"); override fun at(path: String) = error("not asked")
         override fun takes(repository: RemoteRepository, commits: List<String>) = has == null || has in commits
+        override fun isEmpty(repository: RemoteRepository) = has == null
     }
 
     @Test

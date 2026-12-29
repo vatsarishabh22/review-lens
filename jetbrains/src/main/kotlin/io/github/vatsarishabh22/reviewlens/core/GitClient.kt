@@ -1,5 +1,6 @@
 package io.github.vatsarishabh22.reviewlens.core
 
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.invariantSeparatorsPathString
 
@@ -75,6 +76,17 @@ class GitClient(val root: Path) {
     fun remoteBranches(): List<String> =
         // lstrip, not short: git shortens refs/remotes/origin/HEAD to a bare "origin", which slipped past the HEAD filter
         git("branch", "-r", "--format=%(refname:lstrip=2)").lines().filter { it.isNotBlank() && !it.endsWith("/HEAD") }
+
+    /** What stands before the first upload to [remote]; null once a branch of it was fetched or pushed here. */
+    fun firstUpload(remote: String = ownRemoteName()): FirstUpload? {
+        if (remoteBranches().any { it.startsWith("$remote/") }) return null
+        val on = runCatching { git("symbolic-ref", "--short", "-q", "HEAD") }.getOrNull()?.ifBlank { null }
+        // each branch with the folder it is open in, this one or another worktree
+        val all = git("for-each-ref", "--format=%(refname:lstrip=2)%09%(worktreepath)", "refs/heads").lines().filter { it.isNotBlank() }.associate { it.substringBefore('\t') to it.substringAfter('\t', "") }
+        val usual = listOfNotNull(runCatching { git("config", "init.defaultBranch") }.getOrNull(), "main", "master")
+        val main = usual.firstOrNull { it in all } ?: on ?: all.keys.firstOrNull() ?: usual.first()
+        return FirstUpload(main in all, on, main, all[main]?.takeIf { main != on && it.isNotEmpty() && Files.exists(Path.of(it)) })
+    }
 
     fun defaultBase(remote: String): String =
         // not --short: beside a local branch of the same name git answers `remotes/upstream/main`
@@ -204,5 +216,14 @@ class GitClient(val root: Path) {
          */
         fun forProject(basePath: String): GitClient =
             GitClient(Path.of(basePath).resolve(runCli(Path.of(basePath), "git", "rev-parse", "--show-cdup")).normalize())
+
+        /**
+         * Whether [basePath] is in a git repository or holds one, by its files alone: git answers the same exit code for one it only distrusts.
+         * ponytail: only the folders directly in it are looked at; the IDE's own roots if projects keep theirs deeper.
+         */
+        fun isNear(basePath: String): Boolean = Path.of(basePath).let { base ->
+            fun has(folder: Path) = Files.exists(folder.resolve(".git"))
+            generateSequence(base) { it.parent }.any(::has) || runCatching { Files.list(base).use { all -> all.anyMatch(::has) } }.getOrDefault(false)
+        }
     }
 }

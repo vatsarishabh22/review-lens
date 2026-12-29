@@ -70,6 +70,9 @@ class GitHubApi(
 
     /** A REST read, [path] under the API root (`repos/acme/shop/compare/a...b`). */
     fun get(path: String, timeoutMs: Int, headers: (HttpHeaders) -> Unit = {}): JsonElement = transport.send(HttpRequest.newBuilder(URI("$rest/$path")).GET(), timeoutMs, headers = headers)
+
+    /** Whether [repository] (`acme/shop`) has no commit: GitHub answers 409 then (measured). */
+    fun isEmpty(repository: String, timeoutMs: Int): Boolean = try { get("repos/$repository/commits?per_page=1", timeoutMs); false } catch (e: CliException) { if (e.status == 409) true else throw e }
 }
 
 /** GitHub's headers and refusal words on the shared transport. */

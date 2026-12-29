@@ -35,6 +35,9 @@ class SetupPage(private val project: String, private val card: SignInCard, priva
         val connecting get() = if (unlinked?.to == null || asksKind || runs?.other == true) 1 else if (signs || !known) 2 else 3
     }
     private var shown: Shown? = null
+    /** The repositories there were when the host's page for a new one was opened, and where and as whom: the list may be read again meanwhile. */
+    private var making: Set<String>? = null
+    private var madeFor: Pair<Destination?, String?>? = null
     /** The card's own margin above a list; a step has its own. */
     private val margin = card.border
 
@@ -117,7 +120,7 @@ class SetupPage(private val project: String, private val card: SignInCard, priva
             else -> Step(StepMark.DONE, "Who are you there?", *listOfNotNull<JComponent>(u.found?.let { styled(it.viewer to true) }, *at.others.map { o -> link("Use $o") { connects.use(o) } }.toTypedArray(), connects.another(u.to!!.server)?.let { link("Use another account", it) }).toTypedArray())
         }
         val which = if (now < 3) Step(StepMark.of(3, now = false), "Which repository is it?", later = true)
-            else Step(StepMark.of(3, now = true), "Which repository is it?", body { RepositoryCard(u, at.why, at.unit, connects) })
+            else Step(StepMark.of(3, now = true), "Which repository is it?", body { RepositoryCard(u, at.why, at.unit, connects, making.takeIf { madeFor == u.to to u.found?.viewer }, onMaking = { making = it; madeFor = u.to to u.found?.viewer }) })
         return arrayOf(where, who, which, Step(StepMark.of(4, now = false), "Start reviewing", styled("${if (now > 1) "${at.unit.heading}s" else "Reviews"} waiting for you show here." to false), last = true, later = true))
     }
 
