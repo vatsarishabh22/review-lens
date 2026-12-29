@@ -47,6 +47,10 @@ in its saved scope (x of N files viewed at their current version); a PR you only
 | Only pending drafts | Resume · *d* drafts | Resume review |
 | Only a summary or a comment being typed | Resume · 0 of N viewed | Resume review |
 
+An approval of yours the host no longer counts isn't said: the row is as if you had posted no verdict, but a push since
+stays news, and `verdict` stays saved: the list never writes it. GitLab says so ([gitlab.md](gitlab.md#the-flow)); GitHub
+isn't asked.
+
 "Review requested" shows beside any of these while your login is in `reviewRequests`. A moved head whose files the host
 doesn't mark changed (a rebase that changed none of them) is not news: GitHub keeps a file's Viewed through a rebase or an
 amend that leaves its content alone, and un-marks it (DISMISSED) once its content changes, even if a later push puts the

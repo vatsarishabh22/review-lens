@@ -1,6 +1,6 @@
 {
   "rule": "list-status",
-  "about": "A started PR's line and button in the PR list (spec/README.md, the list's table). `ticked` is any tick, of any version (it outranks drafts); `headMoved` is the PR's head past the one you last reviewed, news only to a review that read or posted something; `changedSince` (optional) is how many viewed files the host marks changed since, null until it answers; `sinceOffered` is whether \"Since your last review\" can be offered.",
+  "about": "A started PR's line and button in the PR list (spec/README.md, the list's table). `ticked` is any tick, of any version (it outranks drafts); `headMoved` is the PR's head past the one you last reviewed, news only to a review that read or posted something; `changedSince` (optional) is how many viewed files the host marks changed since, null until it answers; `sinceOffered` is whether \"Since your last review\" can be offered. `withdrawn` (optional) is an approval of yours the host no longer counts: it isn't said, but a push since stays news.",
   "cases": [
     {
       "name": "ticks only",
@@ -375,6 +375,60 @@
         "drafts": 0,
         "sinceOffered": true,
         "changedSince": null
+      },
+      "expect": {
+        "label": "🔄 New commits since your review",
+        "button": "Review new commits",
+        "done": false
+      }
+    },
+    {
+      "name": "an approval taken back, every file viewed",
+      "given": {
+        "viewed": 5,
+        "ticked": true,
+        "total": 5,
+        "verdict": "APPROVE",
+        "headMoved": false,
+        "drafts": 0,
+        "sinceOffered": false,
+        "withdrawn": true
+      },
+      "expect": {
+        "label": "✓ Reviewed · 5 of 5",
+        "button": "Review again",
+        "done": true
+      }
+    },
+    {
+      "name": "an approval taken back, not every file viewed",
+      "given": {
+        "viewed": 2,
+        "ticked": true,
+        "total": 5,
+        "verdict": "APPROVE",
+        "headMoved": false,
+        "drafts": 0,
+        "sinceOffered": false,
+        "withdrawn": true
+      },
+      "expect": {
+        "label": "Resume · 2 of 5 viewed",
+        "button": "Resume review",
+        "done": false
+      }
+    },
+    {
+      "name": "an approval taken back by a push: news still, with nothing ticked too",
+      "given": {
+        "viewed": 0,
+        "ticked": false,
+        "total": 5,
+        "verdict": "APPROVE",
+        "headMoved": true,
+        "drafts": 0,
+        "sinceOffered": true,
+        "withdrawn": true
       },
       "expect": {
         "label": "🔄 New commits since your review",

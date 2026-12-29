@@ -40,7 +40,7 @@ fun nextAfter(stacks: List<List<ListedTarget>>, progress: Map<String, ReviewProg
     // by key: origin's #7 and a fork parent's #7 are two PRs
     val stack = stacks.find { s -> s.any { it.target.key == finished } } ?: return null
     val rows = stack.filter { it.target.key != finished }.map { StackRow(it, progress[it.target.key], null) }
-    return nextInStack(rows.filter { r -> r.progress.let { it?.verdict == null || it.newCommits } })?.listed
+    return nextInStack(rows.filter { r -> r.progress.let { it?.stands == null || it.newCommits } })?.listed
 }
 
 /** "on #p" for a row whose parent isn't the row above it: the second of two PRs on one parent. */
@@ -163,7 +163,7 @@ private class RailRow(val row: StackRow, index: Int, size: Int, val next: Boolea
         val progress = row.progress
         when {
             progress == null -> if (row.listed.requested) meta += Pill("Review requested", ReviewColors.accentSoft, ReviewColors.accent)
-            row.done -> meta += mutedLabel(progress.verdict?.done ?: "reviewed")
+            row.done -> meta += mutedLabel(progress.stands?.done ?: "reviewed")
             else -> meta += Pill(progress.label, ReviewColors.review, ReviewColors.reviewFg)
         }
         row.listed.parent?.takeIf { it.moved }?.let { meta += JBLabel("${unit.ref(it.number)} changed under it").apply { foreground = ReviewColors.warn; font = JBFont.small() } }

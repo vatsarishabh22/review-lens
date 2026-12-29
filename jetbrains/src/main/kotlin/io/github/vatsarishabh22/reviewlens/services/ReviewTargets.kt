@@ -205,7 +205,8 @@ class ReviewTargets(
         val drafts = meta.drafts.orEmpty().count { !it.posted }
         if (meta.reviewed.isEmpty() && meta.verdict == null && drafts == 0 && meta.summary == null && meta.typing == null) return null
         val changes = runCatching { git.changes(meta.range) }.getOrNull() ?: return null
-        return ReviewProgress(meta.viewedNow(changes).size, changes.size, meta.verdict, meta.headMoved(listed.pr?.headSha), drafts, meta.reviewed.isNotEmpty())
+        return ReviewProgress(meta.viewedNow(changes).size, changes.size, meta.verdict, meta.headMoved(listed.pr?.headSha), drafts, meta.reviewed.isNotEmpty(),
+            withdrawn = meta.verdict == Verdict.APPROVE && listed.pr?.approved == false)
     }
 
     /** For a review whose head moved, how many of the files you viewed [host] says changed since; null when it can't say. Asks it over the network. */

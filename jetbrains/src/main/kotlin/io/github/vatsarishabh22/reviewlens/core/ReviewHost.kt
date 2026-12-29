@@ -169,6 +169,8 @@ data class PullRequest(
     val number: Int, val title: String, val head: String, val headSha: String, val base: String, val author: Person,
     val body: String = "", val additions: Int = 0, val deletions: Int = 0, val changedFiles: Int = 0, val updatedAt: String = "",
     val requested: Boolean = false, val commits: List<String>? = null, val fromFork: Boolean = false, val files: String? = null,
+    /** Whether the host counts an approval of the viewer's now; null when it doesn't say. */
+    val approved: Boolean? = null,
 )
 
 /**

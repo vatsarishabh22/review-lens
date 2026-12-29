@@ -211,13 +211,17 @@ fun allViewed(viewed: Int, total: Int) = total > 0 && viewed == total
 /**
  * A started review's line in the PR list (spec/README.md, the list's table; spec/cases/list-status.json). [ticked] is
  * any tick, of any version; [headMoved] is the PR's head past the one you last reviewed; [changedSince] is how many of
- * the files you viewed the host says changed since (null until it answers, or with no host to ask).
+ * the files you viewed the host says changed since (null until it answers, or with no host to ask); [withdrawn] is a
+ * [verdict] the host no longer counts (GitLab drops an approval when the author asks again).
  */
 data class ReviewProgress(
     val viewed: Int, val total: Int, val verdict: Verdict? = null, val headMoved: Boolean = false, val drafts: Int = 0,
-    val ticked: Boolean = viewed > 0, val changedSince: Int? = null,
+    val ticked: Boolean = viewed > 0, val changedSince: Int? = null, val withdrawn: Boolean = false,
 ) {
     private val allViewed get() = allViewed(viewed, total)
+
+    /** The verdict as the host has it now: what is said of it. */
+    val stands = verdict?.takeUnless { withdrawn }
 
     /** Whether the host is asked for [changedSince]: a moved head on a review with files viewed at the version last reviewed. */
     val asksHost get() = headMoved && viewed > 0
@@ -225,7 +229,7 @@ data class ReviewProgress(
     /** A push is news only to a review that read or posted something, and not once the host says no file you viewed changed (a rebase). */
     val newCommits get() = headMoved && (ticked || verdict != null) && !(ticked && changedSince == 0)
 
-    val done get() = !newCommits && (allViewed || verdict?.final == true)
+    val done get() = !newCommits && (allViewed || stands?.final == true)
 
     /** The detail view's button; "new commits" only when they can be offered on their own (a force-push can rewrite the commit you reviewed). */
     fun startLabel(sinceOffered: Boolean) = when {
@@ -237,8 +241,8 @@ data class ReviewProgress(
     /** The PR list's pill. */
     val label get() = when {
         newCommits -> changedSince?.takeIf { it > 0 }?.let { "🔄 ${files(it)} changed since your review" } ?: "🔄 New commits since your review"
-        allViewed -> "✓ Reviewed · ${verdict?.done ?: "$viewed of $total"}"
-        verdict != null -> "${if (done) "✓ " else ""}${verdict.done.replaceFirstChar(Char::uppercase)} · $viewed of $total viewed"
+        allViewed -> "✓ Reviewed · ${stands?.done ?: "$viewed of $total"}"
+        stands != null -> "${if (done) "✓ " else ""}${stands.done.replaceFirstChar(Char::uppercase)} · $viewed of $total viewed"
         !ticked && drafts > 0 -> "Resume · $drafts ${if (drafts == 1) "draft" else "drafts"}"
         else -> "Resume · $viewed of $total viewed"
     }

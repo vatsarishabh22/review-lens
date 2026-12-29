@@ -18,8 +18,8 @@ private const val OPEN = "project(fullPath:\$p){mergeRequests(state:opened,first
 internal const val MERGE_REQUESTS_QUERY = "query(\$p:ID!){currentUser{username} $OPEN title description webUrl updatedAt sourceBranch targetBranch diffHeadSha " +
     "sourceProjectId targetProjectId author{username name}}}}}"
 
-/** Each MR's reviewers with their state: which wait on the viewer (the MRs' own read names who is asking). */
-internal const val REVIEWERS_QUERY = "query(\$p:ID!){$OPEN reviewers{nodes{username mergeRequestInteraction{reviewState}}}}}}}"
+/** Each MR's reviewers with their state, and who approved it: which wait on the viewer, and whether their approval stands (the MRs' own read names who is asking). */
+internal const val REVIEWERS_QUERY = "query(\$p:ID!){$OPEN approvedBy{nodes{username}} reviewers{nodes{username mergeRequestInteraction{reviewState}}}}}}}"
 
 /** Each open MR's commits, newest first as GitLab gives them. ponytail: the last 100, as on GitHub; a parent further back is missed. */
 internal const val COMMIT_IDS_QUERY = "query(\$p:ID!){$OPEN commits(first:100){nodes{sha}}}}}}"
@@ -29,7 +29,7 @@ internal const val COUNTS_QUERY = "query(\$p:ID!){$OPEN diffStatsSummary{additio
 
 /**
  * The list reads' `data` as [PullRequest]s; [commits], [counts] or [reviewers] null when that read failed: no commits (never
- * "none", which reads as no parent), zero counts, nobody waiting. An MR with no head yet (`diffHeadSha` null while GitLab
+ * "none", which reads as no parent), zero counts, nobody waiting and no word of your approval. An MR with no head yet (`diffHeadSha` null while GitLab
  * computes its diff) takes its newest commit, and with neither it is left out: nothing to review or stack on yet.
  */
 fun parseMergeRequests(list: JsonObject, commits: JsonObject?, counts: JsonObject?, reviewers: JsonObject?): List<PullRequest> {
@@ -38,6 +38,7 @@ fun parseMergeRequests(list: JsonObject, commits: JsonObject?, counts: JsonObjec
         // still owed: added or asked again, or a draft of theirs exists (measured)
         mr.obj("reviewers")?.nodes().orEmpty().any { r -> r.str("username") == viewer && r.obj("mergeRequestInteraction")?.str("reviewState") in setOf("UNREVIEWED", "REVIEW_STARTED") }
     }
+    val approved = byIid(reviewers) { mr -> mr.obj("approvedBy")?.nodes()?.any { it.str("username") == viewer }?.takeIf { viewer != null } }
     val mrs = list.obj("project")?.obj("mergeRequests") ?: throw CliException("GitLab did not return this project")
     val ids = byIid(commits) { it.obj("commits")?.let { c -> c.nodes().mapNotNull { n -> n.str("sha") }.reversed() } }
     val sizes = byIid(counts) { it.obj("diffStatsSummary") }
@@ -52,7 +53,7 @@ fun parseMergeRequests(list: JsonObject, commits: JsonObject?, counts: JsonObjec
             size?.int("additions") ?: 0, size?.int("deletions") ?: 0, size?.int("fileCount") ?: 0, mr.str("updatedAt").orEmpty(),
             requested = waiting[iid] == true,
             commits = ids[iid], fromFork = mr.get("sourceProjectId") != mr.get("targetProjectId"),
-            files = attachments(mr.str("webUrl"), mr.str("targetProjectId")))
+            files = attachments(mr.str("webUrl"), mr.str("targetProjectId")), approved = approved[iid])
     }
 }
 

@@ -66,7 +66,7 @@ class SpecCasesTest(private val rule: String) {
                 tree(savedPicks(ScopeRange(g.str("from")!!, g.str("to")!!), g.str("label")!!, all).map { all[it].sha })
             },
             "list-status" to { g ->
-                val p = ReviewProgress(g["viewed"].asInt, g["total"].asInt, g.str("verdict")?.let(Verdict::valueOf), g["headMoved"].asBoolean, g["drafts"].asInt, g["ticked"].asBoolean, g["changedSince"]?.takeUnless { it.isJsonNull }?.asInt)
+                val p = ReviewProgress(g["viewed"].asInt, g["total"].asInt, g.str("verdict")?.let(Verdict::valueOf), g["headMoved"].asBoolean, g["drafts"].asInt, g["ticked"].asBoolean, g["changedSince"]?.takeUnless { it.isJsonNull }?.asInt, withdrawn = g["withdrawn"]?.asBoolean == true)
                 JsonObject().apply { addProperty("label", p.label); addProperty("button", p.startLabel(g["sinceOffered"].asBoolean)); addProperty("done", p.done) }
             },
             "stack-parent" to { g ->
@@ -132,7 +132,7 @@ class SpecCasesTest(private val rule: String) {
                 runCatching { gitlabList(data("list")!!, data("commits"), data("counts"), data("reviewers")) }.fold({ read ->
                     PRETTY.toJsonTree(linkedMapOf("viewer" to read.viewer, "reviews" to read.items.map { linkedMapOf("number" to it.number, "title" to it.title, "head" to it.head, "headSha" to it.headSha, "base" to it.base,
                         "author" to it.author.login, "name" to it.author.name, "requested" to it.requested, "commits" to it.commits,
-                        "additions" to it.additions, "deletions" to it.deletions, "changedFiles" to it.changedFiles, "fromFork" to it.fromFork) }))
+                        "additions" to it.additions, "deletions" to it.deletions, "changedFiles" to it.changedFiles, "fromFork" to it.fromFork) + it.approved?.let { yes -> mapOf("approved" to yes) }.orEmpty() }))
                 }, { JsonObject().apply { addProperty("refused", it.message) } })
             },
             "gitlab/comment-draft" to { g ->

@@ -221,6 +221,18 @@ class ReviewLifecycleTest {
     }
 
     @Test
+    fun `an approval the host no longer counts isn't said, and one it says nothing of is`() {
+        val head = setUp(); val git = GitClient(repo)
+        fun label(verdict: Verdict, approved: Boolean?): String {
+            saved(git, ReviewMeta(target, ScopeRange(git("rev-parse", "main"), head), "All commits (1)", verdict = verdict))
+            return ReviewTargets(git).progress(ListedTarget(target, "t", PullRequest(1, "t", "h", head, "main", Person("a", "a"), approved = approved)))!!.label
+        }
+        assertEquals(listOf("✓ Approved · 0 of 2 viewed", "✓ Approved · 0 of 2 viewed", "Resume · 0 of 2 viewed"), listOf(true, null, false).map { label(Verdict.APPROVE, it) })
+        assertEquals("only an approval is taken back so", "✓ Changes requested · 0 of 2 viewed", label(Verdict.REQUEST_CHANGES, false))
+        assertEquals("what you posted stays saved", Verdict.APPROVE, label(Verdict.APPROVE, false).let { ReviewMeta.load(git, target.key)!!.verdict })
+    }
+
+    @Test
     fun `a review that posted or drafted without a tick still shows, and one only opened does not`() {
         val head = setUp()
         val git = GitClient(repo)

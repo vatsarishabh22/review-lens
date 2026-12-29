@@ -45,6 +45,7 @@ class ListSectionsTest {
         assertEquals(1, nextAfter(listOf(stack), emptyMap(), "pr-3")?.pr?.number) // the lowest open, below the one finished
         val done = ReviewProgress(1, 1, Verdict.APPROVE)
         assertEquals(null, nextAfter(listOf(stack), stack.take(2).associate { it.target.key to done }, "pr-3")?.pr?.number)
+        assertEquals("an approval taken back is to be given again", 1, nextAfter(listOf(stack), mapOf(stack[0].target.key to ReviewProgress(1, 3, Verdict.APPROVE, withdrawn = true)), "pr-3")?.pr?.number)
         assertEquals(null, nextAfter(listOf(stack), emptyMap(), "pr-9")?.pr?.number) // a PR in no stack
         assertEquals("another repository's #1 is another PR", null, nextAfter(listOf(stack), emptyMap(), "pr-1-c1d2479c"))
         // a Commented one is never offered again, so two of them don't send you round; new commits make it news again
