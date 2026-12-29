@@ -66,7 +66,7 @@ class ConnectTest {
     fun `a pasted page's address finds its repository, and one the account can't see is said`() {
         val h = github("/user" to (200 to """{"login":"tom-b"}"""), "/repos/acme/invoices" to (200 to hub))
         assertEquals(listOf(onHub, onHub), listOf("acme/invoices", "acme/invoices/pull/7").map { h.at(it).all.single() })
-        assertEquals("tom-b can't see acme/other on github.com, or there is no such repository", why { h.at("acme/other") })
+        assertEquals("tom-b can't see acme/other on github.com, or there is no such repository", why { h.at("acme/other") }); assertEquals("so there is none of that name", null, h.namesake("acme", "other"))
         val l = gitlab("user" to (200 to """{"username":"tom-b"}"""), "projects/acme%2Fteam%2Finvoices" to (200 to lab))
         assertEquals(listOf(onLab, onLab), listOf("acme/team/invoices", "acme/team/invoices/-/merge_requests/7").map { l.at(it).all.single() })
         assertEquals("tom-b can't see acme/other on gitlab.com, or there is no such repository", why { l.at("acme/other") })
@@ -109,8 +109,9 @@ class ConnectTest {
     @Test
     fun `each host's page for a new repository is its own, with what it takes filled in`() {
         fun page(k: HostKind, server: String, name: String) = k.newRepository(server, name)
-        assertEquals(NewPage("https://github.com/new?name=my+app%26co&visibility=private", true), page(io.github.vatsarishabh22.reviewlens.host.github.GitHubKind, "github.com", "my app&co"))
-        assertEquals(NewPage("https://gitlab.com/projects/new#blank_project", false), page(io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind, "gitlab.com", "invoices"))
+        assertEquals(NewPage("https://github.com/new?name=my-app-co&visibility=private", "my-app-co"), page(io.github.vatsarishabh22.reviewlens.host.github.GitHubKind, "github.com", "my app&co"))
+        assertEquals(NewPage("https://gitlab.com/projects/new#blank_project", null), page(io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind, "gitlab.com", "invoices"))
+        assertEquals("called as its page has it, else as the folder", listOf("my-app", "my app"), listOf(NewPage("", "my-app"), null).map { Unlinked("my app", emptyList(), new = it).name })
         ReviewHosts.headFor(git, Destination("bitbucket.org", "acme/invoices"))
         assertEquals("none known, none offered", null, ReviewHosts.forList(git).unlinked!!.new)
     }
@@ -129,7 +130,7 @@ class ConnectTest {
     fun `the new repository is one that wasn't there, the project's namesake before another`() {
         fun new(vararg now: String) = object : RepositoryFinder by finder(null) {
             override fun recent() = Repositories("zoe", now.map { RemoteRepository(it, null) }); override fun isEmpty(repository: RemoteRepository) = if ("shut" in repository.path) throw CliException("no answer") else "full" !in repository.path
-        }.createdSince(setOf("zoe/notes"), "invoices")?.let { "${it.repository.path} ${it.empty}" }
+        }.created(Making(setOf("zoe/notes")), "invoices", viewer = null)?.let { "${it.repository.path} ${it.empty}" }
         assertEquals(null, new("zoe/notes")); assertEquals(null, new())
         assertEquals("another name", "zoe/billing true", new("zoe/billing", "zoe/notes"))
         assertEquals("zoe/Invoices true", new("zoe/billing", "zoe/Invoices", "zoe/notes"))
@@ -137,6 +138,45 @@ class ConnectTest {
         assertEquals("an empty one before the namesake with a README", "zoe/billing true", new("zoe/full", "acme/full/invoices", "zoe/billing", "zoe/notes"))
         assertEquals("one that can't be asked hides none", "zoe/billing true", new("acme/shut", "zoe/billing")); assertEquals("no answer", why { new("acme/shut") })
         assertEquals("the namesake of two with files", "acme/full/invoices false", new("zoe/full", "acme/full/invoices"))
+    }
+
+    @Test
+    fun `where the page fills the name in, the new repository is asked for by it before the list, which shows it late`() {
+        fun new(named: String?, vararg listed: String, known: String = "zoe/notes", refused: String = "", missing: Int? = 404): String {
+            val calls = mutableListOf<String>()
+            val f = object : RepositoryFinder by finder(null) {
+                override fun recent() = Repositories("zoe", listed.map { RemoteRepository(it, null) }).also { calls += "list" }
+                override fun at(path: String) = Repositories("zoe", listOf(RemoteRepository(named ?: throw CliException("can't see it", status = missing), null))).also { calls += path }
+                override fun isEmpty(repository: RemoteRepository) = repository.path !in setOf("zoe/Invoices", "zoe/full")
+            }
+            return f.created(Making(setOf(known), setOf(refused)), "invoices", "zoe")?.let { "${it.repository.path} ${it.empty} $calls" } ?: "none $calls"
+        }
+        assertEquals("the list isn't asked", "zoe/invoices true [zoe/invoices]", new("zoe/invoices"))
+        assertEquals("another name", "zoe/billing true [list]", new(null, "zoe/billing", "zoe/notes")); assertEquals("none [list]", new(null, "zoe/notes"))
+        assertEquals("no answer isn't none", "can't see it", why { new(null, "zoe/notes", missing = 500) })
+        assertEquals("renamed since: it answers to its old name", "none [zoe/invoices, list]", new("zoe/old", "zoe/notes"))
+        assertEquals("there before", "none [zoe/invoices, list]", new("zoe/invoices", "zoe/invoices", known = "zoe/invoices"))
+        assertEquals("a README in it, not listed yet", "zoe/Invoices false [zoe/invoices, list]", new("zoe/Invoices", "zoe/notes"))
+        assertEquals("refused, and nothing else", "none [zoe/invoices, list]", new("zoe/Invoices", "zoe/notes", refused = "zoe/Invoices"))
+        assertEquals("refused, and another with files", "zoe/full false [zoe/invoices, list]", new("zoe/Invoices", "zoe/full", refused = "zoe/Invoices"))
+        assertEquals("refused, made again empty", "zoe/invoices true [zoe/invoices]", new("zoe/invoices", refused = "zoe/invoices"))
+        assertEquals("a README in it, and an empty one", "zoe/billing true [zoe/invoices, list]", new("zoe/Invoices", "zoe/Invoices", "zoe/billing"))
+    }
+
+    @Test
+    fun `a namesake the list hasn't yet is among your repositories, asked for only where the page fills its name in`() {
+        val calls = mutableListOf<String>()
+        fun list(filled: Boolean, vararg listed: String): String {
+            calls.clear()
+            val f = object : RepositoryFinder by finder(null) {
+                override fun recent() = Repositories("zoe", listed.map { RemoteRepository(it, null) }); override fun at(path: String) = Repositories("zoe", listOf(RemoteRepository(path, null))).also { calls += path }
+            }
+            val u = Unlinked("my invoices", emptyList(), Destination("github.com"), new = NewPage("", "my-invoices".takeIf { filled }))
+            return "${ReviewTargets(git, { Pick(null, finder = f, unlinked = u, server = "github.com") }, { _, _, _ -> }, { _, _, _ -> emptyList() }).list().unlinked!!.found!!.all.map { it.path }} $calls"
+        }
+        assertEquals("[zoe/notes, zoe/my-invoices] [zoe/my-invoices]", list(true, "zoe/notes")); assertEquals("[zoe/notes] []", list(false, "zoe/notes"))
+        assertEquals("yours is listed", "[zoe/My-invoices] []", list(true, "zoe/My-invoices"))
+        assertEquals("a team's isn't yours", "[acme/my-invoices, zoe/my-invoices] [zoe/my-invoices]", list(true, "acme/my-invoices"))
     }
 
     @Test

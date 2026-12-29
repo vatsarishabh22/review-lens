@@ -129,7 +129,11 @@ class ReviewTargets(
             val found = picked.finder?.let { f -> runCatching {
                 val to = picked.unlinked?.to
                 // an SSH address you pasted is how you reach it, by an alias maybe: before the host's own
-                to?.path?.let(f::at)?.let { r -> r.copy(all = r.all.map { it.copy(ssh = to.ssh ?: it.ssh) }) } ?: f.recent()
+                to?.path?.let(f::at)?.let { r -> r.copy(all = r.all.map { it.copy(ssh = to.ssh ?: it.ssh) }) } ?: f.recent().let { r ->
+                    // one made a moment ago, or not among the last ones, isn't in the list: the host's page would then refuse its name
+                    val name = picked.unlinked?.new?.name?.takeIf { n -> r.all.none { it.path.equals("${r.viewer}/$n", ignoreCase = true) } }
+                    r.copy(all = r.all + listOfNotNull(name?.let { f.namesake(r.viewer, it) }))
+                }
             } }
             val failure = answer?.exceptionOrNull() as? CliException ?: found?.exceptionOrNull()?.let { it as? CliException ?: CliException("${picked.name}'s answer couldn't be read") }
             // the page names the account, so another one connected meanwhile changes nothing by itself

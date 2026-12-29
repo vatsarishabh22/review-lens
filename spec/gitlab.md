@@ -141,10 +141,12 @@ and "Review a branch instead" shows or hides the branches under it. A reason for
   - A website no kind works with yet: "Request <website>", with "Back"; the project is not connected to it.
 - **Not on any website yet**: "Create on <host>" opens the host's own page for a new repository, as only that page asks
   everything the host supports. GitHub's takes `name` and `visibility` from the address (GitHub's docs); GitLab's form
-  reads no name there (its source, not tried signed in), so its address only opens the blank form (`/projects/new#blank_project`). The card says to leave the README box off, which GitLab ticks by
-  default (its source): a repository with a README refuses the first push, and a pull then ends in "refusing to merge
-  unrelated histories" (measured on local repositories). Back in the panel, "I created it" lists your repositories again and offers the new one; none found names the
+  reads no name there (its source), so its address only opens the blank form (`/projects/new#blank_project`). The card says to leave the README box off, which GitLab ticks by
+  default (seen): a repository with a README refuses the first push, and a pull then ends in "refusing to merge
+  unrelated histories" (measured on local repositories). Back in the panel, "I created it" looks for the new one and offers it; none found says that it can take a minute to show and names the
   account signed in here; one that has files already offers another. A name that exists is refused by the host's page.
+  - Where the page fills the project's name in (GitHub, with `-` for what a name there can't have, a space say), the account's repository of that name is asked for directly: GitHub answers for a new one 3 to 4 s after it is made, and lists it after 23 to 60 s (measured on four). The list is
+    asked next, for one you gave another name or owner. That name is asked for before "Create on <host>" too, when the list has none of yours called that: one just made, or not among the last 100, is offered, not refused by the host's page. A 404 doesn't say that the name is free; no answer at all is said, never taken as none. One with files that you make another instead of isn't offered again until it is empty.
   - It comes first when none of your repositories has the project's folder name, a click away otherwise. The new one is one the list hadn't before: an empty one before one with files, then the project's namesake before another.
     An account with more than 100 repositories is told that none of the last 100 has the name.
   - "Refresh" meanwhile changes nothing: the list as it was then is what "I created it" compares with, on the same website and account.

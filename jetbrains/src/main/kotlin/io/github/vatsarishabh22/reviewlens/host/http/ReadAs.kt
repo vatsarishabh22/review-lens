@@ -15,7 +15,7 @@ internal fun readAs(server: String, whose: () -> String?, read: () -> List<Remot
 
 /** [readAs] for the one repository at [path], [read] null when the host answers it has none: it never says whether [whose] account can't see it. */
 internal fun readOne(server: String, path: String, whose: () -> String?, read: () -> RemoteRepository?): Repositories =
-    readAs(server, whose) { listOfNotNull(read()) }.also { if (it.all.isEmpty()) throw CliException("${it.viewer} can't see $path on $server, or there is no such repository") }
+    readAs(server, whose) { listOfNotNull(read()) }.also { if (it.all.isEmpty()) throw CliException("${it.viewer} can't see $path on $server, or there is no such repository", status = 404) }
 
 /** What [read] answers, null for the host's 404. */
 internal fun <T : Any> found(read: () -> T): T? = try { read() } catch (e: CliException) { if (e.status == 404) null else throw e }

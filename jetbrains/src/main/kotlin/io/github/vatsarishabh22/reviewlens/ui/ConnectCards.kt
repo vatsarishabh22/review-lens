@@ -36,8 +36,8 @@ interface Connects {
     fun paste(address: String, refused: (String) -> Unit)
     /** Connects the project to [repository]; [ended] hears whether it holds other code, or false when it failed, said in a balloon. Not called once connected. */
     fun connect(repository: RemoteRepository, ended: (otherCode: Boolean) -> Unit)
-    /** Looks for the repository you made on the host's page, none of the ones at [known]: [ended] hears it, null for none, or [failed] that it couldn't look, said in a balloon. */
-    fun lookFor(known: Set<String>, failed: () -> Unit, ended: (Created?) -> Unit)
+    /** Looks for the repository you are [making] on the host's page: [ended] hears it, null for none, or [failed] that it couldn't look, said in a balloon. */
+    fun lookFor(making: Making, failed: () -> Unit, ended: (Created?) -> Unit)
     /** Goes on as [login], another account held there. */
     fun use(login: String)
     /** Signs in as somebody else on [server]; null where Review Lens has no sign-in of its own. */
@@ -94,14 +94,14 @@ internal class WhereCard(private val at: Unlinked, private val connects: Connect
  * host's own page comes first ([browse]).
  */
 internal class RepositoryCard(private val at: Unlinked, private val why: String?, private val unit: ReviewUnit, private val connects: Connects,
-                              /** With the host's page opened for a new repository, the ones there before, whatever was listed since; [onMaking] keeps them, null once you turned away. */
-                              making: Set<String>? = null, private val onMaking: (Set<String>?) -> Unit = {}, private val browse: (String) -> Unit = { BrowserUtil.browse(it) }) : TurningCard() {
+                              /** With the host's page opened for a new repository, what was there before, whatever was listed since; [onMaking] keeps it, null once you turned away. */
+                              making: Making? = null, private val onMaking: (Making?) -> Unit = {}, private val browse: (String) -> Unit = { BrowserUtil.browse(it) }) : TurningCard() {
     private val to = at.to!!
-    private val all = at.found?.all.orEmpty().sortedByDescending { it.isNamed(at.folder) }
+    private val all = at.found?.all.orEmpty().sortedByDescending { it.isNamed(at.name) }
     /** The host's page for a new repository; none beside a pasted address, which names one that is there. */
     private val page = at.new?.takeIf { to.path == null }
-    private val named = all.any { it.isNamed(at.folder) }
-    private val known = making ?: all.map { it.path }.toSet()
+    private val named = all.any { it.isNamed(at.name) }
+    private var made = making ?: Making(all.map { it.path }.toSet())
 
     init { if (at.found == null) pasted(why) else if (page != null && making != null) await(page) else if (page != null && !named) create(page) else repositories() }
 
@@ -114,17 +114,17 @@ internal class RepositoryCard(private val at: Unlinked, private val why: String?
     private fun mineLink() = link("Choose one of my repositories", ::mine)
     private fun newLink() = page?.let { link("Create a new one") { create(it) } }
 
-    private fun repositories() { onMaking(null); choose(if (to.path == null) "Your repositories on ${at.host}" else "Is this the one?", all, all.firstOrNull { it.isNamed(at.folder) || to.path != null },
-        if (to.path == null) listOfNotNull(newLink(), pasteLink()) else listOf(mineLink())) { r -> "Same name as this project".takeIf { r.isNamed(at.folder) } } }
+    private fun repositories() { onMaking(null); choose(if (to.path == null) "Your repositories on ${at.host}" else "Is this the one?", all, all.firstOrNull { it.isNamed(at.name) || to.path != null },
+        if (to.path == null) listOfNotNull(newLink(), pasteLink()) else listOf(mineLink())) { r -> "Same name as this project".takeIf { r.isNamed(at.name) } } }
 
     /** "Create on <host>": what its page asks, and the one box to leave off. */
-    private fun create(page: NewPage) { onMaking(null); turn(card(title(if (named) "Create a new repository on ${at.host}" else "None of your ${if (all.size >= RepositoryFinder.MOST) "last ${all.size} " else ""}repositories on ${at.host} is called ${at.folder}"),
-        fine("${at.host} opens its own page in your browser, where you choose the name, who can see it and the rest.${if (page.filled) " The name and Private are already filled in." else ""}"), vgap(3),
+    private fun create(page: NewPage) { onMaking(null); turn(card(title(if (named) "Create a new repository on ${at.host}" else "None of your ${if (all.size >= RepositoryFinder.MOST) "last ${all.size} " else ""}repositories on ${at.host} is called ${at.name}"),
+        fine("${at.host} opens its own page in your browser, where you choose the name, who can see it and the rest.${if (page.name != null) " The name and Private are already filled in." else ""}"), vgap(3),
         wrappingText("Leave the README box off. You already have the files, and a README made there blocks your first upload.", JBFont.small()), vgap(5),
         SignInCard.buttons(*listOfNotNull(SignInCard.primary("Create on ${at.host}") { open(page) }, back(::mine).takeIf { named }).toTypedArray()),
         *(if (named) emptyArray() else arrayOf(vgap(3), SignInCard.buttons(mineLink(), pasteLink()))))) }
 
-    private fun open(page: NewPage) { browse(page.url); onMaking(known); await(page) }
+    private fun open(page: NewPage) { browse(page.url); onMaking(made); await(page) }
 
     private fun await(page: NewPage) = look(page, "Create the repository in your browser", "When ${at.host} shows your new repository, come back here.", "I created it", link("Open the page again") { browse(page.url) })
 
@@ -133,17 +133,17 @@ internal class RepositoryCard(private val at: Unlinked, private val why: String?
         val wait = waiting("Looking…")
         lateinit var buttons: List<JButton>
         fun busy(on: Boolean) { wait.isVisible = on; (buttons + links).forEach { it.isEnabled = !on }; revalidate(); repaint() }
-        val go = SignInCard.primary(again) { busy(true); connects.lookFor(known, failed = { busy(false) }) { found(page, it) } }
+        val go = SignInCard.primary(again) { busy(true); connects.lookFor(made, failed = { busy(false) }) { found(page, it) } }
         buttons = listOf(go, back { create(page) })
         turn(card(title(title), fine(why), vgap(5), SignInCard.buttons(*buttons.toTypedArray()), wait, vgap(3), SignInCard.buttons(*links)))
     }
 
     private fun found(page: NewPage, created: Created?) {
-        if (created == null) return look(page, "No new repository found", "You are signed in here as ${at.found!!.viewer}. Check that your browser uses the same account on ${at.host}.", "Look again", mineLink(), pasteLink())
+        if (created == null) return look(page, "No new repository found", "A new repository can take a minute to show here: look again, or paste its address. You are signed in here as ${at.found!!.viewer}. Check that your browser uses the same account on ${at.host}.", "Look again", mineLink(), pasteLink())
         val r = created.repository
         if (created.empty) return choose("Is this the one you created?", listOf(r), r, listOf(mineLink())) { "New and empty" }
         look(page, "${r.path} already has files in it", "It was probably created with a README. ${at.host} would refuse your upload, so this project isn't connected to it. Create another one with the README box off, or empty this one on ${at.host} and look again.",
-            "Look again", link("Create another one") { open(page) }, mineLink())
+            "Look again", link("Create another one") { made = made.copy(refused = made.refused + r.path); open(page) }, mineLink())
     }
 
     private fun waiting(text: String) = JBLabel(text, AnimatedIcon.Default(), JBLabel.LEFT).apply { font = JBFont.small(); foreground = ReviewColors.muted; isVisible = false }

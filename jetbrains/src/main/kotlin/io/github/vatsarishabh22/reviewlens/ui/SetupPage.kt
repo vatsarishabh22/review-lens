@@ -36,7 +36,7 @@ class SetupPage(private val project: String, private val card: SignInCard, priva
     }
     private var shown: Shown? = null
     /** The repositories there were when the host's page for a new one was opened, and where and as whom: the list may be read again meanwhile. */
-    private var making: Set<String>? = null
+    private var making: Making? = null
     private var madeFor: Pair<Destination?, String?>? = null
     /** The card's own margin above a list; a step has its own. */
     private val margin = card.border

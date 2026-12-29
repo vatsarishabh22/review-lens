@@ -8,7 +8,6 @@ import io.github.vatsarishabh22.reviewlens.host.signin.OwnAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.TokenAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.chooseAccount
 import io.github.vatsarishabh22.reviewlens.host.signin.ownOn
-import java.net.URLEncoder
 import java.net.http.HttpHeaders
 import java.nio.file.Files
 import java.nio.file.Path
@@ -42,7 +41,8 @@ object GitHubKind : HostKind {
     /** Every answer names the request, a 404 too (github.com, measured; an Enterprise server's `meta` from GitHub's docs). */
     override val sign = ServerSign("/api/v3/meta") { it.header("X-GitHub-Request-Id") != null }
 
-    override fun newRepository(server: String, name: String) = NewPage("https://$server/new?name=${URLEncoder.encode(name, Charsets.UTF_8)}&visibility=private", filled = true)
+    /** A name GitHub takes as it is: letters, digits, `.`, `_` and `-`. It would change any other itself, and which one it made then isn't known here. */
+    override fun newRepository(server: String, name: String) = name.replace(Regex("[^A-Za-z0-9._-]+"), "-").let { NewPage("https://$server/new?name=$it&visibility=private", it) }
 
     override val tokens = object : PersonalTokens {
         override fun on(server: String) = PastedToken(server, "ghp_…", SCOPE, "https://$server/settings/tokens/new?description=Review+Lens&scopes=$SCOPE", "https://$server/settings/tokens")

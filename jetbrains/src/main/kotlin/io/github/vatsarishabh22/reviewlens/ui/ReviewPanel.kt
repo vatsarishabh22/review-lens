@@ -223,9 +223,9 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             }
         }
 
-        override fun lookFor(known: Set<String>, failed: () -> Unit, ended: (Created?) -> Unit) {
-            val finder = listing?.finder ?: return failed(); val folder = listing?.unlinked?.folder ?: return failed()
-            background(project, "Looking for your new repository", { finder.createdSince(known, folder) }, current = { listing?.finder === finder }, failed = failed, then = ended)
+        override fun lookFor(making: Making, failed: () -> Unit, ended: (Created?) -> Unit) {
+            val finder = listing?.finder ?: return failed(); val at = listing?.unlinked ?: return failed()
+            background(project, "Looking for your new repository", { finder.created(making, at.name, at.found?.viewer?.takeIf { at.new?.name != null }) }, current = { listing?.finder === finder }, failed = failed, then = ended)
         }
 
         override fun use(login: String) = use(login, null)

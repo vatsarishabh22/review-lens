@@ -27,7 +27,7 @@ object GitLabKind : HostKind {
     override val sign = ServerSign("/api/v4/version") { a -> a.status in setOf(200, 401) && runCatching { JsonParser.parseString(a.body).asJsonObject }.getOrNull()?.let { it.has("message") || it.has("version") } == true }
 
     /** The blank form; its name can't be filled in from the address (GitLab's source). */
-    override fun newRepository(server: String, name: String) = NewPage("https://$server/projects/new#blank_project", filled = false)
+    override fun newRepository(server: String, name: String) = NewPage("https://$server/projects/new#blank_project", name = null)
 
     override val tokens = object : PersonalTokens {
         override fun on(server: String) = "https://$server/-/user_settings/personal_access_tokens".let { PastedToken(server, "glpat-…", signInApp.scope, "$it?name=Review+Lens&scopes=${signInApp.scope}", it) }

@@ -1633,19 +1633,19 @@ class LostRaceTest : BasePlatformTestCase() {
         sh("remote", "remove", "origin")
         val folder = repo.fileName.toString()
         var signedIn = false; var broken: CliException? = null; val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
-        var meanwhile: () -> Unit = {}; var viewer = "tom-b"; var stuck = false
+        var meanwhile: () -> Unit = {}; var viewer = "tom-b"; var stuck = false; var unlisted: String? = null
         fun repository(path: String) = RemoteRepository(path, null)
         var mine = listOf("tom-b/recipes", "acme/$folder", "tom-b/notes")
         val finder = object : RepositoryFinder {
             override fun recent(): Repositories { asked += "recent"; broken?.let { throw it }; return Repositories(viewer, mine.map(::repository)) }
-            override fun at(path: String): Repositories { asked += "at $path"; if (path != "team/app") throw CliException("Your account can't see $path"); return Repositories("tom-b", listOf(repository(path))) }
+            override fun at(path: String): Repositories { asked += "at $path"; if (path != "team/app" && path != unlisted) throw CliException("Your account can't see $path", status = 404); return Repositories("tom-b", listOf(repository(path))) }
             override fun takes(repository: RemoteRepository, commits: List<String>): Boolean { asked += "takes ${repository.path} ${commits.size}"; meanwhile.also { meanwhile = {} }(); return repository.path != "tom-b/notes" }
             override fun isEmpty(repository: RemoteRepository): Boolean { asked += "empty ${repository.path}"; return repository.path != "tom-b/full" }
         }
         fun on(site: String, called: String, u: ReviewUnit) = object : HostKind by kind {
             override val unit = u; override val name = called; override val badge = HostBadge(called.filter { it.isUpperCase() }, 0)
             override val signInApp = if (site == "gitlab.com") GitLabKind.signInApp else kind.signInApp
-            override fun newRepository(server: String, name: String) = if (site == "gitlab.com") GitLabKind.newRepository(server, name) else kind.newRepository(server, name)
+            override fun newRepository(server: String, name: String) = if (site == "gitlab.com") GitLabKind.newRepository(server, name).copy(name = name.takeIf { unlisted != null }) else kind.newRepository(server, name)
             override fun claims(server: String, on: Machine) = server == site
             override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick {
                 if (!signedIn) return Pick(null, signIn = server)
@@ -1738,12 +1738,17 @@ class LostRaceTest : BasePlatformTestCase() {
             override fun browse(url: String, browser: com.intellij.ide.browsers.WebBrowser?, project: com.intellij.openapi.project.Project?) { pages += url }
         }, testRootDisposable)
         click("Create a new one"); click("Create on GitLab"); assertEquals("[https://gitlab.com/projects/new#blank_project]", "$pages")
-        click("I created it"); shows("No new repository found"); assertTrue("${words()}", "You are signed in here as tom-b. Check that your browser uses the same account on GitLab." in words())
+        click("I created it"); shows("No new repository found"); assertTrue("${words()}", "A new repository can take a minute to show here: look again, or paste its address. You are signed in here as tom-b. Check that your browser uses the same account on GitLab." in words())
+        assertFalse("no name filled in, none asked for: $asked", "at tom-b/$folder" in asked)
         broken = CliException("Can't reach gitlab.com"); click("Look again"); assertTrue(waitUntil { notes.any { it.title == "Looking for your new repository failed" } }); pump(200); broken = null
         mine = listOf("tom-b/full"); click("Look again"); shows("tom-b/full already has files in it")
         click("Create another one"); assertEquals(2, pages.size); mine = listOf("tom-b/full", "tom-b/billing"); relist(); shows("Create the repository in your browser"); click("I created it"); shows("Is this the one you created?")
         assertTrue("${words()}", words().containsAll(listOf("(x)", "tom-b/billing", "New and empty", "[Connect]")) && "tom-b/full" !in words())
-        click("Choose one of my repositories"); mine = listOf("acme/$folder"); relist(); shows("acme/$folder")
+        // where the page fills the name in, one the list hasn't yet is found by it, on the way back and in the list
+        unlisted = "none"; mine = listOf("tom-b/full"); relist(); click("I created it"); shows("No new repository found") // the one refused above isn't the new one, after a Refresh too
+        unlisted = "tom-b/$folder"; click("Look again"); shows("Is this the one you created?"); assertTrue("${words()}", "tom-b/$folder" in words())
+        click("Choose one of my repositories"); relist(); shows("Your repositories on GitLab"); assertTrue("${words()}", words().containsAll(listOf("(x)", "tom-b/$folder", "Same name as this project"))); unlisted = null
+        mine = listOf("acme/$folder"); relist(); shows("acme/$folder")
 
         asked.clear(); click("Connect"); assertTrue("${line(panel)} ${words()}", waitUntil { line(panel) == "Repository: acme/$folder on GitLab" }); pump(300)
         assertEquals("[takes acme/$folder 1] origin\thttps://gitlab.com/acme/$folder.git (fetch)", "$asked ${git.remoteUrls().lines().first()}")
@@ -1758,14 +1763,14 @@ class LostRaceTest : BasePlatformTestCase() {
             override fun connect(repository: RemoteRepository, ended: (Boolean) -> Unit) { calls += repository.path; endedNow = ended }
             override fun another(server: String) = null
             override fun use(login: String) = Unit
-            override fun lookFor(known: Set<String>, failed: () -> Unit, ended: (Created?) -> Unit) { calls += "look ${known.sorted()}"; notLooked = failed; lookedFor = ended }
+            override fun lookFor(making: Making, failed: () -> Unit, ended: (Created?) -> Unit) { calls += "look ${making.known.sorted()}"; notLooked = failed; lookedFor = ended }
         })
         fun go() = shown(card).filterIsInstance<javax.swing.JButton>().single { it.text == "Connect" }
         fun waits() = shown(card).any { it is javax.swing.JLabel && it.text == "Connecting…" }
         fun link() = shown(card).any { it is javax.swing.AbstractButton && it.text == "Paste an address" } // the platform hides a link that is off
         assertTrue(link()); go().doClick(); go().doClick(); assertEquals("[team/app] true false false", "$calls ${waits()} ${go().isEnabled} ${link()}")
         endedNow(false); assertEquals("false true true", "${waits()} ${go().isEnabled} ${link()}")
-        val many = io.github.vatsarishabh22.reviewlens.ui.RepositoryCard(Unlinked("app", emptyList(), Destination("gitlab.com"), "GitLab", null, Repositories("tom-b", (1..100).map { repository("team/r$it") }), NewPage("", false)), null, ReviewUnit.MR, noConnects())
+        val many = io.github.vatsarishabh22.reviewlens.ui.RepositoryCard(Unlinked("app", emptyList(), Destination("gitlab.com"), "GitLab", null, Repositories("tom-b", (1..100).map { repository("team/r$it") }), NewPage("", null)), null, ReviewUnit.MR, noConnects())
         assertTrue("only the last ones are known", shown(many).any { it is javax.swing.text.JTextComponent && it.text == "None of your last 100 repositories on GitLab is called app" })
     }
 

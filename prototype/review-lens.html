@@ -1222,7 +1222,7 @@ function makeCard(step, at, onlyMac) {
     ${onlyMac ? `<span class="links">${LINKS.mine}${LINKS.address}</span>` : ""}`);
   if (step === "wait") return card(`<b>Create the repository in your browser</b><span class="fineprint">When ${at} shows your new repository, come back here.</span>
     <div class="btns"><button class="primary" data-act="make-look">I created it</button>${again}</div><span class="links"><button class="link" data-act="make-open">Open the page again</button></span>`);
-  if (step === "miss") return card(`<b>No new repository found</b><span class="fineprint">You are signed in here as <b style="color:var(--fg)">${me()}</b>. Check that your browser uses the same account on ${at}.</span>
+  if (step === "miss") return card(`<b>No new repository found</b><span class="fineprint">A new repository can take a minute to show here: look again, or paste its address. You are signed in here as <b style="color:var(--fg)">${me()}</b>. Check that your browser uses the same account on ${at}.</span>
     <div class="btns"><button class="primary" data-act="make-look">Look again</button>${again}</div><span class="links">${LINKS.mine}${LINKS.address}</span>`);
   if (step === "else") return card(`<b>${S.repoPick} holds other code</b><span class="fineprint">It shares no history with this project, so its ${S.gl ? "merge" : "pull"} requests don't belong here. Nothing was changed.</span>
     <div class="btns"><button class="primary" data-act="repo-mine">Choose another</button></div><span class="links">${LINKS.make}</span>`);
