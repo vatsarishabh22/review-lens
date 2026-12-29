@@ -477,9 +477,9 @@ the sign-in card. The facts below were measured through `glab api`; the ones abo
 | Head ref | `pull/<n>/head` | `refs/merge-requests/<iid>/head` |
 | "Viewed" ticks | Synced with GitHub | **Local only.** GitLab keeps its "Viewed" checkboxes in the browser and has no API for them; the review's `mr-` key says so, whichever host origin names now |
 | "*k* files changed since your review" | GitHub's DISMISSED Viewed state | Your ticked files' blobs against the MR head's, read from GitLab (below) |
-| One review | Pending review, then submit | Draft notes, then publish all |
+| One review | Pending review, then submit | Draft notes, then one note that publishes them all |
 | Approve | Review event `APPROVE` | Separate approve call |
-| Request changes | Review event `REQUEST_CHANGES` | `reviewer_state` on publish |
+| Request changes | Review event `REQUEST_CHANGES` | `/submit_review requested_changes`, the note's first line |
 | Undo a failed post | Delete the pending review | Delete the drafts, unapprove |
 | A comment on several lines | `startLine` + `line` | `line_range`, anchored at its last line |
 | Suggest a change | ` ```suggestion ` replaces the comment's lines | ` ```suggestion:-<n>+0 `: a plain block replaces only the last line (measured) |
@@ -539,62 +539,85 @@ approvals, so Review Lens builds the review from REST steps it can undo.
 
 **Before posting**
 
-1. Re-read the discussions, as in the README, so a resolved or deleted thread is reported first.
+1. Re-read the discussions, as in the README, so a resolved or deleted thread is reported first, and once more as it
+   posts when there are replies: a reply opens a resolved thread again unless its draft says otherwise (step 2 below).
 2. Read your existing drafts: `projects/<p>/merge_requests/<iid>/draft_notes`. Publishing posts **every** draft you
    have on the MR, including ones written in GitLab's web page. If there are any, the Finish popup says
-   `You have 2 unpublished comments from GitLab. They'll be posted too.` before Submit (the slot's `started`).
+   so before Submit, in the words GitHub's pending review gets (the slot's `started`).
 3. Read the diff versions: `projects/<p>/merge_requests/<iid>/versions`. A new comment can be placed only on a version
-   whose `head_commit_sha` is `range.to`. When none matches (a scope on older commits), the comments wait for their
-   scope: Submit says why (the slot's `held`), replies alone still post.
+   whose `head_commit_sha` is `range.to`: the last commit of a push. When none matches (a scope ending inside a push), the
+   comments wait for their scope: Submit says why (the slot's `held`), replies alone still post.
 4. Read the newest note id on the MR (`…/notes?sort=desc&order_by=created_at&per_page=1`), kept for a Finish that
    can't tell what posted (below).
 
 **Where a comment goes.** From the matching version: `base_sha`, `start_sha`, `head_sha`. A line the diff adds has
 `new_line` only. A line the diff doesn't change needs `old_line` too, its number in the version's `base_sha` file,
-worked out from `git diff <base_sha> <range.to> -- <path>`. Without `old_line`, GitLab takes the draft and then
-publishing **skips it without a word**: it stays a draft, and the review posts by halves (measured). A draft on several
-lines sits on its last line, with `line_range.start` and `.end`, each with `old_line`/`new_line` as above, `type` `new`
-for an added line or null, and `line_code` `<sha1 of the path>_<old>_<new>`. A ` ```suggestion ` block in such a comment
-is written `suggestion:-<line - startLine>+0`.
+worked out from `git diff -M30% <base_sha> <range.to>`, whole, so a renamed file is one file: `old_path` is its name
+at `base_sha`. 30% alike is GitLab's own rule (its source, 18.5 and 19; git's is 50%), and the rest of the diff is by
+git's defaults whatever the user's config says, as GitLab's is. A wrong old name is worse than a refusal: the draft
+gets a `line_code`, publishing answers **500**, posts that comment all the same and leaves its draft, each time again
+(measured). Without `old_line`, GitLab takes the draft and then publishing **skips it without a word**: it stays a
+draft, and the review posts by halves (measured). A draft on several lines sits on its last line, with
+`line_range.start` and `.end`, each with `old_line`/`new_line` as above, `type` `new` for an added line or null, and
+`line_code` `<sha1 of the path>_<old>_<new>` (`<old>` 0 in a new file); one across two blocks of the diff is placed
+too (measured). A plain ` ```suggestion ` block in such a comment is written `suggestion:-<line - startLine>+0`.
+GitLab cuts one over 100 lines above to 100 (`-149` replaced lines 50 to 150, measured), which would leave the first
+ones in twice, so such a review is refused before anything is sent (`held`).
 
 **A draft GitLab won't place is refused before anything posts.** Each new comment's create answer carries `line_code`
-(a reply or a draft without a position answers null and posts fine, so only new comments are checked). It was null
-for exactly the comments publishing then skipped: 8 position shapes measured, 3 skipped (an unchanged line
-without `old_line`, twice, and a `head_sha` that is no version's head) and 5 placed (an added line, an unchanged line
-with `old_line`, an older version, a line outside the diff, a removed line). A null `line_code` on a new comment stops the
-Finish: the drafts this attempt made are deleted, nothing is published, and the reason says which comment GitLab
-couldn't place.
+(a reply or a draft without a position answers null and posts fine, so only new comments are checked). It was null for
+exactly the comments publishing then skipped: 8 position shapes measured, 3 skipped (an unchanged line without
+`old_line`, twice, and a `head_sha` that is no version's head) and 5 placed (an added line, an unchanged line with
+`old_line`, an older version, a line outside the diff, a removed line). Once it was null and the comment posted all
+the same (an unchanged line of a renamed file sent with its new name as `old_path`), so null means "not surely".
+GitLab itself miscounts below a removed line that reads `-- a…` or `-- b…` (it takes `--- a…` in the diff for a file's
+header): an unchanged line there is null with its right `old_line` (measured on SQL). A null `line_code` on a new
+comment stops the Finish: the drafts this attempt made are deleted, nothing is published, and the reason says which
+comment GitLab couldn't place, to be written on another line or deleted.
 
 **Posting, in order**
 
 | # | Call | Payload |
 |---|---|---|
 | 1 | One draft per new comment | `POST projects/<p>/merge_requests/<iid>/draft_notes` `{note, position: {position_type: "text", base_sha, start_sha, head_sha, old_path, new_path, new_line, old_line?, line_range?}}` |
-| 2 | One draft per reply | Same endpoint, `{note, in_reply_to_discussion_id}` (the discussion id without its `gid://` prefix) |
-| 3 | Approve, only for the Approve verdict, and only when `…/approvals` doesn't already say `user_has_approved` (approving twice answers a bare **401**, measured) | `POST …/approve` `{sha: <range.to>}`. GitLab approves only the MR's latest push: any other `sha` answers **409** ("SHA does not match HEAD of source branch"), an older commit every time (measured). So Approve is greyed, with that reason, for a scope ending before the latest push (the slot's `denied`), and a push since loading answers 409 with nothing posted |
-| 4 | Publish everything, with the summary | `POST …/draft_notes/bulk_publish` `{note: <summary>, reviewer_state}`. The summary lands as a plain comment (4 of 4 not resolvable), as GitLab's own "Submit review" sends it; a draft without a position would land as a resolvable thread, which can block merging on a project that requires every thread resolved |
+| 2 | One draft per thread you reply to, your replies to it joined: GitLab keeps one draft of yours a thread and answers a second 400 (measured), so one you began on GitLab's page there holds the Finish (`held`) | Same endpoint, `{note, in_reply_to_discussion_id}` (the discussion id without its `gid://` prefix), with `resolve_discussion: true` when the thread is resolved now: without it the reply opens the thread again, with it the thread stays resolved (measured). Only from someone who may resolve it (`resolveNote`): GitLab refuses it from anyone else (its source), whose reply opens the thread again |
+| 3 | Approve, only for the Approve verdict, and only when `…/approvals` doesn't already say `user_has_approved` (approving twice answers a bare **401**, measured) | `POST …/approve` `{sha: <range.to>}`. GitLab approves only the MR's latest push: any other `sha` answers **409** ("SHA does not match HEAD of source branch"), an older commit every time (measured). So Approve is greyed, with that reason, for a scope ending before the latest push (the slot's `denied`), and a push since loading answers 409 with nothing posted. A refused approval is a 401 as a refused token is, so one read (`GET user`) tells them apart: when it answers, you are still signed in |
+| 4 | Publish everything, with the summary | One note, `POST …/notes` `{body}`: `/submit_review reviewed` or `/submit_review requested_changes` on its first line, an empty line, then the summary. GitLab runs the first line and posts the rest as a plain comment, with every draft. On gitlab.com and 18.5.7 alike (`bulk_publish` takes a summary and a state from 19.2 only) |
 
-| Verdict | Approve call | `reviewer_state` |
+| Verdict | Approve call | The note's word |
 |---|---|---|
 | Comment | No | `reviewed` (GitLab adds "left review comments") |
-| Approve | Yes | `reviewed` (your state stays `APPROVED`, measured) |
+| Approve | Yes | `reviewed` (your state stays `APPROVED`, measured). Not `approve`: it approves whatever was pushed last, with no `sha` to stop it |
 | Request changes | No | `requested_changes` (GitLab adds "requested changes") |
 
-An Approve with no summary and no comments is step 3 alone. A summary with no comments is step 4 with no drafts: it
-posts and sets the state (measured). Publishing with no drafts and no summary posts nothing (measured), so a Comment
-with neither is refused before Submit, as on GitHub. GitLab's docs: a reviewer who can't request changes gets
-`reviewed` instead.
+An Approve with no summary, no comments and no drafts of yours on GitLab is step 3 alone. A summary with no comments is
+step 4 with no drafts: it posts and sets the state (measured). A Comment or Request changes with nothing in it is refused
+before Submit, as on GitHub. GitLab's docs: a reviewer who can't request changes gets `reviewed` instead; someone who
+isn't a reviewer of the MR gets GitLab's "requested changes" note and no state (measured).
+
+**What the note's answer says.** A summary line that starts with `/` is a GitLab command too and runs (`/title T1` renamed
+the MR), as it does in a comment and on GitLab's own page. A command GitLab doesn't know is **posted as text**, and the
+drafts are not published (measured): the answer's `body` still starts with `/submit_review`. That note is deleted and
+the attempt failed. A command that can't run in the summary
+(`/assign` of nobody) stops nothing (4 of 4). After an answer without the command, your drafts are read once: one of this
+attempt's still there wasn't posted, though the rest was, so that, and a read that fails, is "can't tell" (below), never
+an undo.
 
 **If a step fails**, nothing is left behind:
 
 - Steps 1–2: delete the drafts this attempt created (`DELETE …/draft_notes/<id>`).
 - Step 3: same, then say GitLab refused the approval, with its status (the only refusal seen, a repeat approve, was a
   bare 401 with no reason text).
-- Step 4: unapprove if step 3 ran (`POST …/unapprove`), then delete the drafts.
+- Step 4: delete the drafts, then unapprove if step 3 ran (`POST …/unapprove`). An approval you gave before stays.
 
-A refused call never lands, so its undo is safe. As in the README, nothing is marked sent and the review stays open. After step 4, drafts get `posted: true` and
-`verdict` is stored in the same three words as on GitHub (`COMMENT`, `APPROVE`, `REQUEST_CHANGES`), so the list's
-"✓ Reviewed · approved" works unchanged.
+An undo that fails too leaves drafts on GitLab that the next Finish would post again: that is "can't tell".
+
+One thing the undo can't bring back: a reviewer's state turns `REVIEW_STARTED` with their first draft and `UNREVIEWED` once
+their last is deleted, so a "requested changes" from before is gone until the next Finish (measured).
+
+A refused call never lands, so its undo is safe. As in the README, nothing is marked sent and the review stays open.
+After step 4, drafts get `posted: true` and `verdict` is stored in the same three words as on GitHub (`COMMENT`,
+`APPROVE`, `REQUEST_CHANGES`), so the list's "✓ Reviewed · approved" works unchanged.
 
 **A step stopped unanswered** (rule 7). A delete is no undo here: 30 drafts deleted while a publish ran all answered
 204 and all 30 posted anyway (measured). So after a stopped call Review Lens never deletes; it proves what posted from
@@ -602,8 +625,9 @@ what GitLab holds.
 
 | Stopped at | Then |
 |---|---|
-| A create or the publish (1–2, 4) | Can't tell: a stopped create still lands, with no id (7 of 7, each seen on the next read), and nothing is sent after it; a stopped publish landed whole every time (30 of 30 at each of 3 stops), and once its drafts were gone their notes were visible (0 of 10 gone without one) |
-| Approve (3) | Its drafts were never published, so they are deleted; then unapprove (404 when it didn't land, measured); the attempt failed. An approve landing after the unapprove leaves the MR approved, the verdict you chose, and the next Finish skips step 3 |
+| The publish (4), with drafts sent | One read of your drafts: none of this attempt's left = it landed, whole (11 calls cut at 0 to 0.6 s: 6 landed whole, 5 never arrived, none in part). Any left, or no answer: can't tell |
+| A create (1–2), or a publish with only a summary | Can't tell: a stopped create still lands, with no id (7 of 7, each seen on the next read), and nothing is sent after it; a stopped publish landed whole every time (30 of 30 at each of 3 stops), and once its drafts were gone their notes were visible (0 of 10 gone without one) |
+| Approve (3) | Its drafts were never published, so they are deleted; then unapprove (404 when it didn't land, measured, and as good); the attempt failed. An approve landing after the unapprove leaves the MR approved, the verdict you chose, and the next Finish skips step 3 |
 
 **Can't tell** keeps every draft on GitLab and sets `uncertain`: the newest note id this Finish read before posting,
 and the drafts it sent. GitLab keeps no link from a note back to its draft (none of a published note's fields names
@@ -641,22 +665,23 @@ GitLab's docs say the author can't approve by default; that refusal comes at ste
 | `<key>.json` `unsent` | Always empty for `mr-` keys |
 | `drafts[].replyTo` | A GitLab discussion's global id for `mr-` keys |
 | `<key>.json` `uncertain` | New, for both hosts (issue #19): a Finish that couldn't tell what reached the host. GitHub: the pending review's id. GitLab: the newest note id read before posting and the drafts sent. While set, the next Finish greys Submit with the reason (settle it on the host first). It clears once the host's read shows it settled, and settles the drafts as it does: GitHub, the review submitted holding what was sent → `posted: true`, the review gone → they stay drafts (one read of the review by its id, as Finish already does); GitLab, no draft of yours left on the MR, then each sent draft as above |
-| Fixtures | `mr-5.json`, a GitLab review (its key, `!` label and ticks); the Finish piece adds a reply and a verdict |
-| Cases | `cases/gitlab/`: the list answer (`list-answer.json`), a refusal's words (`refusal.json`), checks, a draft's create answer (`line_code` null refused), the suggestion header. Run only by a GitLab client, as `cases/github/` is |
+| Fixtures | `mr-5.json`, a GitLab review (its key, `!` label and ticks); with a reply and a verdict |
+| Cases | `cases/gitlab/`: the list answer (`list-answer.json`), a refusal's words (`refusal.json`), checks, a new comment's draft (`comment-draft.json`: its position, its suggestions' reach). Run only by a GitLab client, as `cases/github/` is |
 
 ## Open questions
 
 - **A second account.** Approving an MR you didn't open.
-- **Older self-managed GitLab.** Publishing with `note` and `reviewer_state` came in GitLab 19.2 (!237813). Below it,
-  the summary posts as its own note and Request changes is hidden. Drafts open resolvable threads only since 18.6
-  (!210553): what Finish does below 18.6 is still to be decided.
+- **A comment on a commit inside a push.** It waits today (`held`). A draft with `commit_id` and that commit as `head_sha`
+  was placed and posted on gitlab.com (1 of 1); GitLab then keeps it on the latest push. Not tried on an older server.
+- **Older self-managed GitLab.** Drafts open resolvable threads only since 18.6 (!210553).
 - **Merge request approval rules** (required approvers, code owners) aren't shown. An approval GitLab accepts but that
   doesn't satisfy a rule still says "approved" in the list.
 
 ## Sources
 
 - [Draft Notes API](https://docs.gitlab.com/api/draft_notes): draft positions, `in_reply_to_discussion_id`,
-  `bulk_publish` with `note` and `reviewer_state`
+  `resolve_discussion`, `commit_id`
+- [Quick actions](https://docs.gitlab.com/user/project/quick_actions/): `/submit_review`
 - [Merge request approvals API](https://docs.gitlab.com/api/merge_request_approvals): `approve` with `sha` (409 on
   mismatch), `unapprove`, `merge_requests_author_approval`
 - [Merge requests API](https://docs.gitlab.com/api/merge_requests/): list filters, `reviewer_username`, `iid`, `sha`

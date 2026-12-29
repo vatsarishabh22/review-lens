@@ -6,10 +6,10 @@ import io.github.vatsarishabh22.reviewlens.core.*
 import java.net.URLEncoder
 
 /**
- * GitLab over its API ([api]) for [project] (`group/sub/app`): origin's, or a review's own through [on]. Finish
- * comes in a later piece (spec/gitlab.md), so it is null and the services read it as not read.
+ * GitLab over its API ([api]) for [project] (`group/sub/app`): origin's, or a review's own through [on]. [changedLines] reads
+ * the checkout's changed lines between two commits, for where a comment goes ([GitLabFinish]).
  */
-class GitLabClient(private val api: GitLabApi, private val project: String) : ReviewHost, ThreadSync, ChecksSource {
+class GitLabClient(private val api: GitLabApi, private val project: String, private val changedLines: (ScopeRange) -> Map<String, LineChanges>) : ReviewHost, ThreadSync, ChecksSource {
     override val name get() = GitLabKind.name
     override val repository get() = project
     override val server get() = api.host
@@ -18,7 +18,7 @@ class GitLabClient(private val api: GitLabApi, private val project: String) : Re
     /** [repository] on this account; a path with no group isn't a GitLab project, so it is refused, never this one in its place. */
     override fun on(repository: String): ReviewHost =
         if (repository.equals(project, ignoreCase = true)) this
-        else repository.takeIf { '/' in it.trim('/') }?.let { GitLabClient(api, it) } ?: throw CliException("$repository isn't a GitLab project")
+        else repository.takeIf { '/' in it.trim('/') }?.let { GitLabClient(api, it, changedLines) } ?: throw CliException("$repository isn't a GitLab project")
 
     override fun isEmpty() = api.isEmpty(project, READ_TIMEOUT_MS)
 
@@ -45,7 +45,7 @@ class GitLabClient(private val api: GitLabApi, private val project: String) : Re
     }
 
     override val threads: ThreadSync get() = this
-    override val finish: FinishSync? get() = null
+    override val finish: FinishSync get() = GitLabFinish(api, project, changedLines, this)
     override val checks: ChecksSource get() = this
     override val viewed: ViewedSync? get() = null
 
@@ -79,5 +79,5 @@ class GitLabClient(private val api: GitLabApi, private val project: String) : Re
 }
 
 /** Spec rule 7: a read waits 30 s at most, a write 60 s. */
-private const val READ_TIMEOUT_MS = 30_000
-private const val WRITE_TIMEOUT_MS = 60_000
+internal const val READ_TIMEOUT_MS = 30_000
+internal const val WRITE_TIMEOUT_MS = 60_000

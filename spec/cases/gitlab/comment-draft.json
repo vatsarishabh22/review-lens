@@ -1,0 +1,205 @@
+{
+  "rule": "gitlab/comment-draft",
+  "about": "A new comment as the draft GitLab takes, for a push of base `b1`, start `s1` and head `h1`: `diff` is `git diff -U0 --no-prefix -M` from the base to the head. Lines 10, 12 and a range were placed so on gitlab.com.",
+  "cases": [
+    {
+      "name": "an added line has no old number",
+      "given": {
+        "diff": "diff --git old.py new.py\nsimilarity index 91%\nrename from old.py\nrename to new.py\nindex bab081f..1582bf0 100644\n--- old.py\n+++ new.py\n@@ -5 +5 @@ line 4\n-line 5\n+LINE 5\n@@ -9,0 +10,2 @@ line 9\n+added A\n+added B\n@@ -29 +30,0 @@ line 28\n-line 29\n@@ -40,0 +42 @@ line 40\n+last\ndiff --git q.sql q.sql\nindex 6f468e2..c22cf81 100644\n--- q.sql\n+++ q.sql\n@@ -2 +1,0 @@ select 1\n--- all of them\n@@ -4 +3 @@ from t\n-limit 1\n+limit 2\n",
+        "path": "new.py",
+        "line": 10,
+        "body": "why?"
+      },
+      "expect": {
+        "note": "why?",
+        "position": {
+          "position_type": "text",
+          "base_sha": "b1",
+          "start_sha": "s1",
+          "head_sha": "h1",
+          "old_path": "old.py",
+          "new_path": "new.py",
+          "new_line": 10
+        }
+      }
+    },
+    {
+      "name": "an unchanged line in a renamed file names both, below two added lines",
+      "given": {
+        "diff": "diff --git old.py new.py\nsimilarity index 91%\nrename from old.py\nrename to new.py\nindex bab081f..1582bf0 100644\n--- old.py\n+++ new.py\n@@ -5 +5 @@ line 4\n-line 5\n+LINE 5\n@@ -9,0 +10,2 @@ line 9\n+added A\n+added B\n@@ -29 +30,0 @@ line 28\n-line 29\n@@ -40,0 +42 @@ line 40\n+last\ndiff --git q.sql q.sql\nindex 6f468e2..c22cf81 100644\n--- q.sql\n+++ q.sql\n@@ -2 +1,0 @@ select 1\n--- all of them\n@@ -4 +3 @@ from t\n-limit 1\n+limit 2\n",
+        "path": "new.py",
+        "line": 12,
+        "body": "why?"
+      },
+      "expect": {
+        "note": "why?",
+        "position": {
+          "position_type": "text",
+          "base_sha": "b1",
+          "start_sha": "s1",
+          "head_sha": "h1",
+          "old_path": "old.py",
+          "new_path": "new.py",
+          "new_line": 12,
+          "old_line": 10
+        }
+      }
+    },
+    {
+      "name": "an unchanged line below a removed one",
+      "given": {
+        "diff": "diff --git old.py new.py\nsimilarity index 91%\nrename from old.py\nrename to new.py\nindex bab081f..1582bf0 100644\n--- old.py\n+++ new.py\n@@ -5 +5 @@ line 4\n-line 5\n+LINE 5\n@@ -9,0 +10,2 @@ line 9\n+added A\n+added B\n@@ -29 +30,0 @@ line 28\n-line 29\n@@ -40,0 +42 @@ line 40\n+last\ndiff --git q.sql q.sql\nindex 6f468e2..c22cf81 100644\n--- q.sql\n+++ q.sql\n@@ -2 +1,0 @@ select 1\n--- all of them\n@@ -4 +3 @@ from t\n-limit 1\n+limit 2\n",
+        "path": "new.py",
+        "line": 41,
+        "body": "why?"
+      },
+      "expect": {
+        "note": "why?",
+        "position": {
+          "position_type": "text",
+          "base_sha": "b1",
+          "start_sha": "s1",
+          "head_sha": "h1",
+          "old_path": "old.py",
+          "new_path": "new.py",
+          "new_line": 41,
+          "old_line": 40
+        }
+      }
+    },
+    {
+      "name": "several lines, from an added one to an unchanged one: the plain suggestion says its reach, the other keeps its own",
+      "given": {
+        "diff": "diff --git old.py new.py\nsimilarity index 91%\nrename from old.py\nrename to new.py\nindex bab081f..1582bf0 100644\n--- old.py\n+++ new.py\n@@ -5 +5 @@ line 4\n-line 5\n+LINE 5\n@@ -9,0 +10,2 @@ line 9\n+added A\n+added B\n@@ -29 +30,0 @@ line 28\n-line 29\n@@ -40,0 +42 @@ line 40\n+last\ndiff --git q.sql q.sql\nindex 6f468e2..c22cf81 100644\n--- q.sql\n+++ q.sql\n@@ -2 +1,0 @@ select 1\n--- all of them\n@@ -4 +3 @@ from t\n-limit 1\n+limit 2\n",
+        "path": "new.py",
+        "line": 12,
+        "body": "Both:\n```suggestion\nx = 1\n```\nor\n```suggestion:-0+1\ny\n```",
+        "startLine": 10
+      },
+      "expect": {
+        "note": "Both:\n```suggestion:-2+0\nx = 1\n```\nor\n```suggestion:-0+1\ny\n```",
+        "position": {
+          "position_type": "text",
+          "base_sha": "b1",
+          "start_sha": "s1",
+          "head_sha": "h1",
+          "old_path": "old.py",
+          "new_path": "new.py",
+          "new_line": 12,
+          "old_line": 10,
+          "line_range": {
+            "start": {
+              "new_line": 10,
+              "type": "new",
+              "line_code": "5f6f68df382ae025407359855bdc92aa5f83a876_10_10"
+            },
+            "end": {
+              "new_line": 12,
+              "old_line": 10,
+              "line_code": "5f6f68df382ae025407359855bdc92aa5f83a876_10_12"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "one line keeps a plain suggestion",
+      "given": {
+        "diff": "diff --git old.py new.py\nsimilarity index 91%\nrename from old.py\nrename to new.py\nindex bab081f..1582bf0 100644\n--- old.py\n+++ new.py\n@@ -5 +5 @@ line 4\n-line 5\n+LINE 5\n@@ -9,0 +10,2 @@ line 9\n+added A\n+added B\n@@ -29 +30,0 @@ line 28\n-line 29\n@@ -40,0 +42 @@ line 40\n+last\ndiff --git q.sql q.sql\nindex 6f468e2..c22cf81 100644\n--- q.sql\n+++ q.sql\n@@ -2 +1,0 @@ select 1\n--- all of them\n@@ -4 +3 @@ from t\n-limit 1\n+limit 2\n",
+        "path": "new.py",
+        "line": 5,
+        "body": "```suggestion\nx\n```"
+      },
+      "expect": {
+        "note": "```suggestion\nx\n```",
+        "position": {
+          "position_type": "text",
+          "base_sha": "b1",
+          "start_sha": "s1",
+          "head_sha": "h1",
+          "old_path": "old.py",
+          "new_path": "new.py",
+          "new_line": 5
+        }
+      }
+    },
+    {
+      "name": "a removed `-- comment` is no file's name",
+      "given": {
+        "diff": "diff --git old.py new.py\nsimilarity index 91%\nrename from old.py\nrename to new.py\nindex bab081f..1582bf0 100644\n--- old.py\n+++ new.py\n@@ -5 +5 @@ line 4\n-line 5\n+LINE 5\n@@ -9,0 +10,2 @@ line 9\n+added A\n+added B\n@@ -29 +30,0 @@ line 28\n-line 29\n@@ -40,0 +42 @@ line 40\n+last\ndiff --git q.sql q.sql\nindex 6f468e2..c22cf81 100644\n--- q.sql\n+++ q.sql\n@@ -2 +1,0 @@ select 1\n--- all of them\n@@ -4 +3 @@ from t\n-limit 1\n+limit 2\n",
+        "path": "q.sql",
+        "line": 2,
+        "body": "why?"
+      },
+      "expect": {
+        "note": "why?",
+        "position": {
+          "position_type": "text",
+          "base_sha": "b1",
+          "start_sha": "s1",
+          "head_sha": "h1",
+          "old_path": "q.sql",
+          "new_path": "q.sql",
+          "new_line": 2,
+          "old_line": 3
+        }
+      }
+    },
+    {
+      "name": "a file the merge request leaves as it was",
+      "given": {
+        "diff": "diff --git old.py new.py\nsimilarity index 91%\nrename from old.py\nrename to new.py\nindex bab081f..1582bf0 100644\n--- old.py\n+++ new.py\n@@ -5 +5 @@ line 4\n-line 5\n+LINE 5\n@@ -9,0 +10,2 @@ line 9\n+added A\n+added B\n@@ -29 +30,0 @@ line 28\n-line 29\n@@ -40,0 +42 @@ line 40\n+last\ndiff --git q.sql q.sql\nindex 6f468e2..c22cf81 100644\n--- q.sql\n+++ q.sql\n@@ -2 +1,0 @@ select 1\n--- all of them\n@@ -4 +3 @@ from t\n-limit 1\n+limit 2\n",
+        "path": "same.py",
+        "line": 7,
+        "body": "why?"
+      },
+      "expect": {
+        "note": "why?",
+        "position": {
+          "position_type": "text",
+          "base_sha": "b1",
+          "start_sha": "s1",
+          "head_sha": "h1",
+          "old_path": "same.py",
+          "new_path": "same.py",
+          "new_line": 7,
+          "old_line": 7
+        }
+      }
+    },
+    {
+      "name": "several lines of a new file with a space in its name: GitLab counts the old side from 0",
+      "given": {
+        "diff": "diff --git made new.py made new.py\nnew file mode 100644\nindex 0000000..1582bf0\n--- /dev/null\n+++ made new.py\t\n@@ -0,0 +1,3 @@\n+a\n+b\n+c\n",
+        "path": "made new.py",
+        "startLine": 2,
+        "line": 3,
+        "body": "why?"
+      },
+      "expect": {
+        "note": "why?",
+        "position": {
+          "position_type": "text",
+          "base_sha": "b1",
+          "start_sha": "s1",
+          "head_sha": "h1",
+          "old_path": "made new.py",
+          "new_path": "made new.py",
+          "new_line": 3,
+          "line_range": {
+            "start": {
+              "new_line": 2,
+              "type": "new",
+              "line_code": "20842487b08aa3e0917afe82c9ec69c897351806_0_2"
+            },
+            "end": {
+              "new_line": 3,
+              "type": "new",
+              "line_code": "20842487b08aa3e0917afe82c9ec69c897351806_0_3"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

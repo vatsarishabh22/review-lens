@@ -1,6 +1,7 @@
 package io.github.vatsarishabh22.reviewlens.host.http
 
 import com.google.gson.JsonElement
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.diagnostic.logger
@@ -113,6 +114,7 @@ class HostHttp(
         refused = refusal || refused && response.statusCode() == 401 && token == sent
         if (response.statusCode() !in 200..299) throw CliException(other ?: dialect.refusal(body) ?: "${dialect.name} answered ${response.statusCode()}", stdout = body, refused = refusal, status = response.statusCode())
         headers(response.headers())
+        if (response.statusCode() == 204) return JsonNull.INSTANCE // a whole answer with nothing to read: GitLab's to a delete
         return runCatching { JsonParser.parseString(body) }.getOrNull()?.takeUnless { it.isJsonNull } ?: throw unread()
     }
 

@@ -50,10 +50,10 @@ class LayersTest {
 
     /**
      * What only one host has stays in its own package, so a new host is a package of its own and a line in [ReviewHosts.kinds].
-     * Here are the files still naming one and on how many lines, that list's and Review Lens's own page aside: none may join or grow, and one cleaned leaves.
+     * No other file names one, that list and Review Lens's own page aside.
      */
     @Test
-    fun `shared code names no host`() = assertEquals(sortedMapOf("CommentInlays.kt" to 1),
+    fun `shared code names no host`() = assertEquals(sortedMapOf<String, Int>(),
         sources().filter { packageOf(it) !in setOf("host.github", "host.gitlab") }.flatMap { file ->
             code(file).filterNot { it.startsWith("import ") || "kinds: List<HostKind> = listOf(" in it }.map { it.substringBefore(" // ").replace("io.github.vatsarishabh22", "").replace("github.com/vatsarishabh22/review-lens", "") }
                 .filter { Regex("""(?i:git ?hub|git ?lab|\bglab\b|\bghe\.|\bgh\b)|\bgh[A-Z]|Gh[A-Z]""").containsMatchIn(it) }.map { file.fileName.toString() }

@@ -28,7 +28,7 @@ class GitLabHostTest {
         assertEquals("and no answer is kept: the next pick asks again, after the prompt is allowed", true, GitLabKind.claims("x.io", kept) { true })
     }
 
-    private val client = GitLabClient(GitLabApi("gitlab.com", "", http = java.net.http.HttpClient.newHttpClient()), "group/sub/app")
+    private val client = GitLabClient(GitLabApi("gitlab.com", "", http = java.net.http.HttpClient.newHttpClient()), "group/sub/app", { emptyMap() })
 
     @Test
     fun `an MR's head is fetched from GitLab's own ref, and a review names its own project`() {
@@ -40,7 +40,7 @@ class GitLabHostTest {
     }
 
     @Test
-    fun `Finish is not there yet, and Viewed never is`() = assertEquals(listOf(null, null), listOf(client.finish, client.viewed))
+    fun `Viewed is never there`() = assertEquals(null, client.viewed)
 
     private var server: HttpServer? = null
     private val asked = mutableListOf<String>()
@@ -74,7 +74,7 @@ class GitLabHostTest {
 
     @Test
     fun `a stacked MR's own count is GitLab's compare, named by the project's encoded path, and a compare cut short is unknown`() {
-        val c = GitLabClient(serve(200 to """{"diffs":[{"new_path":"a"},{"new_path":"b"}],"compare_timeout":false}""", 200 to """{"diffs":[],"compare_timeout":true}"""), "group/sub/app")
+        val c = GitLabClient(serve(200 to """{"diffs":[{"new_path":"a"},{"new_path":"b"}],"compare_timeout":false}""", 200 to """{"diffs":[],"compare_timeout":true}"""), "group/sub/app", { emptyMap() })
         assertEquals(2, c.changedFiles("a1", "b2"))
         assertEquals("GET /api/v4/projects/group%2Fsub%2Fapp/repository/compare?from=a1&to=b2 Bearer tok", asked.single())
         assertEquals("GitLab's compare was cut short", assertThrows(CliException::class.java) { c.changedFiles("a1", "b2") }.message)
@@ -82,7 +82,7 @@ class GitLabHostTest {
 
     @Test
     fun `an MR's checks are its own pipeline's, and one the account can't see is a failed read`() {
-        val c = GitLabClient(serve(200 to """{"data":{"project":{"mergeRequest":{"headPipeline":{"status":"SUCCESS","jobs":{"nodes":[]}}}}}}""", 200 to """{"data":{"project":{"mergeRequest":null}}}"""), "acme/shop")
+        val c = GitLabClient(serve(200 to """{"data":{"project":{"mergeRequest":{"headPipeline":{"status":"SUCCESS","jobs":{"nodes":[]}}}}}}""", 200 to """{"data":{"project":{"mergeRequest":null}}}"""), "acme/shop", { emptyMap() })
         assertEquals("Checks passed", c.checks!!.checks(5).text)
         assertEquals("GitLab did not return this merge request", assertThrows(CliException::class.java) { c.checks!!.checks(6) }.message)
     }
@@ -95,7 +95,7 @@ class GitLabHostTest {
         fun files(vararg paths: String, head: String = "h2", count: Int = paths.size) =
             200 to """{"data":{"project":{"mergeRequest":{"diffHeadSha":"$head","diffStatsSummary":{"fileCount":$count},"diffStats":[${paths.joinToString { """{"path":"$it"}""" }}]}}}}"""
         fun ids(vararg at: Pair<String, String>) = 200 to """{"data":{"project":{"repository":{"blobs":{"nodes":[${at.joinToString { (p, id) -> """{"path":"$p","oid":"$id"}""" }}]}}}}}"""
-        fun since(vararg answers: Pair<Int, String>, viewed: List<FileChange> = scope.dropLast(1)) = GitLabClient(serve(*answers), "acme/shop").viewedSince(5, "h2", scope, viewed)
+        fun since(vararg answers: Pair<Int, String>, viewed: List<FileChange> = scope.dropLast(1)) = GitLabClient(serve(*answers), "acme/shop", { emptyMap() }).viewedSince(5, "h2", scope, viewed)
         val mr = files("a.py", "b.py", "cut.py", "back.py", "new.py", "old.py", "unread.py")
         assertEquals("the same, another content, still deleted, there again, gone since, renamed; the old name is no file",
             mapOf("a.py" to VIEWED, "b.py" to DISMISSED, "cut.py" to VIEWED, "back.py" to DISMISSED, "new.py" to VIEWED, "unread.py" to UNVIEWED, "lost.py" to DISMISSED),

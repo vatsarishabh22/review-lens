@@ -82,7 +82,18 @@ fun parseBlame(porcelain: String): Blame {
 }
 
 /** One file's changed lines in a scope: [added] on the new side (range.to), [deleted] on the old side, 1-based. */
-data class LineChanges(val oldPath: String?, val added: Set<Int>, val deleted: Set<Int>)
+data class LineChanges(val oldPath: String?, val added: Set<Int>, val deleted: Set<Int>) {
+    /** New line [line]'s number in the old file; for an [added] one, the old line it was written in front of, 0 in a new file. */
+    fun oldLine(line: Int): Int = if (oldPath == null) 0 else deleted.sorted().fold(line - added.count { it < line }) { old, gone -> if (gone <= old) old + 1 else old }
+}
+
+/**
+ * The name after [before] on a diff's [line]: git ends one holding a space in a tab, and quotes one holding a quote, a
+ * backslash or a tab. ponytail: another control character in a name (`\001`) stays as git wrote it.
+ */
+private fun fileName(line: String, before: String): String = line.removePrefix(before).removeSuffix("\t").let { name ->
+    if (!name.startsWith('"')) name else Regex("""\\([\\"tn])""").replace(name.removeSurrounding("\"")) { m -> when (val c = m.groupValues[1]) { "t" -> "\t"; "n" -> "\n"; else -> c } }
+}
 
 /**
  * Reads `git diff -U0 --no-prefix -M` into new path -> [LineChanges] (old path for a deleted file). Hunk headers are
@@ -92,6 +103,7 @@ fun parseChangedLines(diff: String): Map<String, LineChanges> {
     val result = LinkedHashMap<String, LineChanges>()
     var old: String? = null
     var new: String? = null
+    var inHunks = false // a removed `-- x` reads `--- x` there, as a file's name does
     val added = HashSet<Int>()
     val deleted = HashSet<Int>()
     fun flush() {
@@ -101,10 +113,14 @@ fun parseChangedLines(diff: String): Map<String, LineChanges> {
     val hunk = Regex("""^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@""")
     for (line in diff.lineSequence()) {
         when {
-            line.startsWith("diff --git ") -> { flush(); old = null; new = null }
-            line.startsWith("--- ") -> old = line.removePrefix("--- ").takeUnless { it == "/dev/null" }
-            line.startsWith("+++ ") -> new = line.removePrefix("+++ ").takeUnless { it == "/dev/null" }
+            line.startsWith("diff --git ") -> { flush(); old = null; new = null; inHunks = false }
+            // a file only renamed has no other lines
+            !inHunks && line.startsWith("rename from ") -> old = fileName(line, "rename from ")
+            !inHunks && line.startsWith("rename to ") -> new = fileName(line, "rename to ")
+            !inHunks && line.startsWith("--- ") -> old = fileName(line, "--- ").takeUnless { it == "/dev/null" }
+            !inHunks && line.startsWith("+++ ") -> new = fileName(line, "+++ ").takeUnless { it == "/dev/null" }
             else -> hunk.find(line)?.destructured?.let { (a, b, c, d) ->
+                inHunks = true
                 val from = a.toInt(); val count = b.ifEmpty { "1" }.toInt()
                 val to = c.toInt(); val written = d.ifEmpty { "1" }.toInt()
                 deleted += from until from + count

@@ -48,6 +48,11 @@ fun bodyParts(body: String): List<BodyPart> {
 /** The block Suggest a change puts in the box: the covered [lines] as they are now, for the reviewer to edit. */
 fun suggestionBlock(lines: List<String>) = "```suggestion\n" + lines.joinToString("\n") + "\n```"
 
+/** [body] with each suggestion that names no lines of its own saying it replaces the [above] lines over the comment's last one too: GitLab's plain block replaces only that one (measured). */
+fun suggestionsReaching(above: Int, body: String) = SUGGESTION.replace(body) { m ->
+    if (m.groups[3] ?: m.groups[4] != null) m.value else m.value.replaceFirst("suggestion", "suggestion:-$above+0")
+}
+
 /** A fenced block as GitLab and GitHub read it: it ends at a line of at least as many backticks as began it, so it may hold a shorter one; either half of the header stands alone, and inside a list item its own indent is no part of its lines (measured on GitLab). ponytail: one 4 spaces in outside a list is code to them, a suggestion here. */
 private val SUGGESTION = Regex("^([ \\t]*)(`{3,})suggestion(?::(?:-(\\d{1,3}))?(?:\\+(\\d{1,3}))?)?[^\\n`]*\\n([\\s\\S]*?)^[ \\t]*\\2`*[ \\t]*$", RegexOption.MULTILINE)
 

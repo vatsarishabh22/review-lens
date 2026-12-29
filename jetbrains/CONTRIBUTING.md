@@ -57,7 +57,7 @@ ui ─▶ services ─▶ host ─▶ core        host/github, host/gitlab ─�
 | | `http/HostHttp` | The HTTPS transport every host shares: one bounded `send` (the JDK client, which never re-sends a write), every failure never sent, refused or may have landed, one re-send on a 401 with the `TokenSource`'s replacement, the IDE's proxy (else the shell's) and certificates. A host's own headers and refusal words are its `HostDialect` |
 | | `http/SignedOutCall` | A server asked what it is, naming no account, on a client without the IDE's proxy password (the JDK drops a 401 with no challenge when it has one) |
 | | `github/GitHubKind`, `github/GitHubClient`, `github/GitHubApi`, `github/GitHubWire` | GitHub's host: how it connects (gh's token, gh's repository, a fork's switch), its calls, its GraphQL rules on `HostHttp`, its Finish rules (`GitHubSlot`), and its GraphQL and parsers |
-| | `gitlab/GitLabKind`, `gitlab/GitLabClient`, `gitlab/GitLabApi`, `gitlab/GitLabWire` | GitLab's host, the same four parts ([spec/gitlab.md](../spec/gitlab.md)): how it connects (glab's token), its calls, what in an answer is a refusal and what may have landed, its GraphQL and parsers |
+| | `gitlab/GitLabKind`, `gitlab/GitLabClient`, `gitlab/GitLabApi`, `gitlab/GitLabWire`, `gitlab/GitLabFinish` | GitLab's host, the same four parts ([spec/gitlab.md](../spec/gitlab.md)): how it connects (glab's token), its calls, what in an answer is a refusal and what may have landed, its queries, bodies and parsers; and its Finish, several calls that are undone together |
 | | `signin/DeviceFlow`, `signin/Accounts`, `signin/SignedInToken`, `signin/AccountChoice` | Review Lens's own sign-in ([spec/gitlab.md](../spec/gitlab.md), Signing in): the device code flow; this IDE's accounts, several per server, their list in a file and each token pair in the password store; one renewal at a time; the one choice of account for every kind of host |
 | | `UnsupportedWebsites` | The public websites known by name that no kind works with yet (Bitbucket, Azure DevOps, Codeberg, Gitea), and the page that asks for one; a new host's kind is asked first, then its line here goes |
 | | `signin/ServerKinds`, `signin/PastedSignIn` | What each company server runs, as it or you said, for every project (`servers.json` in the IDE's config folder, never a token); a pasted token's sign-in, checked by its server before it is kept |
@@ -94,10 +94,10 @@ Principles the code follows:
   imports only the layers below it, and only `ReviewHosts` imports a host's package; `LayersTest` fails otherwise.
 - **Shared code names no host.** What only GitHub or GitLab has (a word, an address, a setting) stays in its own package,
   behind an optional member of `HostKind` when shared code needs it, so a new host is a package of its own and a line in
-  `ReviewHosts.kinds`; `LayersTest` lists the one line still to move and lets none join.
+  `ReviewHosts.kinds`; `LayersTest` lets no line in.
 - **A host does all it promises.** A group it doesn't have (`threads`, `finish`, `checks`, `viewed`) is null, never a
-  method that throws "not built yet": the services read it as not read (so your posted drafts keep showing), never as a failed read. Leaving
-  its notes out and greying Finish for such a host come with the first one (GitLab). A service never opens UI: it calls an action by its id (`ReviewLens.FinishReview`).
+  method that throws "not built yet": the services read it as not read (so your posted drafts keep showing), never as a failed read.
+  A service never opens UI: it calls an action by its id (`ReviewLens.FinishReview`).
 - **Views only draw.** What a list shows and what a popup says are plain functions with tests (`remarks`, `finishWords`).
 - **Stable platform APIs only.** The JetBrains review toolkit (`collaboration-tools`) is experimental, so it isn't
   used.

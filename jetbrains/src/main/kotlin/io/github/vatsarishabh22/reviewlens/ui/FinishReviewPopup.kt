@@ -61,13 +61,13 @@ fun finishWords(verdict: Verdict?, outbox: Outbox, started: Int, held: String?, 
     return FinishWords((if (keep != null) "" else "$posting$later ") + "$viewed of $total files viewed.", keep, if (verdict == null) "Finish review" else "Submit to $host")
 }
 
-/** What changed on [host] under your pending replies: a thread resolved meanwhile (the reply still posts), or one deleted (it waits). */
+/** What changed on [host] under your pending replies: a thread resolved meanwhile (the reply still posts; from someone who may not resolve it, it may open the thread again), or one deleted (it waits). */
 fun replyNotes(replies: List<Draft>, threads: List<ReviewThread>?, host: String): List<String> {
     if (threads == null) return emptyList()
     val byId = threads.associateBy { it.id }
     val replied = replies.filter { !it.posted && it.replyTo != null }
     val resolved = replied.mapNotNull { byId[it.replyTo] }.filter { it.resolvedByOther }.distinct().map {
-        "${it.resolvedBy ?: "Someone"} resolved a thread you replied to since the review loaded. Your reply still posts; the thread stays resolved."
+        "${it.resolvedBy ?: "Someone"} resolved a thread you replied to since the review loaded. ${it.replyPosts}"
     }
     val gone = replied.count { it.replyTo !in byId }
     return resolved + listOfNotNull(gone.takeIf { it > 0 }?.let {
@@ -77,7 +77,7 @@ fun replyNotes(replies: List<Draft>, threads: List<ReviewThread>?, host: String)
 }
 
 /** Why choice [choice] (null: Mark as reviewed) can't be picked now, or null: the one lock its radio and Submit both read. */
-fun choiceLock(choice: Verdict?, markLocked: String?, slot: ReviewSlot?): String? = if (choice == null) markLocked else slot?.denied(choice)
+fun choiceLock(choice: Verdict?, markLocked: String?, slot: ReviewSlot?, scopeEnd: String): String? = if (choice == null) markLocked else slot?.denied(choice, scopeEnd)
 
 /**
  * Why Submit can't go with [verdict] now (said on hover), or null: first the choice's own lock ([choiceLock]), which can
@@ -85,7 +85,7 @@ fun choiceLock(choice: Verdict?, markLocked: String?, slot: ReviewSlot?): String
  * the host's refusal of that review.
  */
 fun submitBlocker(verdict: Verdict?, markLocked: String?, slot: ReviewSlot?, checked: Boolean?, summary: String, outbox: Outbox, scopeEnd: String, host: String): String? =
-    choiceLock(verdict, markLocked, slot) ?: when {
+    choiceLock(verdict, markLocked, slot, scopeEnd) ?: when {
         verdict == null -> null
         checked == null -> "Waiting for $host's latest comments"
         else -> slot?.refusal(verdict, summary, outbox, scopeEnd)
@@ -143,7 +143,7 @@ private fun openFinishReview(project: Project, anchor: JComponent?) {
         // a review started on the host's website is adopted, and a held one is said in place of "will be posted"
         val said = finishWords(v, outbox, slot?.started ?: 0, signedOut?.let { "${it.login} is signed out, so this can't be submitted yet. Your comments and summary are kept." } ?: slot?.held(outbox, scopeEnd), waiting, viewed, service.changes.size, host)
         choices.forEach { (c, radio) ->
-            radio.toolTipText = choiceLock(c, markLocked, slot) ?: busy // why it is greyed, on hover
+            radio.toolTipText = choiceLock(c, markLocked, slot, scopeEnd) ?: busy // why it is greyed, on hover
             radio.isEnabled = radio.toolTipText == null
         }
         val blocker = submitBlocker(v, markLocked, slot, checked, summary.text, outbox, scopeEnd, host).takeIf { signedOut == null }

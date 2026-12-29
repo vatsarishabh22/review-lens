@@ -134,9 +134,13 @@ class GitClient(val root: Path) {
 
     fun blame(rev: String, path: String): Blame = parseBlame(git("blame", "--porcelain", rev, "--", path))
 
-    /** Every file's changed lines in [range], for the impact map; paths unquoted, so a non-ASCII name reads as itself. */
-    fun changedLines(range: ScopeRange): Map<String, LineChanges> = parseChangedLines(
-        runCli(root, "git", "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-prefix", "-M", range.from, range.to, trim = false))
+    /**
+     * Every file's changed lines in [range]; paths unquoted, so a non-ASCII name reads as itself. A file at least [alike] percent
+     * the same is renamed (git's own 50). By git's defaults whatever the user's config says, as a host's own diff is.
+     */
+    fun changedLines(range: ScopeRange, alike: Int = 50): Map<String, LineChanges> = parseChangedLines(
+        runCli(root, "git", "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-prefix", "--diff-algorithm=myers", "--indent-heuristic",
+            "--inter-hunk-context=0", "-M$alike%", "-l1000", range.from, range.to, trim = false))
 
     /** File content at [rev], or "" when the file does not exist there (added files have no base). */
     fun show(rev: String, path: String): String = runCatching { runCli(root, "git", "show", "$rev:$path", trim = false) }.getOrDefault("")

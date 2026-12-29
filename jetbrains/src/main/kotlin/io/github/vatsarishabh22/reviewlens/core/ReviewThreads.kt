@@ -35,7 +35,10 @@ data class ReviewThread(
     /** [PullRequest.files], for the thread's comments. */
     val files: String? = null,
 ) {
-    /** Resolved by someone else, so a reply the viewer has waiting on it needs saying (it still posts; the thread stays resolved). */
+    /** What a reply to it does once it is resolved, promised only to who may resolve it: anyone else's opens it again on GitLab. */
+    val replyPosts get() = "Your reply still posts" + if (canResolve || canUnresolve) "; the thread stays resolved." else "."
+
+    /** Resolved by someone else, so a reply the viewer has waiting on it needs saying ([replyPosts]). */
     val resolvedByOther get() = resolved && !resolvedByMe
 
     val state get() = when { resolved -> ThreadState.RESOLVED; outdated -> ThreadState.OUTDATED; else -> ThreadState.OPEN }

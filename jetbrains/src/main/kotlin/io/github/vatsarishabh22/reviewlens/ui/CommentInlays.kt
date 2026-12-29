@@ -179,7 +179,7 @@ class CommentInlays(private val project: Project) : Disposable {
 
     /**
      * The "+" on [line]: a comment on the selected lines when the selection covers several and [line] is one of them,
-     * else on [line]. GitHub takes several lines only inside one block of the diff, so a selection beyond it falls back to
+     * else on [line]. Several lines stay inside one block of the diff, all GitHub takes, so a selection beyond it falls back to
      * [line] and says why.
      */
     private fun comment(editor: Editor, line: Int) {
@@ -187,7 +187,7 @@ class CommentInlays(private val project: Project) : Disposable {
         val file = FileDocumentManager.getInstance().getFile(editor.document) ?: return open(editor, line)
         val changed = ReviewGutter.of(project).changedLines(file).map { it + 1 }.toSet()
         if (!inOneDiffBlock(changed, lines.first, lines.last)) {
-            notifyInReview(project, "Commenting on line $line", "GitHub takes a comment on several lines only inside one block of the diff: changed lines and the 3 around them.")
+            notifyInReview(project, "Commenting on line $line", "A comment on several lines stays inside one block of the diff: changed lines and the 3 around them.")
             return open(editor, line)
         }
         open(editor, lines.last, startLine = lines.first)
@@ -384,8 +384,8 @@ class CommentInlays(private val project: Project) : Disposable {
             val typed = open != null && open.posted == null
             val raced = (thread.resolvedByOther && (mine.isNotEmpty() || typed)).takeIf { it }?.let {
                 val who = thread.resolvedBy ?: "Someone"
-                indented(wrappingText(if (typed) "$who resolved this thread. Your reply still posts, and it stays resolved."
-                    else "$who resolved this after you replied. Your reply still posts; the thread stays resolved.", JBFont.small())
+                indented(wrappingText(if (typed) "$who resolved this thread. ${thread.replyPosts}"
+                    else "$who resolved this after you replied. ${thread.replyPosts}", JBFont.small())
                     .apply { foreground = ReviewColors.warn; setSize(WIDTH - JBUI.scale(40), Short.MAX_VALUE.toInt()) })
             }
             val tail = when {

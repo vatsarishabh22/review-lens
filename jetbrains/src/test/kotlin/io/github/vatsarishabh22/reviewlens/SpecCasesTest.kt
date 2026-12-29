@@ -123,6 +123,10 @@ class SpecCasesTest(private val rule: String) {
                         "additions" to it.additions, "deletions" to it.deletions, "changedFiles" to it.changedFiles, "fromFork" to it.fromFork) }))
                 }, { JsonObject().apply { addProperty("refused", it.message) } })
             },
+            "gitlab/comment-draft" to { g ->
+                val c = Draft(g.str("path")!!, g["line"].asInt, "", g.str("body")!!, startLine = g["startLine"]?.asInt)
+                tree(commentBody(c, Push("b1", "s1", "h1"), parseChangedLines(g.str("diff")!!)[c.path]))
+            },
             "gitlab/refusal" to { g -> tree(gitlabRefusal(g.str("body")!!)) },
         )
 

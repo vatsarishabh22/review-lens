@@ -2619,7 +2619,7 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals(listOf(
             "reply, moved to another line: IN ITS THREAD $reply",
             "reply, outdated: ${loose("Your reply to dan", "$elsewhere You can still reply.", reply)}", "reply, not on this scope: ${loose("Your reply to dan", "$elsewhere You can still reply.", reply)}",
-            "reply, resolved: IN ITS THREAD, dan resolved this thread. Your reply still posts, and it stays resolved. $reply",
+            "reply, resolved: IN ITS THREAD, dan resolved this thread. Your reply still posts; the thread stays resolved. $reply",
             "reply, deleted: ${loose("Your reply to dan", "This thread was deleted on GitHub, so your reply has nowhere to go. Copy your text to keep it.", "Esc cancel / [Cancel, Copy text]")}",
             "reply, its comment deleted: IN ITS THREAD $reply",
             "edit, moved to another line: IN ITS THREAD $save",
@@ -2629,7 +2629,7 @@ class LostRaceTest : BasePlatformTestCase() {
             "edit, its comment deleted: ${loose("Your edited comment", "This comment was deleted on GitHub, so there is nothing left to edit. Copy your text to keep it.", "Esc cancel / [Cancel, Copy text]")}",
         ).joinToString("\n"), seen.map { s ->
             // a box in its own thread's card: the thread's words are not this test's, the note and the box's foot are
-            if ("HIDDEN" in s) s else if ("“int()" in s) s.substringBefore("'mine'") + "'mine' " + s.substring(maxOf(s.indexOf("Your reply to"), s.indexOf("Your edited comment"))) else s.substringBefore(": ") + ": IN ITS THREAD" + (if ("dan resolved this" in s) ", dan resolved this thread. Your reply still posts, and it stays resolved." else "") + " " + s.substring(s.lastIndexOf(if ("Saved on" in s) "Saved on" else "Posted when")).replace("/ Reply… / [", "/ [")
+            if ("HIDDEN" in s) s else if ("“int()" in s) s.substringBefore("'mine'") + "'mine' " + s.substring(maxOf(s.indexOf("Your reply to"), s.indexOf("Your edited comment"))) else s.substringBefore(": ") + ": IN ITS THREAD" + (if ("dan resolved this" in s) ", dan resolved this thread. Your reply still posts; the thread stays resolved." else "") + " " + s.substring(s.lastIndexOf(if ("Saved on" in s) "Saved on" else "Posted when")).replace("/ Reply… / [", "/ [")
         }.joinToString("\n"))
     }
 

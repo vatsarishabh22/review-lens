@@ -99,7 +99,7 @@ object GitLabKind : HostKind {
             val api = GitLabApi(server, token, tokens = tokens)
             if (noRemote) return@chooseAccount found.copy(finder = GitLabRepositories(api))
             val project = git.originUrl()?.let(::remotePath) ?: return@chooseAccount Pick(null)
-            found.copy(host = GitLabClient(api, project))
+            found.copy(host = GitLabClient(api, project) { git.changedLines(it, PushedFiles.RENAMED_AT) })
         }
 }
 

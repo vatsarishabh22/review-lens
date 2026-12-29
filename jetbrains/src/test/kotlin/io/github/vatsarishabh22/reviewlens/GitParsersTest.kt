@@ -45,5 +45,20 @@ class GitParsersTest {
         assertEquals(LineChanges("old.py", emptySet(), setOf(1, 2)), changes["old.py"])
         assertEquals(LineChanges("a.py", setOf(3), setOf(3)), changes["b.py"])
     }
-}
 
+    @Test
+    fun `whatever git writes around a file's name, its lines are found by it, by git's defaults and not the user's`() {
+        val dir = java.nio.file.Files.createTempDirectory("lines"); fun git(vararg a: String) = runCli(dir, "git", "-c", "user.name=t", "-c", "user.email=t@t", *a)
+        fun write(name: String, vararg lines: String) = java.nio.file.Files.writeString(dir.resolve(name), lines.joinToString("\n", postfix = "\n"))
+        val kept = (1..4).map { "kept line number $it" }.toTypedArray(); val gone = (1..6).map { "gone line number $it" }.toTypedArray(); val new = (1..6).map { "fresh words at $it" }.toTypedArray()
+        git("init", "-q"); write("my file.py", "a", "b", "c", "d"); write("a\"b\\.py", "a"); write("moved.py", *kept, *gone); write("moved too.py", *kept.map { "$it, too" }.toTypedArray(), *gone); write("same.py", "one", "two", "three"); git("add", "."); git("commit", "-qm", "a")
+        write("my file.py", "a", "x", "b", "c", "y", "d"); write("a\"b\\.py", "a", "z"); git("mv", "moved.py", "to.py"); write("to.py", *new, *kept); git("mv", "moved too.py", "to too.py"); write("to too.py", *new, *kept.map { "$it, too" }.toTypedArray()); git("mv", "same.py", "kept as is.py"); git("add", "."); git("commit", "-qm", "b")
+        git("config", "diff.interHunkContext", "9"); git("config", "diff.renameLimit", "1")
+        val range = ScopeRange(git("rev-parse", "HEAD~1"), git("rev-parse", "HEAD")); fun lines(alike: Int) = GitClient(dir).changedLines(range, alike)
+        assertEquals(LineChanges("my file.py", setOf(2, 5), emptySet()), lines(50)["my file.py"])
+        assertEquals("a name git quotes", LineChanges("a\"b\\.py", setOf(2), emptySet()), lines(50)["a\"b\\.py"])
+        assertEquals("only renamed", LineChanges("same.py", emptySet(), emptySet()), lines(50)["kept as is.py"])
+        assertEquals("little alike: another file to git, a renamed one to GitLab", listOf(null, "moved.py"), listOf(50, 30).map { lines(it)["to.py"]?.oldPath })
+        dir.toFile().deleteRecursively()
+    }
+}

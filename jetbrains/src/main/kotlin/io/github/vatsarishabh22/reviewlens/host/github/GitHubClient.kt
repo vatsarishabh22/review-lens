@@ -110,19 +110,17 @@ class GitHubClient(private val api: GitHubApi, private val repo: GitHubRepo) : R
             }
             when (posted) {
                 true -> return
-                null -> throw CliException(CANT_TELL)
+                null -> throw failure(e, undone = false)
                 false -> Unit
             }
             // undone up to the first delete that fails: what it leaves would be adopted by the next Finish and post twice
             val undone = if (adopted == null) review?.let { delete(deleteReviewBody(it), "deletePullRequestReview.pullRequestReview") } ?: true
                 else added.all { delete(deleteCommentBody(it), "deletePullRequestReviewComment.pullRequestReview") }
-            throw when {
-                !undone -> CliException(CANT_TELL)
-                e.timedOut -> CliException("${e.message.orEmpty().trimEnd('.')}. Nothing was posted")
-                else -> e
-            }
+            throw failure(e, undone)
         }
     }
+
+    private fun failure(e: CliException, undone: Boolean) = finishFailure(e, undone, name, GitHubKind.unit)
 
     /** One review read by its id: its state and comment count, replies included; a review that is gone fails the read. */
     private fun reviewRead(id: String): ReviewRead = parseReviewRead(read(REVIEW_READ_QUERY, mapOf("id" to id)))
@@ -200,7 +198,7 @@ data class GitHubSlot(val id: String, val head: String, val pending: PendingRevi
     override val started get() = pending?.comments ?: 0
 
     /** GitHub refuses Approve and Request changes on your own pull request. */
-    override fun denied(verdict: Verdict) =
+    override fun denied(verdict: Verdict, scopeEnd: String) =
         if (ownPullRequest && verdict != Verdict.COMMENT) "GitHub doesn't let you approve or request changes on your own pull request." else null
 
     /**
@@ -209,14 +207,7 @@ data class GitHubSlot(val id: String, val head: String, val pending: PendingRevi
      */
     override fun held(outbox: Outbox, scopeEnd: String) = if (pending == null || outbox.comments.isEmpty() || scopeEnd == head) null
         else "You have a review in progress on GitHub, and comments added to it land on the latest push. Review up to the latest push to add yours, or submit that one on GitHub first."
-
-    /** Then [denied], then GitHub's 422 on an empty Comment or Request changes (a blank reason, measured on PR #1). */
-    override fun refusal(verdict: Verdict, summary: String, outbox: Outbox, scopeEnd: String) = held(outbox, scopeEnd) ?: denied(verdict)
-        ?: if (verdict != Verdict.APPROVE && summary.isBlank() && outbox.size + started == 0) "Add a summary or an inline comment to post a ${verdict.label.lowercase()} review." else null
 }
-
-/** What a Finish post says when it can't tell what reached GitHub: the drafts stay, and the pull request is the place to look. */
-private const val CANT_TELL = "Review Lens can't tell what reached GitHub. Open the pull request on GitHub before you finish again"
 
 /** A write: a minute, past any answer GitHub still gives; stopped, what it did is read back before anything is undone. */
 private const val WRITE_TIMEOUT_MS = 60_000

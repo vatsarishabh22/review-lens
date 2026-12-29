@@ -79,7 +79,14 @@ class GitLabApi(
     private fun refusal(answer: JsonObject) = gitlabRefusal(Gson().toJson(mapOf("errors" to answer.errors()))) ?: "GitLab refused the call"
 
     /** A REST read, [path] under `/api/v4` (`projects/acme%2Fshop/repository/compare?…`). */
-    fun get(path: String, timeoutMs: Int): JsonElement = transport.send(HttpRequest.newBuilder(URI("$root/api/v4/$path")).GET(), timeoutMs)
+    fun get(path: String, timeoutMs: Int): JsonElement = transport.send(rest(path).GET(), timeoutMs)
+
+    /** A REST write of [body] to [path]. */
+    fun post(path: String, body: Map<String, Any?>, timeoutMs: Int): JsonElement = transport.send(rest(path).POST(HttpRequest.BodyPublishers.ofString(Gson().toJson(body))), timeoutMs)
+
+    fun delete(path: String, timeoutMs: Int) { transport.send(rest(path).DELETE(), timeoutMs) }
+
+    private fun rest(path: String) = HttpRequest.newBuilder(URI("$root/api/v4/$path"))
 
     /** GitLab's answer about [project] (`acme/team/shop`). */
     fun project(project: String, timeoutMs: Int): JsonObject = get("projects/${URLEncoder.encode(project, Charsets.UTF_8)}", timeoutMs).asJsonObject

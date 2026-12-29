@@ -1473,6 +1473,9 @@ function scopePop() {
 }
 // The latest push's commit is the last one: GitLab places new comments and approves only there (spec/gitlab.md, step 3)
 const olderScope = () => gl() && S.scope === "pick" && !S.picked.has(COMMITS.length - 1);
+// GitLab places a new comment only on a push's last commit; here every commit but the last was pushed with it
+const HELD = "GitLab takes new comments only on the last commit of a push, and this scope ends inside one. Review up to the latest push to post yours.";
+const heldComments = () => olderScope() && pendingComments();
 // A Finish that couldn't tell what reached GitLab holds the next one (#19): drafts still on the MR, or a summary not yet seen
 function heldPop(where) {
   const drafts = S.held === "drafts";
@@ -1502,19 +1505,18 @@ function submitPop(where) {
   const waiting = S.checking && !mark; // Submit needs GitHub's latest threads; Mark as reviewed posts nothing, so it never waits
   const go = S.busy === "posting" ? `<button class="primary busy" disabled><span class="spin"></span> ${mark ? "Finishing…" : "Posting…"}</button>`
     : !mark && lost() ? `<button class="primary" data-act="exit">Exit to sign in</button>`
-    : `<button class="primary" id="finish-go" data-act="submit" ${waiting ? 'disabled title="Waiting for GitHub\'s latest comments"' : ""}>${mark ? "Finish review" : `Submit as ${esc(acctLogin())}`}</button>`;
+    : `<button class="primary" id="finish-go" data-act="submit" ${!mark && heldComments() ? `disabled title="${HELD}"` : waiting ? 'disabled title="Waiting for GitHub\'s latest comments"' : ""}>${mark ? "Finish review" : `Submit as ${esc(acctLogin())}`}</button>`;
   return `<div class="pop submit-pop" style="${where}">
     <h3>Finish your review</h3>
-    <span class="fineprint">${mark && keepText ? "" : `<span id="posting">${!mark && lost() ? `${esc(S.lostAs)} is signed out, so this can't be submitted yet. Your comments and summary are kept.` : olderScope() && pendingComments() ? (pendingReplies() ? `${plural(pendingReplies(), "reply", "replies")} will be posted with it, as one review.` : "Only your summary and verdict post now.") : pend ? `${drafts()} will be posted with it, as one review.` : "No inline comments yet."}</span> `}${viewedCount()} of ${scopedFiles().length} files viewed.</span>
+    <span class="fineprint">${mark && keepText ? "" : `<span id="posting">${!mark && lost() ? `${esc(S.lostAs)} is signed out, so this can't be submitted yet. Your comments and summary are kept.` : heldComments() ? HELD : pend ? `${drafts()} will be posted with it, as one review.` : "No inline comments yet."}</span> `}${viewedCount()} of ${scopedFiles().length} files viewed.</span>
     ${S.checking && !lost() ? '<span class="fineprint checking"><span class="spin"></span> Checking GitHub for new comments…</span>' : ""}
-    ${S.webDrafts ? '<span class="fineprint race">You have 2 unpublished comments from GitLab. They\'ll be posted too.</span>' : ""}
-    ${olderScope() && pendingComments() ? `<span class="fineprint race">Your ${plural(pendingComments(), "comment", "comments")} ${pendingComments() > 1 ? "wait" : "waits"} for its commits: GitLab places new comments only on the latest push. Replies still post.</span>` : ""}
+    ${S.webDrafts ? '<span class="fineprint race">The 2 comments you started on GitLab will be posted with it.</span>' : ""}
     ${racedThreads().map(t => `<span class="fineprint race">${person(t.resolvedBy).name} resolved a thread you replied to since the review loaded. Your reply still posts; the thread stays resolved.</span>`).join("")}
     ${S.sumSaved != null ? '<span class="fineprint race">Couldn\'t read your saved summary, so this box is empty. The saved one won\'t be changed.</span>' : ""}
     <textarea id="summary" placeholder="Leave a summary (optional)" ${mark ? "disabled" : ""}>${esc(S.sumText)}</textarea>
     <div class="verdicts" onchange="verdictChanged()">
       ${radio(0, "Comment", "Feedback without a verdict")}
-      ${olderScope() ? '<label class="off" title="GitLab approves only the latest push"><input type="radio" name="v" disabled> <span>Approve<small>GitLab approves only the latest push: review all commits to approve</small></span></label>' : radio(1, "Approve", "Ready to merge")}
+      ${olderScope() ? '<label class="off" title="GitLab approves only the latest push. Review up to it to approve."><input type="radio" name="v" disabled> <span>Approve<small>Ready to merge</small></span></label>' : radio(1, "Approve", "Ready to merge")}
       ${radio(2, "Request changes", "Must be addressed before merging")}
       <div class="sep"></div>
       ${(left => `<label ${left ? 'class="off" title="Mark as reviewed records the files you viewed; there are none left to record yet"' : ""}><input type="radio" name="v" ${left ? "disabled" : ""} ${mark ? "checked" : ""}> <span>Mark as reviewed<small>${left ? `View every file first: ${viewedCount()} of ${scopedFiles().length} viewed` : "Nothing is posted to GitHub"}</small></span></label>`)(viewedCount() < scopedFiles().length)}</div>
@@ -1615,7 +1617,7 @@ function threadBlock(t) {
   const reply = (r, i) => r.who === "me" ? postedComment(`r:${t.id}:${i}`, ME.name, r.text, "Delete this reply on GitHub?", t.path, t.start, t.line)
     : `<div class="c reply"><div class="who">${person(r.who).name}</div><div>${esc(r.text)}</div></div>`;
   const pending = mine.map((text, i) => `<div class="c reply"><div class="who">${ME.name} <span class="pill pend">Pending</span><span class="acts"><button data-act="reply-edit" data-id="${t.id}" data-i="${i}">Edit</button><button data-act="reply-del" data-id="${t.id}" data-i="${i}">Delete</button></span></div><div>${esc(text)}</div></div>`).join("");
-  const raced = S.typedOn === t.id && S.replyTo === t.id && t.state === "resolved" ? `<div class="c reply race">${person(t.resolvedBy).name} resolved this thread. Your reply still posts, and it stays resolved.</div>`
+  const raced = S.typedOn === t.id && S.replyTo === t.id && t.state === "resolved" ? `<div class="c reply race">${person(t.resolvedBy).name} resolved this thread. Your reply still posts; the thread stays resolved.</div>`
     : t.resolvedMeanwhile && mine.length ? `<div class="c reply race">${person(t.resolvedBy).name} resolved this after you replied. Your reply still posts; the thread stays resolved.</div>` : "";
   const box = S.replyTo === t.id ? `<textarea id="draft" placeholder="Reply to ${p.name}…" aria-label="Reply">${esc(S.draftText)}</textarea>
     <div class="actions"><span class="fineprint">Posted when you finish the review · <kbd>⌘↩</kbd> reply · <kbd>Esc</kbd> cancel</span><button class="secondary" data-act="reply-cancel">Cancel</button><button class="primary" data-act="reply-save">Reply</button></div>`

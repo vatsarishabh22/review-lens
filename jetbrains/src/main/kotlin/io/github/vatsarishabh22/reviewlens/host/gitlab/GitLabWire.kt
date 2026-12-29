@@ -5,6 +5,8 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.github.vatsarishabh22.reviewlens.core.*
 import java.net.URI
+import java.security.MessageDigest
+import java.util.HexFormat
 
 // GitLab's wire: the GraphQL GitLabClient sends and how it reads GitLab's answers into the host-neutral types (spec/gitlab.md,
 // The flow). The list reads run alongside, as one with all of them took 4.8 to 6.4 s for 100 MRs and each alone about 3 s;
@@ -86,6 +88,9 @@ internal object PushedFiles {
     /** A renamed file is there by both its names. */
     const val QUERY = "query(\$p:ID!,\$n:String!){project(fullPath:\$p){mergeRequest(iid:\$n){diffHeadSha diffStatsSummary{fileCount} diffStats{path}}}}"
 
+    /** How much alike, in percent, GitLab calls a file renamed (its source, 18.5 and 19). A comment on one sent with another old name posts and answers 500 each time (measured). */
+    const val RENAMED_AT = 30
+
     /** GitLab refuses 120 paths in one query (measured signed in). */
     const val IDS_AT_ONCE = 100
     const val IDS_QUERY = "query(\$p:ID!,\$ref:String!,\$paths:[String!]!){project(fullPath:\$p){repository{blobs(ref:\$ref,paths:\$paths,first:$IDS_AT_ONCE){nodes{path oid}}}}}"
@@ -104,6 +109,38 @@ internal object PushedFiles {
         return blobs.nodes().associate { it.get("path").asString to it.get("oid").asString }
     }
 }
+
+/** One push to an MR, as its diff versions list it: a comment is placed on its [head] against its [base]. */
+internal data class Push(val base: String, val start: String, val head: String)
+
+/** A diff version as a [Push]; null while GitLab still works it out. */
+internal fun pushOf(version: JsonObject): Push? = Push(version.str("base_commit_sha") ?: return null, version.str("start_commit_sha") ?: return null, version.str("head_commit_sha") ?: return null)
+
+/**
+ * The draft for new comment [c] on [push] (spec/gitlab.md, Where a comment goes), [lines] what its file changed there; null: nothing.
+ */
+internal fun commentBody(c: Draft, push: Push, lines: LineChanges?): Map<String, Any?> {
+    val file = lines ?: LineChanges(c.path, emptySet(), emptySet())
+    // an added line has no old number to say, and an unchanged one without it is never placed
+    fun at(n: Int) = mapOf("new_line" to n) + if (n in file.added) emptyMap() else mapOf("old_line" to file.oldLine(n))
+    fun end(n: Int) = at(n) + mapOf("type" to if (n in file.added) "new" else null, "line_code" to "${sha1(c.path)}_${file.oldLine(n)}_$n")
+    val from = c.startLine
+    return mapOf("note" to if (from == null) c.body else suggestionsReaching(c.line - from, c.body),
+        "position" to mapOf("position_type" to "text", "base_sha" to push.base, "start_sha" to push.start, "head_sha" to push.head,
+            "old_path" to (file.oldPath ?: c.path), "new_path" to c.path) + at(c.line) + if (from == null) emptyMap() else mapOf("line_range" to mapOf("start" to end(from), "end" to end(c.line))))
+}
+
+/** A discussion's global id as REST names it. */
+internal fun restId(thread: String) = thread.substringAfterLast('/')
+
+/**
+ * The one draft for your [replies] to [thread], as GitLab keeps one of yours a thread; [resolved] says it stays so, or
+ * publishing would open it again (both measured).
+ */
+internal fun replyBody(thread: String, replies: List<Draft>, resolved: Boolean): Map<String, Any?> =
+    mapOf("note" to replies.joinToString("\n\n") { it.body }, "in_reply_to_discussion_id" to restId(thread)) + if (resolved) mapOf("resolve_discussion" to true) else emptyMap()
+
+private fun sha1(text: String) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(text.toByteArray()))
 
 internal const val RESOLVE = "mutation(\$id:DiscussionID!,\$resolve:Boolean!){discussionToggleResolve(input:{id:\$id,resolve:\$resolve}){errors}}"
 internal const val EDIT_NOTE = "mutation(\$id:NoteID!,\$body:String!){updateNote(input:{id:\$id,body:\$body}){errors}}"
@@ -183,5 +220,6 @@ fun gitlabList(list: JsonObject, commits: JsonObject?, counts: JsonObject?, revi
 private fun gitlabViewer(list: JsonObject): String? = list.obj("currentUser")?.str("username")
 
 private fun JsonObject.obj(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject
-private fun JsonObject.str(key: String) = get(key)?.takeUnless(JsonElement::isJsonNull)?.asString
+internal fun JsonObject.str(key: String) = get(key)?.takeUnless(JsonElement::isJsonNull)?.asString
+internal fun JsonObject.long(key: String) = get(key)?.takeUnless(JsonElement::isJsonNull)?.asLong
 private fun JsonObject.int(key: String) = get(key)?.takeUnless(JsonElement::isJsonNull)?.asInt

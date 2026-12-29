@@ -77,6 +77,13 @@ interface FinishSync {
     fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>)
 }
 
+/** Why a Finish on [host] failed ([e]), once what it had sent is taken back; not all [undone]: the drafts stay, and the host's page is the place to look. */
+fun finishFailure(e: CliException, undone: Boolean, host: String, unit: ReviewUnit): CliException = when {
+    !undone -> CliException("Review Lens can't tell what reached $host. Open the ${unit.noun} on $host before you finish again")
+    e.timedOut -> CliException("${e.message.orEmpty().trimEnd('.')}. Nothing was posted")
+    else -> e
+}
+
 /** A host's checks on a review's head (spec/README.md, Checks). */
 interface ChecksSource {
     fun checks(number: Int): Checks
@@ -84,20 +91,21 @@ interface ChecksSource {
 
 /**
  * The host's answer to "what will you take on this review now": the rules, their data and their words are the host's
- * own (GitHub's: `GitHubSlot`). Pure, so the Finish popup can ask on every keystroke on EDT.
+ * own (`GitHubSlot`, `GitLabSlot`). Pure, so the Finish popup can ask on every keystroke on EDT.
  */
 interface ReviewSlot {
     /** Comments the viewer began on the host's website, which Finish posts with theirs. */
     val started: Int
 
-    /** Why [verdict] can't end this review whatever is written (greys its choice), or null. */
-    fun denied(verdict: Verdict): String?
+    /** Why [verdict] can't end this review from a scope ending at [scopeEnd] whatever is written (greys its choice), or null. */
+    fun denied(verdict: Verdict, scopeEnd: String): String?
 
     /** Why the [outbox] can't post from a scope ending at [scopeEnd] whatever the verdict (said in place of "will be posted"), or null. */
     fun held(outbox: Outbox, scopeEnd: String): String?
 
-    /** Why the host won't take this review as it is now (greys Submit), or null. */
-    fun refusal(verdict: Verdict, summary: String, outbox: Outbox, scopeEnd: String): String?
+    /** Why the host won't take this review as it is now (greys Submit), or null: [held], [denied], then a review that says nothing. */
+    fun refusal(verdict: Verdict, summary: String, outbox: Outbox, scopeEnd: String): String? = held(outbox, scopeEnd) ?: denied(verdict, scopeEnd)
+        ?: if (verdict != Verdict.APPROVE && summary.isBlank() && outbox.size + started == 0) "Add a summary or an inline comment to post a ${verdict.label.lowercase()} review." else null
 }
 
 enum class ChecksState { NONE, RUNNING, FAILING, PASSED }

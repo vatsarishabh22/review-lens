@@ -317,7 +317,7 @@ GitHub client. Change a rule here first, then in every editor, in the same PR.
 | `git-changes`, `git-blame` | `git diff --raw/--numstat -z`, `git blame --porcelain` |
 | `suggestion` | A comment body's text and suggestion blocks |
 | `github/viewed-answer`, `github/refusal`, `github/checks` | GitHub's Viewed answer, error body, checks rollup |
-| `gitlab/list-answer`, `gitlab/refusal`, `gitlab/checks` | GitLab's list answers, error body, pipeline |
+| `gitlab/list-answer`, `gitlab/refusal`, `gitlab/checks`, `gitlab/comment-draft` | GitLab's list answers, error body, pipeline, a new comment as its draft |
 
 [`code-files.json`](code-files.json) is the one list of which files are code (GitHub Linguist's names and extensions),
 for the impact map's "not available" line; every editor reads it as is, and the JetBrains suite checks each extension

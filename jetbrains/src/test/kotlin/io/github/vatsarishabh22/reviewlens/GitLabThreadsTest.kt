@@ -77,7 +77,7 @@ class GitLabThreadsTest {
             }
             start()
         }
-        return GitLabClient(GitLabApi("gitlab.com", "tok", root = "http://127.0.0.1:${server!!.address.port}", http = java.net.http.HttpClient.newHttpClient()), "acme/shop")
+        return GitLabClient(GitLabApi("gitlab.com", "tok", root = "http://127.0.0.1:${server!!.address.port}", http = java.net.http.HttpClient.newHttpClient()), "acme/shop") { emptyMap() }
     }
     private fun variables() = sent.map { it.getAsJsonObject("variables").toString() }
 
