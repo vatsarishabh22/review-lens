@@ -51,6 +51,12 @@ class HostViewedTest {
         assertEquals(emptyList<String>(), warned)
     }
 
+    @Test
+    fun `what changed since you viewed it is the host's own ticks to say, and one that keeps none can't`() {
+        fun since(viewed: ViewedSync?) = host(viewed).viewedSince(1, "h2", listOf(a, b), listOf(a))
+        assertEquals(answer!!.files, since(viewedSync)); assertEquals(emptyMap<String, ViewedState>(), since(null))
+    }
+
     /** A tick goes where the load read the review, never to the account's pick, which names the listed repository. */
     @Test
     fun `a review's ticks go to its own repository whatever the list shows`() {

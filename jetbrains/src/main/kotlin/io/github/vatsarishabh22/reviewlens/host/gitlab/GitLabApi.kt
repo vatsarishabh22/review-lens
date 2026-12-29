@@ -43,6 +43,12 @@ class GitLabApi(
     fun pages(query: String, variables: Map<String, Any?>, timeoutMs: Int, info: (JsonObject) -> JsonObject?): List<JsonObject> =
         transport.pages(timeoutMs, info) { after, left -> query(query, variables + ("endCursor" to after), timeoutMs, left) }
 
+    /** GraphQL reads that are one read together (spec/README.md, rule 7): all of them within one [timeoutMs]. */
+    fun oneRead(timeoutMs: Int): (query: String, variables: Map<String, Any?>) -> JsonObject {
+        val until = System.nanoTime() + timeoutMs * 1_000_000L
+        return { read, variables -> query(read, variables, timeoutMs, ((until - System.nanoTime()) / 1_000_000).toInt()) }
+    }
+
     /**
      * Runs the one GraphQL mutation [field] of [mutation]. A refusal, nothing changed: an error naming its `path` or
      * `locations` with [field] null, or [field]'s own `errors` list, both in a 200 (measured). Any other error may have

@@ -210,7 +210,7 @@ fun allViewed(viewed: Int, total: Int) = total > 0 && viewed == total
 /**
  * A started review's line in the PR list (spec/README.md, the list's table; spec/cases/list-status.json). [ticked] is
  * any tick, of any version; [headMoved] is the PR's head past the one you last reviewed; [changedSince] is how many of
- * the files you viewed the host marks changed since (null until it answers, or with no host to ask).
+ * the files you viewed the host says changed since (null until it answers, or with no host to ask).
  */
 data class ReviewProgress(
     val viewed: Int, val total: Int, val verdict: Verdict? = null, val headMoved: Boolean = false, val drafts: Int = 0,
@@ -244,8 +244,8 @@ data class ReviewProgress(
 }
 
 /**
- * How many of [viewedThen] (the files you viewed at the version you last reviewed) the host marks changed since
- * (DISMISSED: it un-marks a file once its content changes, never for a rebase). Null when the host can't say: ticks it
+ * How many of [viewedThen] (the files you viewed at the version you last reviewed) the host says changed since
+ * (DISMISSED: a file's content changed, never for a rebase alone). Null when the host can't say: ticks it
  * hasn't got yet ([unsent]), or none of [viewedThen] ticked on it at all (another login, ticks from before the sync);
  * and null rather than 0 when the PR now has files outside your review's [scope] (a new file, a narrowed scope, a
  * stacked PR's parent), so a push that only touched those is never taken for a rebase.

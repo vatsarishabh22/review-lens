@@ -51,8 +51,8 @@ in its saved scope (x of N files viewed at their current version); a PR you only
 doesn't mark changed (a rebase that changed none of them) is not news: GitHub keeps a file's Viewed through a rebase or an
 amend that leaves its content alone, and un-marks it (DISMISSED) once its content changes, even if a later push puts the
 viewed content back (measured). The list shows at once; *k* is asked of the host afterwards, for every moved PR with files
-viewed at the version you last reviewed, all at once (GitHub: `pullRequest.files.viewerViewedState`), counting those
-files it marks DISMISSED, and the pill changes when it answers. The host can't say while it lacks your ticks (some
+viewed at the version you last reviewed, all at once (GitHub: `pullRequest.files.viewerViewedState`; GitLab keeps no
+Viewed, so [its files' ids](gitlab.md#files-changed-since-your-review)), counting those files it marks DISMISSED, and the pill changes when it answers. The host can't say while it lacks your ticks (some
 still in `unsent`, or none of them on it: another login), nor that nothing changed when the PR now has files outside
 your review (a new file, a narrowed scope, a stacked PR's parent): the pill stays "New commits". The host is asked
 with a 20 s limit, and a failed ask is quiet.

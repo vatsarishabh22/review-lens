@@ -35,6 +35,14 @@ interface ReviewHost {
     /** How many files [to] changes on top of [from] (two commits), counted by the host without fetching either: a stacked review's own count. */
     fun changedFiles(from: String, to: String): Int
 
+    /**
+     * How the files of review [number] stand at its [head] since you [viewed] some of your review's [scope]: DISMISSED for one of
+     * those changed since, and a path outside [scope] for a file your review hasn't. By the host's own ticks where it keeps
+     * them, else none: it can't say. Throws when it can't be asked.
+     */
+    fun viewedSince(number: Int, head: String, scope: List<FileChange>, viewed: List<FileChange>): Map<String, ViewedState> =
+        this.viewed?.viewedStates(number)?.files.orEmpty()
+
     /** Everyone's threads on a review and the writes to them that can't wait for Finish; null where the host has none yet. */
     val threads: ThreadSync?
 

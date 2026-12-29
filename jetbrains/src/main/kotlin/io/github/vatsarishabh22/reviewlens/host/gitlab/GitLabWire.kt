@@ -81,6 +81,30 @@ fun parsePipeline(data: JsonObject): Checks {
     })
 }
 
+/** The files of an MR's latest push and git's ids of them there (spec/gitlab.md, Files changed since your review). */
+internal object PushedFiles {
+    /** A renamed file is there by both its names. */
+    const val QUERY = "query(\$p:ID!,\$n:String!){project(fullPath:\$p){mergeRequest(iid:\$n){diffHeadSha diffStatsSummary{fileCount} diffStats{path}}}}"
+
+    /** GitLab refuses 120 paths in one query (measured signed in). */
+    const val IDS_AT_ONCE = 100
+    const val IDS_QUERY = "query(\$p:ID!,\$ref:String!,\$paths:[String!]!){project(fullPath:\$p){repository{blobs(ref:\$ref,paths:\$paths,first:$IDS_AT_ONCE){nodes{path oid}}}}}"
+
+    /** [QUERY]'s paths; throws when they are another push's than [head], or fewer than GitLab counts: a file missing here would hide a push. The count itself falls short on some merged MRs (measured). */
+    fun paths(data: JsonObject, head: String): Set<String> {
+        val mr = data.obj("project")?.obj("mergeRequest") ?: throw CliException("GitLab did not return this merge request")
+        val all = mr.get("diffStats")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { it.asJsonObject.str("path") }.orEmpty()
+        if (mr.str("diffHeadSha") != head || all.size < (mr.obj("diffStatsSummary")?.int("fileCount") ?: Int.MAX_VALUE)) throw CliException("GitLab doesn't list every file of this push")
+        return all.toSet()
+    }
+
+    /** [IDS_QUERY]'s ids by path; a path with no file there is left out. */
+    fun ids(data: JsonObject): Map<String, String> {
+        val blobs = data.obj("project")?.obj("repository")?.obj("blobs") ?: throw CliException("GitLab did not return this repository's files")
+        return blobs.nodes().associate { it.get("path").asString to it.get("oid").asString }
+    }
+}
+
 internal const val RESOLVE = "mutation(\$id:DiscussionID!,\$resolve:Boolean!){discussionToggleResolve(input:{id:\$id,resolve:\$resolve}){errors}}"
 internal const val EDIT_NOTE = "mutation(\$id:NoteID!,\$body:String!){updateNote(input:{id:\$id,body:\$body}){errors}}"
 internal const val DELETE_NOTE = "mutation(\$id:NoteID!){destroyNote(input:{id:\$id}){errors}}"

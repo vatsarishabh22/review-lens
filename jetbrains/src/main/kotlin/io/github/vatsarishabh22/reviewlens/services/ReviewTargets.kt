@@ -208,12 +208,13 @@ class ReviewTargets(
         return ReviewProgress(meta.viewedNow(changes).size, changes.size, meta.verdict, meta.headMoved(listed.pr?.headSha), drafts, meta.reviewed.isNotEmpty())
     }
 
-    /** For a review whose head moved, how many of the files you viewed the host marks changed since; null when it can't say. Runs the host's CLI. */
-    fun changedSince(listed: ListedTarget, viewed: ViewedSync): Int? {
-        val number = listed.pr?.number ?: return null
+    /** For a review whose head moved, how many of the files you viewed [host] says changed since; null when it can't say. Asks it over the network. */
+    fun changedSince(listed: ListedTarget, host: ReviewHost): Int? {
+        val pr = listed.pr ?: return null
         val meta = ReviewMeta.load(git, listed.target.key) ?: return null
         val changes = git.changes(meta.range)
-        return changedSince(meta.viewedNow(changes).map { it.path }, changes.map { it.path }, viewed.viewedStates(number).files, meta.unsent)
+        val viewed = meta.viewedNow(changes)
+        return changedSince(viewed.map { it.path }, changes.map { it.path }, host.viewedSince(pr.number, pr.headSha, changes, viewed), meta.unsent)
     }
 
     private fun branches(): List<ListedTarget> {

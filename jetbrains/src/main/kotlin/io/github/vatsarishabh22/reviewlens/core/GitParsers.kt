@@ -11,6 +11,9 @@ data class FileChange(
 ) {
     val name get() = path.substringAfterLast('/')
     val dir get() = path.substringBeforeLast('/', "")
+
+    /** Whether the file with git's id [blob], null when there is none, is still this version: git gives a deleted one an id of zeros. */
+    fun isAt(blob: String?) = if (blob == null) newBlob.all { it == '0' } else blob == newBlob
 }
 
 /** Joins `git diff --raw -z --no-abbrev -M` with `git diff --numstat -z -M` for the same range. */

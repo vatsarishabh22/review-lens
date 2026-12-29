@@ -3321,6 +3321,27 @@ class LostRaceTest : BasePlatformTestCase() {
     private fun remembered() = AccountFile(git).login("github.com")
     private fun listOnce() = io.github.vatsarishabh22.reviewlens.services.ReviewTargets(git).list()
 
+    fun `test the list counts the files you viewed that changed since as its host answers, one with no Viewed of its own too`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        val meta = ReviewMeta.load(git, target.key)!!; val file = git.changes(meta.range).first()
+        ReviewMeta.change(git, target.key) { meta.copy(reviewed = mapOf(file.path to file.newBlob), unsent = null) }
+        listed = listOf(PullRequest(target.prNumber!!, "t", "pr", "f".repeat(40), "main", Person("x", "x")))
+        val told = java.util.concurrent.CopyOnWriteArrayList<String>(); var answer: () -> Map<String, ViewedState> = { throw CliException("offline") }
+        ReviewHosts.kinds = listOf(object : HostKind by kind {
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) =
+                kind.connect(git, server, remotes, list, remembered, via).let { p -> p.copy(host = object : ReviewHost by p.host!! {
+                    override val viewed: ViewedSync? = null
+                    override fun viewedSince(number: Int, head: String, scope: List<FileChange>, viewed: List<FileChange>): Map<String, ViewedState> { told += "$number ${head.take(2)} ${scope.size} ${viewed.map { it.path }}"; return answer() }
+                }) }
+        })
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        fun label(): String { val n = told.size; var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again && told.size > n }); pump(500); return (field(panel, "progress") as Map<*, *>).values.joinToString { (it as ReviewProgress).label } }
+        assertEquals("no answer", "🔄 New commits since your review", label())
+        answer = { mapOf(file.path to ViewedState.DISMISSED) }; assertEquals("🔄 1 file changed since your review", label())
+        answer = { mapOf(file.path to ViewedState.VIEWED) }; val rebased = label(); assertFalse(rebased, "🔄" in rebased)
+        assertEquals("${target.prNumber} ff ${git.changes(meta.range).size} [${file.path}]", told.toSet().single())
+    }
+
     fun `test a first open with two accounts asks before any is used or remembered, load after load`() {
         firstOpen("me", "other", gitIs = "other"); val before = picks.get()
         sh("update-ref", "refs/remotes/origin/pr", head) // a branch, listed with no account, for when none may do

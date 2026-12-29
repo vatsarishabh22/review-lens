@@ -512,10 +512,16 @@ amend that leaves a file alone never counts it. Unlike GitHub, a file whose cont
 counts as unchanged. The rest of the README's rule stands: "New commits" when nothing ticked changed but the MR now has
 files outside your review.
 
+- Whether it has any is read from `mergeRequest.diffStats{path}`, every file of the latest push: complete up to 5,494 files (0.6 to 3.1 s, measured). When it is another push's than the
+  listed head (`diffHeadSha`), or shorter than `diffStatsSummary.fileCount`, the pill keeps "New commits": a file missing there would hide a push.
+  That count itself fell short on 6 of 300 merged MRs and on none of 613 open ones (measured), so a longer list is whole.
+- A deleted file has no blob there, and git's id of it is zeros: one you viewed as deleted is unchanged while it stays deleted, and changed once it is back.
+- `diffStats` has a renamed file by both its names (measured). The old one is no file outside your review, unless there is a file of that name again.
+
 GraphQL `project.repository.blobs(ref: <diffHeadSha>, paths: [<ticked paths>]){nodes{path oid}}` gives git's own blob
 ids (equal to `git ls-tree`, 1.3 s for 3 paths; a path that isn't there is left out). One query takes at most 100 paths
 (GitLab's complexity limit is 250, about 2 a path: 120 paths are refused; 100 of 100 came back); more ticks are asked
-in further queries. It is asked for every moved MR with ticks at once, with the same 20 s limit, and a failed ask is
+in further queries. A submodule has no blob either, so one you viewed always counts as changed. It is asked for every moved MR with ticks at once, 30 s at most for all of an MR's queries, and a failed ask is
 quiet.
 
 ### Stacks

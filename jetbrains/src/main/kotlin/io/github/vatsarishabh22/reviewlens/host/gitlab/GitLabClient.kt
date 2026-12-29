@@ -55,6 +55,22 @@ class GitLabClient(private val api: GitLabApi, private val project: String) : Re
 
     override fun checks(number: Int): Checks = parsePipeline(api.query(PIPELINE_QUERY, mapOf("p" to project, "n" to "$number"), READ_TIMEOUT_MS))
 
+    /**
+     * GitLab keeps no Viewed ticks, so each file you [viewed] is held against git's id of it at [head] (spec/gitlab.md, Files
+     * changed since your review). A renamed file's old name counts as a file of the MR only when there is one again.
+     * ponytail: a submodule has no id there, so a viewed one always counts as changed; its commit is in `repository.tree`.
+     */
+    override fun viewedSince(number: Int, head: String, scope: List<FileChange>, viewed: List<FileChange>): Map<String, ViewedState> {
+        val read = api.oneRead(READ_TIMEOUT_MS)
+        val files = PushedFiles.paths(read(PushedFiles.QUERY, mapOf("p" to project, "n" to "$number")), head)
+        val left = scope.mapNotNull { it.oldPath }.toSet()
+        val ids = mutableMapOf<String, String>()
+        for (paths in (viewed.map { it.path } + left).distinct().chunked(PushedFiles.IDS_AT_ONCE))
+            ids += PushedFiles.ids(read(PushedFiles.IDS_QUERY, mapOf("p" to project, "ref" to head, "paths" to paths)))
+        return files.filter { it !in left || it in ids }.associateWith { ViewedState.UNVIEWED } +
+            viewed.associate { it.path to if (it.isAt(ids[it.path])) ViewedState.VIEWED else ViewedState.DISMISSED }
+    }
+
     override fun resolveThread(threadId: String, resolved: Boolean) = api.mutate("discussionToggleResolve", RESOLVE, mapOf("id" to threadId, "resolve" to resolved), WRITE_TIMEOUT_MS)
     override fun editComment(commentId: String, body: String) = api.mutate("updateNote", EDIT_NOTE, mapOf("id" to commentId, "body" to body), WRITE_TIMEOUT_MS)
     override fun deleteComment(commentId: String) = api.mutate("destroyNote", DELETE_NOTE, mapOf("id" to commentId), WRITE_TIMEOUT_MS)

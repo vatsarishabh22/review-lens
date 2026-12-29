@@ -457,7 +457,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     }
 
     /**
-     * For each PR you ticked files on whose head moved, how many of those files the host marks changed since, asked
+     * For each PR you ticked files on whose head moved, how many of those files the host says changed since, asked
      * while the list is already up: it then says "🔄 k files changed since your review", or nothing new for a rebase.
      */
     private fun fillChangedSince(git: GitClient, listing: Listing, done: () -> Unit) {
@@ -467,9 +467,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         background(project, "Checking what changed since your reviews", {
             // ponytail: one call per moved PR, all at once; one aliased query if many PRs move between lists.
             // Quiet when the host can't be asked: the pills just keep "New commits"
-            val viewed = runCatching { listing.host?.viewed }.getOrNull()
             val targets = ReviewTargets(git)
-            if (viewed == null) emptyMap() else askAll(moved) { targets.changedSince(it, viewed) }.mapKeys { it.key.target.key }
+            listing.host?.let { host -> askAll(moved) { targets.changedSince(it, host) }.mapKeys { it.key.target.key } }.orEmpty()
         }, current = { true }, failed = done) { changed ->
             try {
                 if (this.listing === listing && changed.isNotEmpty()) {
