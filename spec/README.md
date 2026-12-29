@@ -253,7 +253,8 @@ is never compared: hosts move it with each push.
 A summary and a verdict can't be read back, so neither is recorded. Once its comments are settled or can be sent
 again, or when it had none, the box warns while it holds the same text: "Your last Finish may have posted this
 summary. Check *host* before you send it again." One that carried a verdict alone says so too, until a Finish posts or
-the review is marked as reviewed.
+the review is marked as reviewed. With no summary saved since, the box starts with the one that Finish carried: an editor
+that ended never saved what its box held.
 
 ### Viewed sync
 

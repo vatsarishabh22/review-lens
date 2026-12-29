@@ -24,11 +24,11 @@ class ReviewDrafts(private val project: Project) : Disposable {
     /** The review whose saved summary couldn't be read when its box opened: what is typed there never replaces it. */
     @Volatile private var unread: String? = null
 
-    /** The summary of review [key]: what its box held last, else what is saved; null when that can't be read. */
+    /** The summary of review [key]: what its box held last, else what is saved, else what an unsettled Finish carried, as an IDE that ends never closes its box; null when that can't be read. */
     fun summary(key: String): String? {
         unread = null
         typed?.takeIf { it.first == key }?.let { return it.second }
-        return runCatching { review.git?.let { ReviewMeta.load(it, key) }?.summary.orEmpty() }
+        return runCatching { review.git?.let { ReviewMeta.load(it, key) }?.let { it.summary ?: it.uncertain?.summary }.orEmpty() }
             .onFailure { thisLogger().warn("Finish summary not read", it); unread = key }.getOrNull()
     }
 

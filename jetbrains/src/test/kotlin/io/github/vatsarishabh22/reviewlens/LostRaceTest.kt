@@ -3184,7 +3184,8 @@ class LostRaceTest : BasePlatformTestCase() {
         fun stops(because: Exception? = CantTell("GitHub")) { finishStops = because; io.github.vatsarishabh22.reviewlens.ui.finishReview(project, "Sum", Verdict.COMMENT) { posted += "refused: $it" }; assertTrue(waitUntil { service.busy.ending == null }); pump(300); finishStops = null }
         fun unsettled() = savedReview().uncertain?.let { u -> "${u.sent.map { it.body }}${u.summary?.let { " and $it" }.orEmpty()}${if (u.resent == true) " again" else ""}" }
         fun kept() = "${savedReview().drafts.orEmpty().map { it.body + if (it.posted) " posted" else "" }} unsettled ${unsettled()}"
-        fun <T> box(then: (javax.swing.JButton) -> T): String = inFinish { _, popup ->
+        fun <T> box(then: (javax.swing.JButton) -> T): String = inFinish { typed, popup ->
+            typed.text = "" // the summary of the Finish that stopped, which each box starts with
             val go = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.JButton::class.java).single { it.text != "Cancel" }
             assertTrue(waitUntil { go.toolTipText != "Waiting for GitHub's latest comments" }); then(go)
             val said = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.text.JTextComponent::class.java).filter { it.isVisible && !it.isEditable }.map { it.text }
@@ -3195,7 +3196,10 @@ class LostRaceTest : BasePlatformTestCase() {
         drafts.add(change, 1, "one"); stops(CliException("GitHub said no"))
         assertEquals("refused: nothing of it is there", "[one] unsettled null", kept())
         stops(); assertEquals("[one] unsettled [one] and Sum", kept()); assertEquals("no other Finish takes it", 0, drafts.outbox().size)
-        waiting = null; assertEquals("Submit to GitHub false: Couldn't read from GitHub what your last Finish posted. Open Finish review again to check.", box {})
+        waiting = null // no read: these boxes settle nothing
+        assertEquals("an IDE that ended saved no more of its summary", "Sum", inFinish { typed, _ -> typed.text })
+        drafts.typeSummary(target.key, "typed since"); drafts.keepSummary(); assertEquals("typed since", inFinish { typed, _ -> typed.text }); drafts.typeSummary(target.key, ""); drafts.keepSummary()
+        assertEquals("Submit to GitHub false: Couldn't read from GitHub what your last Finish posted. Open Finish review again to check.", box {})
         waiting = 1; assertEquals("Send again true: $waits", box {})
         assertEquals("an empty review left there", true, io.github.vatsarishabh22.reviewlens.ui.holdOf(savedReview().uncertain, io.github.vatsarishabh22.reviewlens.host.github.GitHubSlot("P", head, io.github.vatsarishabh22.reviewlens.host.github.PendingReview("R", 0), false), true, null, Outbox(emptyList(), emptyList()), "GitHub")!!.let { it.again && "no comments in it" in it.words })
         notes.clear(); assertFalse(drafts.edit(drafts.mine().single(), "one, edited")); saidNow().let { said -> assertTrue("$said", said.any { "may have posted this comment" in it }) }
