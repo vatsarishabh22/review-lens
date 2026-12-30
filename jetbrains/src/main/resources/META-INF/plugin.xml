@@ -3,29 +3,49 @@
     <name>Review Lens</name>
     <vendor email="vatsarishabh22@gmail.com" url="https://github.com/vatsarishabh22/review-lens">Rishabh Vatsa</vendor>
     <description><![CDATA[
-        <p>Review GitHub pull requests inside your IDE, with the whole codebase around them.</p>
+        <p>Review GitHub pull requests and GitLab merge requests inside your IDE, with the whole codebase around them.</p>
         <p>A diff page shows the lines that changed. To judge them you need the rest: the caller, the test, the config.
-        Review Lens checks the pull request out in the window you already have open, so you read full files with every
+        Review Lens checks the change out in the window you already have open, so you read full files with every
         IDE tool, then puts you back exactly where you were.</p>
         <ul>
           <li><b>Your work stays safe:</b> uncommitted changes are parked in a named git stash and restored exactly on Exit.</li>
           <li><b>Read the change in context:</b> full files, read-only, with changes marked in the gutter and a diff one click away.</li>
-          <li><b>Track progress:</b> &#11088; not viewed, &#9989; viewed, &#128260; changed since viewed, synced with GitHub's Viewed checkboxes.</li>
-          <li><b>See the whole conversation:</b> everyone's GitHub comments under their lines, a Comments tab listing them all, and replies, resolve and edits in place.</li>
+          <li><b>Track progress:</b> &#11088; not viewed, &#9989; viewed, &#128260; changed since viewed. On GitHub, synced with its Viewed checkboxes.</li>
+          <li><b>See the whole conversation:</b> everyone's comments under their lines, a Comments tab listing them all, and replies, resolve and edits in place.</li>
           <li><b>See who else uses what changed:</b> a chip on each changed function lists the places outside the PR that use it, to read and tick off (Python, Java, Kotlin).</li>
-          <li><b>Suggest the fix:</b> comment on several lines, or suggest a change the author applies on GitHub in one click.</li>
-          <li><b>Comment, then post once:</b> inline drafts, replies, a summary and a verdict go to GitHub as a single review.</li>
+          <li><b>Suggest the fix:</b> comment on several lines, or suggest a change the author applies in one click.</li>
+          <li><b>Comment, then post once:</b> inline drafts, replies, a summary and a verdict go to GitHub or GitLab together.</li>
           <li><b>Review only what's new:</b> a reviewed PR shows when new commits arrive, and one click reviews only those.</li>
-          <li><b>Works offline:</b> without GitHub it lists branches instead, and viewed ticks sync later.</li>
+          <li><b>Your accounts, your servers:</b> sign in from the panel, use several accounts, and review on GitHub Enterprise or your own GitLab.</li>
+          <li><b>Works offline:</b> without a connection it lists branches instead, and viewed ticks sync to GitHub later.</li>
         </ul>
-        <p><b>Requires</b> git and the <a href="https://cli.github.com/">GitHub CLI</a> signed in (<code>gh auth login</code>).
-        Open the <b>Review</b> tool window, or click <b>Review PR&hellip;</b> in the toolbar.</p>
+        <p><b>Requires</b> git. Open the <b>Review</b> tool window and sign in to GitHub or GitLab there, or keep using your
+        <code>gh</code> or <code>glab</code> sign-in.</p>
         <p><a href="https://github.com/vatsarishabh22/review-lens/blob/main/jetbrains/README.md">User guide</a> &middot;
         <a href="https://github.com/vatsarishabh22/review-lens">Source</a> &middot;
         <a href="https://github.com/vatsarishabh22/review-lens/issues">Issues</a></p>
     ]]></description>
 
     <change-notes><![CDATA[
+        <h3>0.2.0</h3>
+        <ul>
+          <li><b>GitLab merge requests</b>, on gitlab.com and your company's own server: list them, read them in full
+          files, answer and resolve threads, see the pipeline, then comment, approve or request changes, all without
+          leaving the IDE.</li>
+          <li><b>Sign in from the panel</b> to GitHub or GitLab. The gh and glab command-line tools are now optional; if
+          you use them, their sign-in still works.</li>
+          <li><b>Several accounts:</b> "Reviewing as ▾" shows who you review as and switches account. Each repository
+          remembers its own.</li>
+          <li><b>Company servers:</b> GitHub Enterprise and self-managed GitLab, with a pasted access token, also on their
+          own HTTPS port.</li>
+          <li><b>Forks:</b> the list shows the parent's pull requests, and a click on the repository's name switches.</li>
+          <li><b>Set up from the panel:</b> a project with no remote is connected to a repository, or gets a new one, step
+          by step. A project on both GitHub and GitLab asks once where you review.</li>
+          <li><b>Send again:</b> if a Finish stops halfway, the next one checks what was posted and sends only the rest,
+          so no comment is lost or posted twice.</li>
+          <li>A review goes on when your sign-in ends: your drafts, ticks and summary are kept.</li>
+          <li>Works with projects inside WSL on Windows.</li>
+        </ul>
         <h3>0.1.5</h3>
         <ul>
           <li>Stacked PRs: the list shows a stack as one card ("Stack of 4 PRs", "2 of 4 reviewed"), and each PR is

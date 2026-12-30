@@ -7,11 +7,13 @@ checkout. The approved UX is `prototype/review-lens.html`.
 ```mermaid
 flowchart LR
     L[List] --> F[Fetch] --> S["Start<br/>active.json, park, checkout"] --> R["Read · Viewed · Comment"]
-    R --> FI["Finish<br/>one GitHub review, or mark reviewed"] --> E
+    R --> FI["Finish<br/>one review on the host, or mark reviewed"] --> E
     R --> E["Exit<br/>checkout, restore, delete active.json"]
 ```
 
 ## The flow
+
+The same steps on every host; [gitlab.md](gitlab.md#the-flow) has GitLab's calls.
 
 | Step | What happens | git / GitHub's API |
 |---|---|---|

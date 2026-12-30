@@ -231,6 +231,14 @@ class ForkFetchTest {
             assertSame(host, ReviewHosts.of(work, target))
             // a call picks again, and nobody is signed in to fakehost: the mirror's isn't taken
             assertEquals("This review is on gitlab.com, but no remote is any more: add one there, or exit the review", assertThrows(CliException::class.java) { ReviewHosts.forReview(work, mine) }.message)
+            // signed in to the review's own server: the call goes on there, not stopped by the mirror's sign-in
+            val own = object : ReviewHost by listing("me/shop") { override val server = "fakehost" }
+            ReviewHosts.kinds = listOf(object : HostKind by GitHubKind {
+                override fun claims(server: String, on: Machine) = server == "fakehost"
+                override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) = Pick(own)
+            })
+            ReviewHosts.picked[work.root] = mirror
+            assertEquals("acme/shop", ReviewHosts.forReview(work, target.copy(server = "fakehost")).repository)
         } finally { ReviewHosts.kinds = kinds; ReviewHosts.picked.remove(work.root) }
     }
 

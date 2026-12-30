@@ -228,6 +228,7 @@ class LostSignInTest {
             val left = ReviewHosts.picked[git.root]
             assertEquals(listOf(ReviewUnit.MR, "GitLab", false, false), listOf(ReviewHosts.unitOf(git), ReviewHosts.nameOf(git),
                 left?.let { ReviewHosts.lostOf(it) != null }, left?.let { ReviewHosts.names(it, "gitlab.com", "alice") }))
+            assertEquals("no sign-in to offer: not lost, even with a name", null, ReviewHosts.lostOf(Pick(null, server = "gitlab.com", account = "alice")))
         } finally { ReviewHosts.picked.remove(git.root) }
     }
     @Test

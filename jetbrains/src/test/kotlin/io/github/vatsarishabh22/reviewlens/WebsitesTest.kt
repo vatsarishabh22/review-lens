@@ -100,6 +100,12 @@ class WebsitesTest {
     }
 
     @Test
+    fun `a deploy server beside a copy on a disk is no second website, so no tool is asked what it is`() {
+        remotes("origin" to "/Volumes/usb/shop.git", "heroku" to "https://git.heroku.com/app.git")
+        assertEquals("null null 0", ReviewHosts.forList(git).let { "${it.websites} ${it.host?.server} $askedKnown" })
+    }
+
+    @Test
     fun `a review never waits on the question, on the website the rule picks`() {
         remotes("origin" to "git@github.com:acme/invoices.git", "gitlab" to "https://gitlab.com/acme/invoices.git")
         ReviewHosts.forList(git)

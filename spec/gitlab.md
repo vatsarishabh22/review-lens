@@ -1,23 +1,22 @@
 # GitLab merge requests
 
-Status: **in progress for 0.2.0**. JetBrains lists, opens and reads merge requests on its own sign-in ([Signing in](#signing-in)) or `glab`'s token, reads,
-resolves, edits and deletes their threads and shows their pipeline; Finish comes next, and GitLab ships with all of them. When GitLab ships, the schema, a fixture and the [README](README.md)'s flow
-table change in the same PR, as [CONTRIBUTING](../CONTRIBUTING.md) asks.
+Status: **ships in 0.2.0** (JetBrains). It lists, opens and reads merge requests on its own sign-in
+([Signing in](#signing-in)) or `glab`'s token; reads, resolves, edits and deletes their threads; shows their pipeline; and
+posts a whole review with Finish.
 
-Same product, same flow, same `.git/review-lens/` files. Only the host calls change: `glab` instead of `gh`, merge
-requests (MRs) instead of pull requests. Park, checkout, read-only, scope, "since your last review", Exit and the
+Same product, same flow, same `.git/review-lens/` files. Only the host calls change: GitLab's API instead of GitHub's,
+merge requests (MRs) instead of pull requests. Park, checkout, read-only, scope, "since your last review", Exit and the
 [impact map](impact.md) are plain git and don't change at all.
 
 Every wire fact below was measured on gitlab.com (GitLab 19.7, `glab` 1.131) on a private scratch
-project and on public gitlab.org projects (read only), unless the line says it comes from GitLab's docs. One step is
-not measured yet: approving an MR you didn't open (it needs a second account).
+project and on public gitlab.org projects (read only), unless the line says it comes from GitLab's docs.
 
 ```mermaid
 flowchart LR
-    R["origin's host"] --> H{"Which CLI is<br/>signed in to it?"}
-    H -->|gh| G["GitHub flow<br/>README.md"]
-    H -->|glab| L["GitLab flow<br/>this page"]
-    H -->|neither| B["Branches only<br/>no comments"]
+    R["origin's server"] --> H{"Which kind is it?"}
+    H -->|GitHub| G["GitHub flow<br/>README.md"]
+    H -->|GitLab| L["GitLab flow<br/>this page"]
+    H -->|"neither, or signed out"| B["Branches only<br/>no comments"]
 ```
 
 ## Picking the host
@@ -67,8 +66,8 @@ What git already knows comes first; the host is asked only when git can't say.
    - Tokens, none of which can see it: "None of your accounts can see <repo>".
    - A picked account that lost access is said once ("<account> can't see <repo> any more"), then the order goes on.
    - A sign-in or a pasted token that comes back as another account says so; its token is kept only if you choose to
-     review as that account. Switching is yours. Adding an account from the menu (it keeps the one you review as) is a
-     later piece; the prototype's menu has no such item yet.
+     review as that account. Switching is yours. Adding an account from the menu keeps the one you review as
+     (step 7 of [Signing in](#signing-in)).
    - A company server's kind is kept before its token is, so a signed-in server is never asked.
 
 A fork lists its parent's merge requests as in the README's [Forks](README.md#forks); GitLab names the parent
@@ -79,7 +78,7 @@ Self-managed GitLab works the same way: the host is whatever `origin` points at.
 
 ## Setting up a project
 
-The rule for remotes on one host, the question for two, the line afterwards, the page for a first sign-in, a company's server and connecting a project with no remote are built, a new repository isn't yet; the prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
+The prototype's seven people show every screen. Once per project, the Review panel is one page, "Set up
 reviews for <project>", that asks in this order and skips what is already known: **Where is the code? Who are you there?
 Which repository is it?** (only when the project has no remote) and then the list. No text says "remote" or "origin".
 Afterwards the list has one line on top, "Repository: <repository> on <host>", plain text; it is a menu only when there is
@@ -298,7 +297,7 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
 7. **When the account changes** (the account rule; prototype: "When the account changes"). A click is yours and
    switches; nothing else changes the account in silence. The row names the account (step 5), and a repository remembers
    its account, which every list and review then uses.
-   - **A repository remembers its account and a review follows it** (built). The account a repository is first
+   - **A repository remembers its account and a review follows it.** The account a repository is first
      listed as is kept in `account.json`, for that server (login as the host spells it, and `via`: which sign-in of it, Review
      Lens, gh or glab) with no click; a file without `via` gets the one in use at its next list. A list read never
      replaces the account, and a file with no entry for origin's server (origin moved) counts as nothing remembered, as does a
@@ -408,7 +407,7 @@ else went wrong before it (a keychain that didn't answer, a tool standing in). N
        wrong one: an account no repository uses has no Sign out. One another repository or window uses, or may, stays, and it says so.
      - A pull request opened meanwhile from a balloon ("Review #8 next") takes the screen away, as a review does.
      - From the question, the new account joins its list and the account selected stays selected, with why it was refused.
-   - **The right account on first open** (being built). Asked once per repository, only when two accounts are involved,
+   - **The right account on first open.** Asked once per repository, only when two accounts are involved,
      nothing is remembered for origin's server and you haven't signed out here. The accounts are counted by login, from
      files alone (`accounts.json`, gh's `hosts.yml`), so no token is used and no keychain or tool is asked to count them;
      one that can't be read counts what the others hold.
@@ -656,7 +655,6 @@ GitLab's docs say the author can't approve by default; that refusal comes at ste
 
 ## Open questions
 
-- **A second account.** Approving an MR you didn't open.
 - **A comment on a commit inside a push.** It waits today (`held`). A draft with `commit_id` and that commit as `head_sha`
   was placed and posted on gitlab.com (1 of 1); GitLab then keeps it on the latest push. Not tried on an older server.
 - **Older self-managed GitLab.** Drafts open resolvable threads only since 18.6 (!210553).

@@ -1500,6 +1500,8 @@ class LostRaceTest : BasePlatformTestCase() {
         val open = menu.choices()[1]
         ReviewLifecycle(git).start(target, head); val n = service.loads; load(); assertTrue(waitUntil { service.loads > n && service.isActive }); pump(500)
         open.pick(); pump(300)
+        val other = (field(panel, "listing") as io.github.vatsarishabh22.reviewlens.services.Listing).websites!!.all.single { it.remote == "gitlab" }
+        assertFalse("nor one that gets past the panel, as the review began in between", service.reviewOn(git, other))
         assertEquals("origin [true, true, true, true]", "${WebsiteChoice(git).remote()} ${rows().map { it.endsWith("greyed") }}")
     }
 
@@ -1529,7 +1531,9 @@ class LostRaceTest : BasePlatformTestCase() {
         click("Connect a new account…"); type(); click("Connect"); click("Cancel"); go.countDown()
         assertTrue(waitUntil { stops.isNotEmpty() }); pump(300)
         assertEquals("back at the question, nothing said", "[true] [] [Review as ann, Connect a new account…]", "$stops $ends ${buttons().map { it.text }}")
-        click("Connect a new account…"); type(); click("Connect"); assertTrue(waitUntil { ends.isNotEmpty() })
+        click("Connect a new account…"); type(); card.ask(q.copy(git = GitAs("ben", "SSH key for git.acme.test")), ReviewUnit.MR, "acme/shop", runs)
+        assertEquals("the token typed stays when git's account becomes known", "t", com.intellij.util.ui.UIUtil.findComponentOfType(card, javax.swing.JPasswordField::class.java)?.let { String(it.password) })
+        click("Connect"); assertTrue(waitUntil { ends.isNotEmpty() })
         assertEquals(listOf("Signed in to git.acme.test as asha"), ends)
     }
 
