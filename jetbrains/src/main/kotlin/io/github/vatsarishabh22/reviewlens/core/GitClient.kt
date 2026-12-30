@@ -85,7 +85,7 @@ class GitClient(val root: Path) {
         val all = git("for-each-ref", "--format=%(refname:lstrip=2)%09%(worktreepath)", "refs/heads").lines().filter { it.isNotBlank() }.associate { it.substringBefore('\t') to it.substringAfter('\t', "") }
         val usual = listOfNotNull(runCatching { git("config", "init.defaultBranch") }.getOrNull(), "main", "master")
         val main = usual.firstOrNull { it in all } ?: on ?: all.keys.firstOrNull() ?: usual.first()
-        return FirstUpload(main in all, on, main, all[main]?.takeIf { main != on && it.isNotEmpty() && Files.exists(Path.of(it)) })
+        return FirstUpload(main in all, on, main, all[main]?.takeIf { main != on && it.isNotEmpty() }?.let(Path::of)?.takeIf(Files::exists)?.toString()) // spelled as this system does, git writes / on Windows too
     }
 
     fun defaultBase(remote: String): String =

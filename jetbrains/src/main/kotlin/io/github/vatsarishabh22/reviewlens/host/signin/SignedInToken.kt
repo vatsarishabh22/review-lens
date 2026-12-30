@@ -29,7 +29,8 @@ class SignedInToken(
         val mine = CompletableFuture<String?>()
         val running = renewals.putIfAbsent(key, mine)
         if (running == null) try {
-            run(Runnable { try { mine.complete(renew(refused)) } catch (e: Throwable) { mine.completeExceptionally(e) } finally { renewals.remove(key, mine) } })
+            // out of the map before it is answered: a call right after the answer starts its own, never reads this one's again
+            run(Runnable { val done = runCatching { renew(refused) }; renewals.remove(key, mine); done.fold(mine::complete, mine::completeExceptionally) })
         } catch (e: Throwable) { // not scheduled: no renewal, and none left waiting in the map for later calls
             renewals.remove(key, mine); mine.complete(null)
         }

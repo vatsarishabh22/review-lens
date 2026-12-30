@@ -286,6 +286,11 @@ class CompanyServerTest {
         assertEquals("[glpat-1] [asha] glpat-1 []", "$calls ${accounts.held("git.acme.test")} ${own.tokens!!.token(1_000)} ${accounts.held("other.test")}")
         // a 401 on a call, the server asked whose it is: still asha's, in trouble, short of a scope, then refused there too
         assertEquals("no other token", listOf("glpat-1", null, null), listOf({ "asha" }, { throw CliException("GitLab didn't finish answering (502)", timedOut = true) }, { throw CliException("That token can't post your review") }).map { says = it; own().tokens!!.renewed("glpat-1", 5_000) })
+        // a call right after an answer asks anew: the one answered is off the list by then, else it gave its old answer again
+        @Suppress("UNCHECKED_CAST") val going = SignedInToken::class.java.getDeclaredField("renewals").apply { isAccessible = true }.get(null) as Map<String, java.util.concurrent.CompletableFuture<String?>>
+        val off = java.util.concurrent.CompletableFuture<Boolean>()
+        says = { going.getValue("git.acme.test asha").whenComplete { _, _ -> off.complete("git.acme.test asha" !in going) }; "asha" }
+        own().tokens!!.renewed("glpat-1", 5_000); assertEquals("answered once off the list", true, off.get(5, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals("kept through them", "glpat-1 1", "${own().tokens!!.token(1_000)} ${vault.size}")
         says = { throw CliException("Token was revoked", refused = true) }
         assertEquals(null, own().tokens!!.renewed("glpat-1", 5_000))

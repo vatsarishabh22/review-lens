@@ -181,6 +181,7 @@ class ConnectTest {
 
     @Test
     fun `before a first upload there is a commit to make, or the main branch to go to`() {
+        sh(dir, "config", "init.defaultBranch", "") // the computer's own setting stays out of it: Git for Windows comes with master
         assertEquals("nothing committed", FirstUpload(false, "main", "main"), git.firstUpload())
         val tree = sh(dir, "hash-object", "-t", "tree", "-w", "/dev/null"); sh(dir, "update-ref", "refs/remotes/backup/main", sh(dir, "commit-tree", "-m", "x", tree))
         assertEquals("what another remote has is no commit of yours", FirstUpload(false, "main", "main"), git.firstUpload("origin"))
