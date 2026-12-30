@@ -9,7 +9,7 @@ JetBrains IDE, version **2026.1 or newer**. New to Review Lens? Start with the [
 
 <p align="center"><img src="../docs/images/demo.gif" alt="Review Lens in 46 seconds: a stack of PRs shows as one card, your unfinished work is parked, see who else uses the changed function, reply to a thread and resolve it, suggest a fix on two lines, mark files viewed, approve and finish, then the same steps on a GitLab merge request"></p>
 
-<p align="center">▶ <a href="https://youtu.be/7Cfu-zS8M4k"><b>Watch the 2-minute narrated tour</b></a>: every feature, start to finish.</p>
+<p align="center">▶ <a href="https://youtu.be/glD2nTeQoOg"><b>Watch the 4-minute narrated tour</b></a>: every feature, start to finish.</p>
 
 ## Install
 
