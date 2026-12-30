@@ -38,24 +38,30 @@ class SpecFixturesTest {
     fun `the stacked PRs' counts load whole`() {
         val text = install("stacks.json")
         val store = StackStore(git)
-        assertSameJson(text, mapOf("seen" to listOf("acme/shop", "me/shop").associateWith(store::parentsIn), "counts" to mapOf("acme/shop" to store.counts("acme/shop"))))
+        assertSameJson(text, mapOf("seen" to listOf("github.com/acme/shop", "github.com/me/shop").associateWith(store::parentsIn), "counts" to mapOf("github.com/acme/shop" to store.counts("github.com/acme/shop"))))
     }
 
     @Test
     fun `a fork's pick of the listed repository loads whole`() {
         val text = install("listed.json")
-        assertSameJson(text, mapOf("repo" to ListedPick(git).repo()))
+        assertSameJson(text, mapOf("repos" to mapOf("github.com" to ListedPick(git).repo("github.com"))))
     }
 
     @Test
     fun `the repository's remembered account loads through its reader`() {
         install("account.json")
-        assertEquals(listOf("octo-reviewer", "Review Lens", null, null), AccountFile(git).let { listOf(it.login("github.com"), it.via("github.com"), it.signedOut("github.com"), it.login("gitlab.com")) })
+        assertEquals(listOf("octo-reviewer", "Review Lens", null, null, "octo-reviewer", "glab"), AccountFile(git).let { listOf(it.login("github.com"), it.via("github.com"), it.signedOut("github.com"), it.login("gitlab.com"), it.signedOut("gitlab.com"), it.leftVia("gitlab.com", "octo-reviewer")) })
+    }
+
+    @Test
+    fun `the website reviewed on loads whole`() {
+        val text = install("website.json")
+        assertSameJson(text, mapOf("remote" to WebsiteChoice(git).remote()))
     }
 
     @Test
     fun `every PR and branch state file loads whole`() {
-        val files = Files.list(fixtures).use { s -> s.map { it.fileName.toString() }.filter { it != "active.json" && it != "stacks.json" && it != "listed.json" && it != "account.json" }.toList() }
+        val files = Files.list(fixtures).use { s -> s.map { it.fileName.toString() }.filter { it != "active.json" && it != "stacks.json" && it != "listed.json" && it != "account.json" && it != "website.json" }.toList() }
         assertTrue("no fixtures found in $fixtures", files.isNotEmpty())
         for (name in files) assertSameJson(install(name), ReviewMeta.load(git, name.removeSuffix(".json"))!!)
     }

@@ -105,7 +105,7 @@ fun finishReview(project: Project, summary: String, verdict: Verdict?, failed: (
     val service = ReviewService.of(project)
     val finished = service.meta?.target?.takeIf { it.prNumber != null } ?: return
     val claim = claimed(project, ReviewService.Ending.POSTING, "Finish review") ?: return
-    if (verdict == null) return endReview(project, claim, finished, "Marked as reviewed. Nothing was posted to ${service.hostName}.")
+    if (verdict == null) return ReviewDrafts.of(project).forgetDoubt().let { endReview(project, claim, finished, "Marked as reviewed. Nothing was posted to ${service.hostName}.") }
     // the host's refusal is the popup's to say, where the click was: caught here, so no second balloon says it too
     // a refusal may be the sign-in lost (a 401 no renewal replaced): the review then says so, its row and Finish ask
     background(project, "Posting your review", { runCatching { ReviewDrafts.of(project).submit(summary, verdict) }.onFailure(service::recheck) }, current = { true }) { result ->
@@ -153,7 +153,7 @@ fun switchAccount(project: Project, git: GitClient, login: String, via: String?,
             { ReviewTargets(git, { ReviewHosts.pickAs(git, login, via).also { pick = it } }, remember = { _, _, _ -> }).list().also { listing = it }.let { it.refusal(login, via) ?: otherSignIn(pick, login, via) }
                 ?: service.meta?.takeIf { reviewing }?.let { meta -> pick?.host?.let { seesReview(git, it, meta.target, listing?.listed, login) } } },
             {
-                val server = pick!!.host!!.server
+                val server = pick!!.let { it.host?.server ?: it.server!! }
                 val same = ReviewHosts.goesAs(git, server, login) && (service.account == null || service.goesAs(server, login))
                 changed = same && via != null && ReviewHosts.viaInUse(git, server, login, service.account) != via
                 service.carry(claim, git, listing!!.heads, same)

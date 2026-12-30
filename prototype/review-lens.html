@@ -43,6 +43,39 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 button:focus-visible, [tabindex]:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 svg { flex: none; }
 
+/* the first minute: the people, the "where" line, the link dialog */
+.people { max-width: 1320px; margin: 0 auto 10px; }
+.people h1 { font-size: 17px; font-weight: 600; margin: 0 0 2px; color: var(--fg); }
+.people p { margin: 0 0 10px; }
+.people .row6 { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+.people .who6 { text-align: left; border: 1px solid var(--line); background: var(--win); color: var(--fg); border-radius: 8px; padding: 8px 10px; display: grid; gap: 2px; align-content: start; }
+.people .who6:hover { background: var(--hover); }
+.people .who6.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.people .who6 small { color: var(--muted); font-size: 12px; }
+.people .story { min-height: 40px; margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; background: var(--panel-2); color: var(--fg); display: flex; gap: 14px; align-items: center; justify-content: space-between; }
+.more { max-width: 1320px; margin: 14px auto; } .more > summary { cursor: pointer; color: var(--muted); }
+.more:not([open]) ~ .rules { display: none; }
+.where-btn { max-width: 100%; } .where-btn b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host-badge { width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; font: 700 8px var(--ui); color: #fff; flex: none; }
+.acct.none { color: var(--muted); font-size: 12px; padding: 3px 16px 8px; display: flex; gap: 6px; align-items: center; }
+.acct.none i { width: 16px; height: 16px; border-radius: 50%; border: 1.3px dashed var(--muted); }
+.signin .num { display: grid; } .signin .num > i { font: 600 11px var(--ui); width: 20px; height: 20px; border-radius: 50%; background: var(--panel-2); color: var(--fg); display: grid; place-items: center; }
+.setup .card { background: var(--win); border-color: var(--line); } .signin .num > div { display: grid; gap: 6px; min-width: 0; } .signin .num input { width: 100%; }
+.signin .opt.big { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--win); cursor: pointer; } .signin .opt.big span span { display: block; }
+.setup { padding: 14px 16px; display: grid; gap: 16px; } .setup h2 { margin: 0; font-size: 16px; }
+.setup .way { display: grid; } .setup .leg { display: grid; grid-template-columns: 24px 1fr; gap: 10px; padding-bottom: 18px; position: relative; }
+.setup .leg:not(:last-child)::before { content: ""; position: absolute; left: 11.5px; top: 26px; bottom: 2px; width: 1px; background: var(--line); }
+.setup .leg > i { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 600 12px var(--ui); background: var(--panel-2); color: var(--muted); }
+.setup .leg.now > i { background: var(--accent); color: #fff; } .setup .leg.done > i { background: none; color: var(--ok); } .setup .leg.done > i svg { width: 22px; height: 22px; }
+.setup .leg > div { min-width: 0; display: grid; gap: 4px; padding-top: 2px; } .setup .leg .q { font-weight: 600; } .setup .leg.later .q { color: var(--muted); font-weight: 500; }
+.setup .sites { display: grid; gap: 6px; } .setup .site { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); } .setup .site:hover { background: var(--hover); }
+.setup .links { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; } .setup label.f input { width: 100%; }
+.setup .detail { padding: 6px 0 0; } .setup .ans { display: grid; grid-template-columns: 16px 1fr; gap: 2px 6px; align-items: start; } .setup .ans .link { grid-column: 2; justify-self: start; } .setup .link { color: var(--accent); }
+.repo-row { display: flex; gap: 6px; align-items: center; padding: 2px 16px 4px; font-size: 12px; color: var(--muted); min-width: 0; } .repo-row b { color: var(--fg); font-weight: 600; }
+.link-dlg { position: absolute; inset: 0; background: rgba(0,0,0,.35); display: grid; place-items: center; z-index: 40; }
+.link-dlg > div { width: 460px; background: var(--win); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 14px 16px; display: grid; gap: 10px; }
+.link-dlg .btns { display: flex; gap: 8px; justify-content: flex-end; }
+
 /* scenario bar (outside the IDE) */
 .scenario { max-width: 1320px; margin: 0 auto 12px; display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
 .scenario h1 { font-size: 15px; font-weight: 600; margin: 0; color: var(--fg); }
@@ -385,9 +418,6 @@ div.cm-row .jump { text-align: left; }
 .acct-btn .avatar { width: 16px; height: 16px; font-size: 7px; grid-row: auto; }
 .acct-pop { left: 10px; top: 26px; width: max-content; min-width: 280px; max-width: 600px; }
 .acct-pop .item { white-space: nowrap; }
-.repo-line { padding: 0 10px 6px; }
-.repo-line .acct-btn { display: block; width: 100%; text-align: left; }
-.repo-line .acct-btn b { display: block; font-size: 12px; }
 .acct-pop b.wrap { overflow-wrap: anywhere; }
 .acct-pop .pop-label { padding: 6px 10px 2px; font-size: 11px; color: var(--muted); }
 /* one line per row: the platform's list popup sizes each row for one (two were clipped in the plugin) */
@@ -466,6 +496,9 @@ div.cm-row .jump { text-align: left; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 
+<section class="people" id="people"></section>
+<div class="frame-scroll"><div class="ide" id="ide"></div></div>
+<details class="more"><summary>All other cases (the older test switches)</summary>
 <div class="scenario">
   <h1>Review Lens prototype</h1>
   <div class="hint">Click the <b>Review</b> icon on the left stripe, open <b>#148</b>, and start a review. Sample data. In review: <kbd>⌥N</kbd> next file, <kbd>⌥R</kbd> mark viewed, <kbd>⌥D</kbd> diff, <kbd>⌥I</kbd> next place to check, <kbd>Esc</kbd> close.</div>
@@ -486,7 +519,7 @@ div.cm-row .jump { text-align: left; }
     <label class="chip-btn" title="The repository's origin, and what git knows from it">Origin <select id="opt-origin">
       <option value="alias" selected>git@github-personal: (SSH alias)</option><option value="plain">git@github.com: (plain SSH)</option>
       <option value="https">https://vatsarishabh22@github.com (user in URL)</option><option value="httpsNone">https://github.com (no user)</option>
-      <option value="gitlab">git@gitlab.com:</option><option value="coSsh">git@git.acme.dev: (company, SSH)</option>
+      <option value="gitlab">git@gitlab.com:</option><option value="labHttps">https://gitlab.com (no user)</option><option value="two">GitHub and GitLab, two remotes</option><option value="bb">https://bitbucket.org</option><option value="coSsh">git@git.acme.dev: (company, SSH)</option>
       <option value="coHttps">https://git.acme.dev (company, answers)</option><option value="coSilent">https://git.acme.dev (company, silent)</option>
       <option value="none">no remote</option><option value="notgit">not a Git repository</option></select></label>
     <label class="chip-btn" title="Tokens Review Lens can already use">Signed in <select id="opt-signed">
@@ -520,7 +553,7 @@ div.cm-row .jump { text-align: left; }
     <button class="chip-btn" id="opt-reset">Reset</button>
   </div>
 </div>
-<div class="frame-scroll"><div class="ide" id="ide"></div></div>
+</details>
 <section class="rules" id="rules"></section>
 
 <script>
@@ -661,6 +694,9 @@ const ORIGINS = {
   https: { url: "https://vatsarishabh22@github.com/acme/invoices.git", kind: "GitHub", who: "vatsarishabh22", by: "the user in origin's URL" },
   httpsNone: { url: "https://github.com/acme/invoices.git", kind: "GitHub", who: null },
   gitlab: { url: "git@gitlab.com:acme/invoices.git", kind: "GitLab", who: "vatsarishabh22", by: "SSH key for gitlab.com", ssh: true },
+  labHttps: { url: "https://gitlab.com/acme/invoices.git", kind: "GitLab", who: null },
+  two: { kind: null, who: null, two: true },
+  bb: { url: "https://bitbucket.org/acme/invoices.git", kind: null, who: null, other: "bitbucket.org" },
   coSsh: { url: "git@git.acme.dev:acme/invoices.git", kind: "GitLab", who: "rishabh", by: "SSH key for git.acme.dev", self: true, ssh: true },
   coHttps: { url: "https://git.acme.dev/acme/invoices.git", kind: null, who: null, self: true, probe: "gitlab" },
   coSilent: { url: "https://git.acme.dev/acme/invoices.git", kind: null, who: null, self: true, probe: "unknown" },
@@ -736,6 +772,8 @@ function resolve(s, dry) {
 // The rule itself, over the tokens you have now: the scenario, a sign-in, a pasted token, a pick or a sign-out all end here
 function decide(s, dry) {
   if (!ORIGINS[s.origin]) { s.auth = "out"; return s; }
+  // the first question isn't answered yet, or never can be: nobody is asked for an account
+  if (ORIGINS[s.origin].two || ORIGINS[s.origin].other) { s.auth = ORIGINS[s.origin].two ? "where" : "other"; s.choice = s.choice || "httpsNone"; return s; }
   Object.assign(s, { gitBlind: false, choices: null, lost: null, pickErr: null, pickWas: false, asks: false });
   if (OUT[s.origin]) { Object.assign(s, { auth: "left", account: null }); return s; }
   const seeing = accountsOf(s.tokens).filter(t => sees(s, t.login)), pushing = seeing.filter(t => pushes(s, t.login));
@@ -970,11 +1008,8 @@ function prList() {
       <div class="stack-bar" aria-label="${done} of ${stack.length} reviewed">${stack.map(pr => `<i class="${listStatus(pr)?.done ? "ok" : pr === next ? "next" : ""}"></i>`).join("")}</div></div>
     <div class="stack-rows"><div class="stack-more up" hidden></div>${stack.map(rail).join("")}<div class="stack-more down" hidden></div></div></div>`;
   // while the lookup gets no answer the header still names what is listed, unconfirmed
-  const unconfirmed = S.fork === "failed", heading = unconfirmed || listedOf(S) === "third" ? "Pull requests from"
-    : S.fork === "gone" ? "Pull requests on this fork · its parent can't be read" : `Pull requests on ${listedOf(S) === "parent" ? "the parent of this fork" : "this fork"}`;
-  const fork = S.fork !== "no" ? `<div class="repo-line" style="position:relative"><button class="acct-btn" data-act="pop" data-pop="repo" title="${esc(repoOf(S))}">
-      ${heading} ▾<b>${wrapName(repoOf(S))}</b></button>${S.pop === "repo" ? repoPop() : ""}</div>` : "";
-  return `${fork}<div class="search">${I.search}<input id="pr-search" placeholder="Search pull requests" aria-label="Search pull requests"></div>
+  if (S.fresh) return freshCard();
+  return `<div class="search">${I.search}<input id="pr-search" placeholder="Search pull requests" aria-label="Search pull requests"></div>
     <div class="section-label">Waiting on you</div>${waiting ? group : ""}${PRS.filter(p => p.requested && !STACK.includes(p.n)).map(p => item(p)).join("")}
     <div class="section-label">Other open</div>${waiting ? "" : group}${PRS.filter(p => !p.requested && !STACK.includes(p.n)).map(p => item(p)).join("")}`;
 }
@@ -1079,7 +1114,7 @@ function commentsList() {
   const filters = [["all", "All"], ["open", "Open"], ["mine", "Mine"], ["pending", "Pending"]].map(([k, l]) => `<button class="${S.cmFilter === k ? "on" : ""}" data-act="cm-filter" data-v="${k}">${l}</button>`).join("");
   const byFile = {}; allComments().filter(pass).forEach(t => (byFile[t.path] ||= []).push(t));
   const rows = Object.entries(byFile).map(([path, ts]) => `<div class="cm-file" title="${esc(path)}">${esc(path)}</div>` + ts.sort((a, b) => (a.state === "resolved") - (b.state === "resolved")).map(t => {
-    const where = t.line ? `line ${t.line}` : `line ${t.oldLine} on an older push`, n = t.replies.length;
+    const where = t.line ? `line ${t.line}` : t.oldLine ? `line ${t.oldLine} on an older push` : "whole file", n = t.replies.length;
     const at = `${esc(t.path)}:${t.line || ""}`;
     if (t.state === "pending") return cmPendingRow(t, at);
     return `<button class="cm-row ${t.state} ${S.jump === at ? "sel" : ""}" data-act="cm-jump" data-path="${esc(t.path)}" data-line="${t.line || ""}"><i class="dot" style="background:${DOT[t.state]}"></i><span><span class="meta"><b>${t.who === "me" ? "You" : person(t.who).name}</b>${PILL[t.state]}<span>${where}</span>${n ? `<span>· ${n} repl${n > 1 ? "ies" : "y"}</span>` : ""}${(S.replies[t.id] || []).length ? '<span class="pill pend">your reply pending</span>' : ""}</span><span class="body">${esc(t.body)}</span></span></button>`
@@ -1091,9 +1126,9 @@ function commentsList() {
 const withLook = t => ({ ...t, ...(LOOK[t.login] || { initials: t.login.slice(0, 2).toUpperCase(), color: "#888" }) });
 const acctLogin = () => S.mode === "review" && S.revAs ? S.revAs : S.account;
 const acct = () => withLook(S.tokens.find(t => t.login === acctLogin()) || { login: acctLogin() || "?", via: "" });
-const hostName = () => S.self ? SELF : S.gl ? "gitlab.com" : "github.com";
+const hostName = () => ORIGINS[S.origin]?.other || S.other || (S.self ? SELF : S.gl ? "gitlab.com" : "github.com");
 // a company server's kind: what it answered when asked signed out (spec/gitlab.md, "Picking the host"), or what you set on the token card
-const hostKind = () => S.self ? ({ gitlab: "GitLab", github: "GitHub Enterprise" }[S.tokenKind] || null) : S.gl ? "GitLab" : "GitHub";
+const hostKind = () => !ORIGINS[S.origin] || ORIGINS[S.origin].two || ORIGINS[S.origin].other || S.other ? null : S.self ? ({ gitlab: "GitLab", github: "GitHub Enterprise" }[S.tokenKind] || null) : S.gl ? "GitLab" : "GitHub";
 // a GitLab repository: gitlab.com, or a company server whose token says GitLab
 const gl = () => hostKind() === "GitLab";
 // GitLab's words for what the UI says in GitHub's (spec/gitlab.md, "What's the same, what differs"): applied to the whole window
@@ -1102,6 +1137,129 @@ const GL_WORDS = [[/github\.com\/login\/device/g, "gitlab.com/oauth/device"], [/
   [/in 15 minutes/g, "in 5 minutes"], [/for 15 minutes/g, "for 5 minutes"], [/\bPRs\b/g, "MRs"], [/\bPR\b/g, "MR"], [/#(1[45]\d)\b/g, "!$1"]];
 // a name that must survive the swap (the token card's "GitHub Enterprise" choice) is written with an entity, Git&#72;ub
 const glWords = html => GL_WORDS.reduce((h, [re, to]) => h.replace(re, to), html);
+// ---------- the first line: where this code is ----------
+// a name that must survive glWords, as both providers can be named on one screen
+const hub = t => t.replace(/GitHub/g, "Git&#72;ub").replace(/github/g, "git&#104;ub");
+const BADGE = { GitLab: ["GL", "#e2622b"], GitHub: ["GH", "#57606a"], "GitHub Enterprise": ["GH", "#57606a"] };
+const badgeOfHost = kind => { const [t, c] = BADGE[kind] || ["?", "#8b8f98"]; return `<span class="host-badge" style="background:${c}">${t}</span>`; };
+const known = () => !S.noRemote && !["where"].includes(S.auth);
+const placeWords = () => { const k = hostKind(); return hub(S.self && k ? `${SELF} (${k})` : k || hostName()); };
+// one line once set up: plain text, a menu only when the project is on two providers (or is a fork)
+const choice = () => S.two || S.fork !== "no";
+function whereRow() {
+  if (!known()) return "";
+  const text = `${badgeOfHost(hostKind())}<span>Repository:</span> <b>${esc(S.newName || repoOf(S))}</b> on ${placeWords()}`;
+  return choice() ? `<div class="acct" style="position:relative;padding-bottom:0"><button class="acct-btn where-btn" data-act="pop" data-pop="where">${text} ▾</button>${S.pop === "where" ? wherePop() : ""}</div>` : `<div class="repo-row">${text}</div>`;
+}
+function wherePop() {
+  if (!S.two) return repoPop();
+  const off = S.mode === "review", item = (on, name, at, o) => `<button class="item" data-act="where-use" data-o="${o}" ${off ? "disabled" : ""}><span class="tick">${on ? "✓" : ""}</span><span><b>${name}</b> <span class="who">${at}</span></span></button>`;
+  const rows = item(!S.gl, hub("GitHub"), hub("github.com/acme/invoices"), "httpsNone") + item(S.gl, "GitLab", "gitlab.com/acme/invoices", "labHttps");
+  return `<div class="pop acct-pop"><div class="pop-label">Review this project on</div>${rows}${S.fork !== "no" ? forkRows() : ""}${off ? '<div class="why fineprint">Exit this review first to change it.</div>' : ""}</div>`;
+}
+// ---------- the setup page: once per project, the whole way on one page ----------
+const settingUp = () => S.mode !== "review" && !S.stuck && (S.linkless || ["where", "other", "out", "code", "mismatch"].includes(S.auth)) && !S.notGit;
+function setupPage() {
+  const kind = hostKind(), units = kind === "GitLab" ? "Merge requests" : kind ? "Pull requests" : "Reviews", first = S.noRemote || !kind;
+  const leg = (how, n, q, body = "") => `<div class="leg ${how}"><i>${how === "done" ? I.ok : n}</i><div><span class="q">${q}</span>${body}</div></div>`;
+  const head = `<div><h2>Set up reviews for invoices</h2><span class="fineprint">You do this once for this project.</span></div>`;
+  if (S.auth === "other" || S.other) return `<div class="setup">${S.noRemote ? head : ""}${signIn()}</div>${S.noRemote ? "" : branchList()}`;
+  if (S.linkless) { const inn = S.auth === "in";
+    return `<div class="setup">${head}<div class="way">${leg("done", 1, "Where is the code?", `<span class="ans fineprint">${badgeOfHost(kind)}<span>On ${placeWords()}</span><button class="link" data-act="site-back">Change</button></span>`)}
+      ${inn ? leg("done", 2, "Who are you there?", `<span class="fineprint"><b style="color:var(--fg)">${esc(S.account)}</b></span><button class="link" data-act="add">Use another account</button>`) : leg("now", 2, `Who are you on ${hub(kind)}?`, signIn())}
+      ${inn ? leg("now", 3, "Which repository is it?", signIn()) : leg("later", 3, "Which repository is it?")}${leg("later", 4, "Start reviewing", `<span class="fineprint">${units} waiting for you show here.</span>`)}</div></div>`; }
+  const fix = S.two ? '<button class="link" data-act="reask">Change</button>' : S.self && S.auth === "out" ? `<button class="link" data-act="reask">Not ${hub(kind || "")}?</button>` : "";
+  return `<div class="setup">${head}<div class="way">
+    ${first ? leg("now", 1, "Where is the code?", signIn()) : leg("done", 1, "Where is the code?", `<span class="ans fineprint">${badgeOfHost(kind)}<span><b style="color:var(--fg)">${esc(repoOf(S))}</b> on ${placeWords()}</span>${fix}</span>`)}
+    ${first ? leg("later", 2, "Who are you there?") : leg("now", 2, `Who are you on ${S.self ? SELF : hub(kind)}?`, signIn())}
+    ${S.noRemote && S.site !== "company" ? leg("later", 3, "Which repository is it?") : ""}${leg("later", S.noRemote && S.site !== "company" ? 4 : 3, "Start reviewing", `<span class="fineprint">${units} waiting for you show here.</span>`)}</div>
+    ${S.noRemote ? "" : `<span class="fineprint">No account? <button class="link" data-act="branches">Review a branch instead</button></span>`}</div>${S.showBranches && !S.noRemote ? branchList() : ""}`;
+}
+const branchList = () => `<div class="section-label">Branches</div>${["feat/etl-bucket", "feat/fuzzy-search", "fix/refund-dedupe"].map(b => `<div class="pr" data-act="branch"><span style="grid-row:span 2;color:var(--muted)">${I.branch}</span><div class="t">${b}</div><div class="m"><span>Compared with main</span></div></div>`).join("")}`;
+// the cards of the first question
+function whereCard() {
+  if (S.auth === "where") return `<div class="detail signin"><div class="card"><b>This project is on two websites. Which one do you review on?</b>
+      ${[["httpsNone", "GitHub", "github.com/acme/invoices"], ["labHttps", "GitLab", "gitlab.com/acme/invoices"]].map(([o, k, at]) => `<label class="opt big"><input type="radio" name="place" data-act="place" data-o="${o}" ${S.choice === o ? "checked" : ""}>${badgeOfHost(k)}<span><b>${hub(k)}</b><span class="fineprint">${hub(at)}</span></span></label>`).join("")}
+      <div class="btns"><button class="primary" data-act="where-use" data-o="${S.choice}">Review on ${S.choice === "httpsNone" ? hub("GitHub") : "GitLab"}</button></div><span class="fineprint">You can change it later.</span></div></div>`;
+  if (S.auth === "other" || S.other) { const name = S.other || "Bitbucket", known = name !== "another website" && name !== SELF;
+    return `<div class="detail signin"><div class="card"><b>${known ? `${name} isn't supported yet` : "This website isn't supported yet"}</b>
+      <span class="fineprint">Review Lens works with ${hub("GitHub")} and GitLab today. Requests help decide what comes next.</span>
+      <div class="btns"><button class="primary" data-act="request" data-v="${known ? name : "another website"}">Request ${known ? name : "your website"}</button>${S.noRemote || S.reaskable ? '<button class="secondary" data-act="site-back">Back</button>' : ""}</div>
+      ${S.asked1 ? '<span class="fineprint">Your browser opened the request. Nothing is sent until you submit it there.</span>' : ""}</div></div>`; }
+  return null;
+}
+// no online repository yet: the website, then you, then your own list. Nobody types an address or learns what a remote is
+const siteBtn = (v, badge, name, note) => `<button class="site" data-act="site" data-v="${v}">${badge}<span><b>${name}</b>${note ? `<span class="fineprint" style="display:block">${note}</span>` : ""}</span></button>`;
+const greyBadge = '<span class="host-badge" style="background:#8b8f98">…</span>';
+function siteCard() {
+  if (S.site === "more") return `<div class="detail signin"><div class="card"><b>Which website?</b><div class="sites">${["Bitbucket", "Azure DevOps", "Codeberg", "Gitea"].map(n => siteBtn(n, greyBadge, n)).join("")}${siteBtn("another website", greyBadge, "Another one")}</div><div class="btns"><button class="secondary" data-act="site-back">Back</button></div></div></div>`;
+  if (S.site === "company") return `<div class="detail signin"><div class="card"><b>Paste the repository's address</b><label class="f">Copy it from your browser<input id="link-url" value="https://git.acme.dev/billing/invoices"></label><span class="fineprint">Not there yet? Create it on your company's website first, with no README.</span><div class="btns"><button class="primary" data-act="link-ok">Continue</button><button class="secondary" data-act="site-back">Back</button></div></div></div>`;
+  return `<div class="detail signin"><div class="card"><b>This project isn't connected to a website yet</b><span class="fineprint">Where do you keep it, or where do you want to?</span>
+    <div class="sites">${siteBtn("httpsNone", badgeOfHost("GitHub"), hub("GitHub"))}${siteBtn("labHttps", badgeOfHost("GitLab"), "GitLab")}${siteBtn("company", greyBadge, "My company's own server")}${siteBtn("more", greyBadge, "Another website")}</div></div></div>`;
+}
+const me = () => HUMANS.find(x => x[0] === human)?.[7] || "tom-b";
+const siteName = () => S.gl ? "GitLab" : hub("GitHub");
+const repoOpt = (n, note, on) => `<label class="opt big"><input type="radio" name="repo" data-act="repo-pick" data-v="${n}" ${on ? "checked" : ""}><span><b>${n}</b>${note ? `<span class="fineprint">${note}</span>` : ""}</span></label>`;
+const card = body => `<div class="detail signin"><div class="card">${body}</div></div>`;
+const LINKS = { mine: '<button class="link" data-act="repo-mine">Choose one of my repositories</button>', make: '<button class="link" data-act="repo-new">Create a new one</button>', address: '<button class="link" data-act="by-address">Paste an address</button>' };
+function repoCard() {
+  const at = siteName(), onlyMac = human === "mac";
+  if (S.byAddress) return card(`<b>Paste the repository's address</b><label class="f">Copy it from your browser<input id="link-url" value="https://${S.gl ? "gitlab" : "github"}.com/acme/invoices"></label><div class="btns"><button class="primary" data-act="repo-link">Connect</button><button class="secondary" data-act="by-address">Back</button></div>`);
+  const step = S.make || (onlyMac && !S.mine ? "ask" : null);
+  if (step) return makeCard(step, at, onlyMac);
+  const pick = S.repoPick || (onlyMac ? "" : "acme/invoices"), row = (n, note) => repoOpt(n, note, pick === n);
+  return card(`<b>Your repositories on ${at}</b>${onlyMac ? "" : row("acme/invoices", "Same name as this project")}${row(me() + "/recipes")}${row(me() + "/notes")}
+    <div class="btns"><button class="primary" data-act="repo-link" ${pick ? "" : "disabled"}>Connect</button></div><span class="fineprint">This only connects the project. Nothing is uploaded.</span>
+    <span class="links">${LINKS.make}${LINKS.address}</span>`);
+}
+// a new repository is made on the provider's own page: it asks everything that provider supports
+function makeCard(step, at, onlyMac) {
+  const again = '<button class="secondary" data-act="make-ask">Back</button>';
+  if (step === "ask") return card(`<b>${onlyMac ? `None of your repositories on ${at} is called invoices` : `Create a new repository on ${at}`}</b>
+    <span class="fineprint">${at} opens its own page in your browser, where you choose the name, who can see it and the rest.${S.gl ? "" : " The name and Private are already filled in."}</span>
+    <span class="fineprint" style="color:var(--fg)"><b>Leave the README box off.</b> You already have the files, and a README made there blocks your first upload.</span>
+    <div class="btns"><button class="primary" data-act="make-open">Create on ${at}</button>${onlyMac ? "" : '<button class="secondary" data-act="repo-mine">Back</button>'}</div>
+    ${onlyMac ? `<span class="links">${LINKS.mine}${LINKS.address}</span>` : ""}`);
+  if (step === "wait") return card(`<b>Create the repository in your browser</b><span class="fineprint">When ${at} shows your new repository, come back here.</span>
+    <div class="btns"><button class="primary" data-act="make-look">I created it</button>${again}</div><span class="links"><button class="link" data-act="make-open">Open the page again</button></span>`);
+  if (step === "miss") return card(`<b>No new repository found</b><span class="fineprint">A new repository can take a minute to show here: look again, or paste its address. You are signed in here as <b style="color:var(--fg)">${me()}</b>. Check that your browser uses the same account on ${at}.</span>
+    <div class="btns"><button class="primary" data-act="make-look">Look again</button>${again}</div><span class="links">${LINKS.mine}${LINKS.address}</span>`);
+  if (step === "else") return card(`<b>${S.repoPick} holds other code</b><span class="fineprint">It shares no history with this project, so its ${S.gl ? "merge" : "pull"} requests don't belong here. Nothing was changed.</span>
+    <div class="btns"><button class="primary" data-act="repo-mine">Choose another</button></div><span class="links">${LINKS.make}</span>`);
+  if (step === "full") return card(`<b>${me()}/invoices already has files in it</b><span class="fineprint">It was probably created with a README. ${at} would refuse your upload, so this project isn't connected to it.</span>
+    <span class="fineprint">Create another one with the README box off, or empty this one on ${at} and look again.</span>
+    <div class="btns"><button class="primary" data-act="make-open">Create another one</button><button class="secondary" data-act="make-look">Look again</button></div><span class="links">${LINKS.mine}</span>`);
+  const n = S.newName || me() + "/invoices";
+  return card(`<b>Is this the one you created?</b>${repoOpt(n, "New and empty", true)}
+    <div class="btns"><button class="primary" data-act="repo-link">Connect</button></div><span class="fineprint">This only connects the project. Nothing is uploaded yet.</span><span class="links">${LINKS.mine}</span>`);
+}
+// a new repository is empty: say so, and name the one next step. The first branch uploaded becomes the repository's main one, and the IDE's Push takes the one you are on
+function freshCard() {
+  const at = siteName(), unit = S.gl ? "merge" : "pull";
+  const said = (title, why, act, name) => `<b>${title}</b><span class="fineprint">${why}</span>${act ? `<div class="btns"><button class="primary" data-act="${act}">${name}</button></div>` : ""}`;
+  const body = S.uploaded ? said(`Your code is on ${at}`, `There are no ${unit} requests yet. When someone opens one, it shows here.`)
+    : project === "nocommit" ? said("Make your first commit", `invoices is connected, but git has no commit of it yet, so there is nothing to upload to ${at}.`, "first-commit", "Open Commit")
+    : project === "elsewhere" ? said("Upload main first", `It is open in another folder, ~/invoices-main: open that one and upload from there. The first branch you upload becomes the main one on ${at}.`)
+    : project === "feature" ? said("Switch to main first", `You are on <b style="color:var(--fg)">feature</b>. The first branch you upload becomes the main one on ${at}.`, "to-main", "Switch branch")
+    : said("invoices is connected", `The repository on ${at} is empty, so there is nothing to review yet. Next, upload your code.`, "upload", "Upload your code") + `<span class="fineprint">Git may ask you to sign in once more: it has a sign-in of its own.</span>`;
+  return `<div class="detail signin"><div class="card" style="background:var(--win);border-color:var(--line)">${body}</div></div>`;
+}
+function pushDialog() {
+  return S.pushing ? `<div class="link-dlg"><div><b>Push Commits to invoices</b><span>main → origin : <b>main</b> <span class="fineprint">New</span></span><span class="fineprint">This is PyCharm's own window. Git may ask you to sign in once.</span>
+    <div class="btns"><button class="secondary" data-act="push-cancel">Cancel</button><button class="primary" data-act="push-ok">Push</button></div></div></div>` : "";
+}
+// a company server: one card, the token's page opened with its settings filled in, then the token pasted
+function companyCard() {
+  const kind = hostKind(), units = kind === "GitLab" ? "merge requests" : "pull requests";
+  if (S.probe === "asking") return `<div class="detail signin"><span class="wait fineprint"><span class="spin"></span> Looking at ${SELF}…</span></div>`;
+  if (!kind) return `<div class="detail signin"><div class="card"><b>What does ${SELF} run?</b><span class="fineprint">${S.reask ? "" : "Review Lens couldn't tell. "}Your team's review page shows it.</span>
+      <div class="btns"><button class="primary" data-act="runs" data-v="gitlab">GitLab</button><button class="primary" data-act="runs" data-v="github">GitHub Enterprise</button><button class="secondary" data-act="runs" data-v="other">Something else</button></div></div></div>`;
+  return `<div class="detail signin"><div class="card"><b>Connect to ${SELF} to see ${units}</b>
+      <div class="num"><div><span class="fineprint">First, create a token there. The page opens with the right settings filled in: the ${kind === "GitLab" ? "api" : "repo"} scope.</span><div class="btns"><button class="${S.tokText ? "secondary" : "primary"}" data-act="token-page">Open ${SELF}</button></div></div></div>
+      <div class="num"><div><label class="f">Then paste it here<input id="tok" type="password" value="${S.tokText || ""}" placeholder="${kind === "GitLab" ? "glpat-…" : "ghp_…"}"></label>
+      ${S.tokenErr ? `<span class="err">${esc(S.tokenErr)}</span>` : ""}<div class="btns"><button class="${S.tokText ? "primary" : "secondary"}" data-act="token-save">Connect</button></div></div></div>
+      <span class="fineprint">Kept in your IDE's password store, never in the project.</span></div></div>`;
+}
 // always on top of the Review panel once signed in: who posts, and why that account
 function acctRow() {
   const a = acct();
@@ -1156,11 +1314,14 @@ function addCard() {
 // beside them, which forgets the pick; while the lookup gets no answer, only what is listed (greyed) and gh's choice.
 // One line per row: the platform's list popup sizes each row for one (two were clipped in the plugin)
 function repoPop() {
-  const item = (v, name, note, off) => `<button class="item" data-act="repo-use" data-v="${v}" ${off ? "disabled" : ""}><span class="tick">${listedOf(S) === v ? "✓" : ""}</span><span><b class="wrap">${wrapName(name)}</b> <span class="who" style="display:inline">${note}</span></span></button>`;
+  return `<div class="pop acct-pop" style="width:300px">${forkRows()}${S.mode === "review" ? '<div class="why fineprint">Exit this review first to change it.</div>' : ""}</div>`;
+}
+function forkRows() {
+  const item = (v, name, note, off) => `<button class="item" data-act="repo-use" data-v="${v}" ${off || S.mode === "review" ? "disabled" : ""}><span class="tick">${listedOf(S) === v ? "✓" : ""}</span><span><b class="wrap">${wrapName(name)}</b> <span class="who" style="display:inline">${note}</span></span></button>`;
   const gh = S.fork === "third" ? item("third", THIRD_REPO, "gh's default (gh repo set-default)") : "";
   const rows = S.fork === "failed" ? item(listedOf(S), repoOf(S), "Fork not looked up yet", true)
-    : item("parent", PARENT_REPO, S.fork === "gone" ? "The fork's parent can't be read" : "The repository this fork was made from", S.fork === "gone") + item("origin", FORK_REPO, "This fork (origin)");
-  return `<div class="pop acct-pop" style="width:300px"><div class="pop-label">Pull requests from</div>${rows}${gh}</div>`;
+    : item("parent", PARENT_REPO, S.fork === "gone" ? "The fork's parent can't be read" : "The repository this fork was made from", S.fork === "gone") + item("origin", FORK_REPO, "This fork");
+  return `<div class="pop-label">Pull requests from</div>${rows}${gh}`;
 }
 // Review Lens's own sign-in can't be read (spec/gitlab.md, Signing in, step 6) or wasn't saved (step 3): said, with no card and no other tool asked
 const refusedOpt = () => document.getElementById("opt-refused").value;
@@ -1177,6 +1338,10 @@ function signInCard() {
       <span class="fineprint">Review Lens uses no account in ${esc(repoOf(S))}. Sign in to see its pull requests.</span>
       <div class="btns"><button class="primary" data-act="sign-back" data-login="${esc(who)}">Sign in as ${esc(who)}</button>${others.map(t => `<button class="secondary" data-act="sign-back" data-login="${esc(t.login)}">Use ${esc(t.login)} here</button>`).join("")}</div></div>
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`; }
+  if (S.linkless && S.auth === "in") return repoCard();
+  if (whereCard()) return whereCard();
+  if (S.noRemote && !S.notGit) return siteCard();
+  if (S.self && S.auth === "out") return companyCard();
   const cancel = `<button class="secondary" data-act="signin-cancel">Cancel</button>`;
   if (S.auth === "gone") return `<div class="detail signin">${lostCard(S.goneAs, S.account)}
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
@@ -1230,13 +1395,11 @@ function signInCard() {
       ${S.pickErr ? `<span class="err">${esc(S.pickErr)}</span>` : ""}
       ${(S.choices || S.tokens).map(withLook).map(a => `<label class="opt"><input type="radio" name="acct" data-act="acct-pick" data-login="${a.login}" ${S.account === a.login ? "checked" : ""}><span class="avatar" style="width:18px;height:18px;font-size:8px;grid-row:auto;background:${a.color}">${a.initials}</span><span><b>${a.login}</b> <span class="fineprint">from ${esc(S.tokens.filter(t => t.login === a.login).map(howOf).join(" and "))}${!S.gl && a.login === S.expect ? " · git connects here as this account" : ""}</span></span></label>`).join("")}
       <div class="btns"><button class="primary" data-act="pick-go">Review as ${esc(S.account)}</button><button class="secondary" data-act="add">Connect a new account…</button></div></div>${S.pickWas ? `<p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p>` : ""}</div>`;
-  // no remote: say what's missing in the user's words and offer the one step that fixes it (IntelliJ's Manage Remotes)
   // not a Git repository: nothing to review, and nothing here would make one reviewable
-  if (S.notGit) return `<div class="detail signin"><div class="card"><b>This folder isn't a Git repository</b>
-      <span class="fineprint">Review Lens reviews pull requests from GitHub and merge requests from GitLab. Open a project cloned from one of them to review its changes here.</span></div></div>`;
-  if (S.noRemote) return `<div class="detail signin"><div class="card"><b>This project isn't on GitHub or GitLab yet</b>
-      <span class="fineprint">Pull requests show here once the project is linked to a repository on GitHub or GitLab. Right now it only lives on this computer.</span>
-      <div class="btns"><button class="primary" data-act="remotes">Link a repository…</button></div></div></div>`;
+  if (S.notGit) return `<div class="detail signin"><div class="card" style="background:var(--win);border-color:var(--line)"><b>This project has no git yet</b>
+      <span class="fineprint">A review compares versions of your code, and git keeps those versions. PyCharm can start git here.</span>
+      <div class="btns"><button class="primary" data-act="git-init">Start git here</button></div>
+      <span class="fineprint">Is the code on a website already? Then clone it from there instead.</span></div></div>`;
   // signed out
   const kind = hostKind(), units = kind === "GitLab" ? "merge requests" : kind ? "pull requests" : "pull or merge requests";
   const as = S.expect ? ` as ${S.expect}` : "";
@@ -1251,10 +1414,9 @@ function signInCard() {
       <div class="btns"><button class="primary" data-act="token" ${S.probe === "asking" ? "disabled" : ""}>Paste a token</button></div></div>
     <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`
     : `<div class="detail signin"><div class="card"><b>${S.expect ? `Sign in to GitHub${as}` : "Sign in to GitHub to see pull requests"}</b>
-      <span class="fineprint">${known || "This repository's origin is on github.com. Signed in, "}Review Lens lists the PRs waiting on you and posts your review as you${gl() ? "" : ", and syncs Viewed"}.</span>
+      <span class="fineprint">${known || ""}Review Lens lists the PRs waiting on you and posts your review as you${gl() ? "" : ", and syncs Viewed"}.</span>
       ${blindOnes.length ? `<span class="fineprint">${blindOnes.join(", ")} ${blindOnes.length > 1 ? "are" : "is"} signed in but can't see ${repoOf(S)}.</span>` : ""}
-      <div class="btns"><button class="primary" data-act="signin">Sign in with GitHub</button><button class="secondary" data-act="token">Use a token</button>${other}</div></div>
-    <p class="fineprint">Without signing in, the panel lists this repository's branches to review.</p></div>`;
+      <div class="btns"><button class="primary" data-act="signin">Sign in with GitHub</button>${other}</div></div></div>`;
 }
 // one account held and git connects as another: asked once, over the list it reads; Start waits for the answer
 const asksCard = () => !S.asks ? "" : `<div class="detail signin"><div class="card"><b>Review as ${esc(S.account)}?</b>
@@ -1278,7 +1440,8 @@ function tool() {
   const body = out ? signIn() : (S.mode === "review" ? reviewFiles() : S.stuck ? stuckCard() : S.panel === "list" ? asksCard() + prList() : asksCard() + prDetail());
   const limit = S.limited ? '<div class="limit fineprint"><span class="spin"></span> GitLab is busy (too many calls this minute): trying again in 12 s</div>' : "";
   if (adding()) return `<aside class="tool"><div class="tool-head">Connect a new account</div><div class="tool-body">${addCard()}</div></aside>`;
-  return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${out || S.stuck || S.asks && S.mode !== "review" ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
+  if (settingUp()) return `<aside class="tool"><div class="tool-head">Review</div><div class="tool-body">${setupPage()}</div></aside>`;
+  return `<aside class="tool"><div class="tool-head">${out ? "Pull requests" : title}</div>${S.stuck ? "" : whereRow()}${out || S.stuck || S.asks && S.mode !== "review" ? "" : acctRow()}<div class="tool-body">${limit}${body}</div></aside>`;
 }
 // Finish review and Exit, as the review bar and the Review panel both show them
 const underWay = () => ({ posting: "Posting…", exiting: "Exiting…" })[S.busy]; // why a greyed button is greyed, on hover
@@ -1310,15 +1473,11 @@ function scopePop() {
 }
 // The latest push's commit is the last one: GitLab places new comments and approves only there (spec/gitlab.md, step 3)
 const olderScope = () => gl() && S.scope === "pick" && !S.picked.has(COMMITS.length - 1);
-// A Finish that couldn't tell what reached GitLab holds the next one (#19): drafts still on the MR, or a summary not yet seen
-function heldPop(where) {
-  const drafts = S.held === "drafts";
-  return `<div class="pop submit-pop" style="${where}"><h3>Finish your review</h3>
-    <span class="keep">${drafts ? "Your last Finish couldn't tell what reached GitLab, so 3 of your comments are still drafts on !148. Open the merge request on GitLab and publish or delete them there; Review Lens then works out which ones posted and keeps the rest for your next Finish."
-      : "Your last Finish couldn't tell whether your summary reached GitLab. It shows as posted once GitLab has it; check the merge request if it doesn't."}</span>
-    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="secondary" data-act="held-open">Open !148 on GitLab</button>
-    ${drafts ? '<button class="primary" disabled title="Waiting for your drafts on GitLab">Submit to GitLab</button>' : '<button class="primary" data-act="held-resend">Not posted, send again</button>'}</div></div>`;
-}
+// GitLab places a new comment only on a push's last commit; here every commit but the last was pushed with it
+const HELD = "GitLab takes new comments only on the last commit of a push, and this scope ends inside one. Review up to the latest push to post yours.";
+const heldComments = () => olderScope() && pendingComments();
+// A Finish that stopped, with nobody knowing what reached GitLab (#19): its drafts wait there, or only its summary is in doubt
+const STOPPED = "Your last Finish stopped: 3 comments of yours wait on GitLab unpublished. Send again publishes them and adds no comment twice.";
 // the review's own file can't be read or written: said where it was needed, the text never lost, nothing written over it
 const fileOpt = () => document.getElementById("opt-file").value;
 const fileWhy = () => fileOpt() === "read" ? "Review Lens couldn't read this review's file." : fileOpt() === "write" ? "Review Lens couldn't write this review's file." : "";
@@ -1333,25 +1492,25 @@ function summaryClosed() {
   S.sumNew = false;
 }
 function submitPop(where) {
-  if (S.held) return heldPop(where);
+  const again = S.held === "drafts" && S.vPick !== 3;
   const pend = pendingCount(), v = S.vPick, mark = v === 3, keepText = pend ? `Your ${drafts()} won't be posted; ${pend > 1 ? "they're" : "it's"} kept for next time.` : "";
   const radio = (i, label, hint) => `<label><input type="radio" name="v" ${v === i ? "checked" : ""}> <span>${label}<small>${hint}</small></span></label>`;
   const waiting = S.checking && !mark; // Submit needs GitHub's latest threads; Mark as reviewed posts nothing, so it never waits
   const go = S.busy === "posting" ? `<button class="primary busy" disabled><span class="spin"></span> ${mark ? "Finishing…" : "Posting…"}</button>`
     : !mark && lost() ? `<button class="primary" data-act="exit">Exit to sign in</button>`
-    : `<button class="primary" id="finish-go" data-act="submit" ${waiting ? 'disabled title="Waiting for GitHub\'s latest comments"' : ""}>${mark ? "Finish review" : `Submit as ${esc(acctLogin())}`}</button>`;
+    : `<button class="primary" id="finish-go" data-act="submit" ${!mark && heldComments() ? `disabled title="${HELD}"` : waiting ? 'disabled title="Waiting for GitHub\'s latest comments"' : ""}>${mark ? "Finish review" : again ? "Send again" : `Submit as ${esc(acctLogin())}`}</button>`;
   return `<div class="pop submit-pop" style="${where}">
     <h3>Finish your review</h3>
-    <span class="fineprint">${mark && keepText ? "" : `<span id="posting">${!mark && lost() ? `${esc(S.lostAs)} is signed out, so this can't be submitted yet. Your comments and summary are kept.` : olderScope() && pendingComments() ? (pendingReplies() ? `${plural(pendingReplies(), "reply", "replies")} will be posted with it, as one review.` : "Only your summary and verdict post now.") : pend ? `${drafts()} will be posted with it, as one review.` : "No inline comments yet."}</span> `}${viewedCount()} of ${scopedFiles().length} files viewed.</span>
+    <span class="fineprint">${mark && keepText ? "" : `<span id="posting">${!mark && lost() ? `${esc(S.lostAs)} is signed out, so this can't be submitted yet. Your comments and summary are kept.` : again ? STOPPED : heldComments() ? HELD : pend ? `${drafts()} will be posted with it, as one review.` : "No inline comments yet."}</span> `}${viewedCount()} of ${scopedFiles().length} files viewed.</span>
     ${S.checking && !lost() ? '<span class="fineprint checking"><span class="spin"></span> Checking GitHub for new comments…</span>' : ""}
-    ${S.webDrafts ? '<span class="fineprint race">You have 2 unpublished comments from GitLab. They\'ll be posted too.</span>' : ""}
-    ${olderScope() && pendingComments() ? `<span class="fineprint race">Your ${plural(pendingComments(), "comment", "comments")} ${pendingComments() > 1 ? "wait" : "waits"} for its commits: GitLab places new comments only on the latest push. Replies still post.</span>` : ""}
+    ${S.held === "summary" ? '<span class="fineprint race">Your last Finish may have posted this summary. Check GitLab before you send it again.</span>' : ""}
+    ${S.webDrafts ? '<span class="fineprint race">The 2 comments you started on GitLab will be posted with it.</span>' : ""}
     ${racedThreads().map(t => `<span class="fineprint race">${person(t.resolvedBy).name} resolved a thread you replied to since the review loaded. Your reply still posts; the thread stays resolved.</span>`).join("")}
     ${S.sumSaved != null ? '<span class="fineprint race">Couldn\'t read your saved summary, so this box is empty. The saved one won\'t be changed.</span>' : ""}
     <textarea id="summary" placeholder="Leave a summary (optional)" ${mark ? "disabled" : ""}>${esc(S.sumText)}</textarea>
     <div class="verdicts" onchange="verdictChanged()">
       ${radio(0, "Comment", "Feedback without a verdict")}
-      ${olderScope() ? '<label class="off" title="GitLab approves only the latest push"><input type="radio" name="v" disabled> <span>Approve<small>GitLab approves only the latest push: review all commits to approve</small></span></label>' : radio(1, "Approve", "Ready to merge")}
+      ${olderScope() ? '<label class="off" title="GitLab approves only the latest push. Review up to it to approve."><input type="radio" name="v" disabled> <span>Approve<small>Ready to merge</small></span></label>' : radio(1, "Approve", "Ready to merge")}
       ${radio(2, "Request changes", "Must be addressed before merging")}
       <div class="sep"></div>
       ${(left => `<label ${left ? 'class="off" title="Mark as reviewed records the files you viewed; there are none left to record yet"' : ""}><input type="radio" name="v" ${left ? "disabled" : ""} ${mark ? "checked" : ""}> <span>Mark as reviewed<small>${left ? `View every file first: ${viewedCount()} of ${scopedFiles().length} viewed` : "Nothing is posted to GitHub"}</small></span></label>`)(viewedCount() < scopedFiles().length)}</div>
@@ -1430,7 +1589,7 @@ function fileView(f) {
     return line;
   }).join("");
   const gone = S.threads.filter(t => t.path === f.path && !t.line).length;
-  const strip = gone ? `<div class="outdated-strip">${I.bubble}<span>${gone > 1 ? `${gone} threads on this file aren't` : "1 thread on this file isn't"} on this version: written on an older push or on removed lines.</span><button data-act="cm-show-outdated">Show in Comments</button></div>` : "";
+  const strip = gone ? `<div class="outdated-strip">${I.bubble}<span>${gone > 1 ? `${gone} threads on this file aren't` : "1 thread on this file isn't"} on a line of this version.</span><button data-act="cm-show-outdated">Show in Comments</button></div>` : "";
   // above line 1: "not available" when the IDE can't read the language, else the removed functions still in use
   const removed = (IMPACT[f.path] || []).filter(fn => fn.removed && inScope(fn.c));
   const impactTop = S.noImpact ? (f.path.endsWith(".py") ? `<div class="impact-strip muted">Impact not available for Python in this IDE</div>` : "")
@@ -1452,7 +1611,7 @@ function threadBlock(t) {
   const reply = (r, i) => r.who === "me" ? postedComment(`r:${t.id}:${i}`, ME.name, r.text, "Delete this reply on GitHub?", t.path, t.start, t.line)
     : `<div class="c reply"><div class="who">${person(r.who).name}</div><div>${esc(r.text)}</div></div>`;
   const pending = mine.map((text, i) => `<div class="c reply"><div class="who">${ME.name} <span class="pill pend">Pending</span><span class="acts"><button data-act="reply-edit" data-id="${t.id}" data-i="${i}">Edit</button><button data-act="reply-del" data-id="${t.id}" data-i="${i}">Delete</button></span></div><div>${esc(text)}</div></div>`).join("");
-  const raced = S.typedOn === t.id && S.replyTo === t.id && t.state === "resolved" ? `<div class="c reply race">${person(t.resolvedBy).name} resolved this thread. Your reply still posts, and it stays resolved.</div>`
+  const raced = S.typedOn === t.id && S.replyTo === t.id && t.state === "resolved" ? `<div class="c reply race">${person(t.resolvedBy).name} resolved this thread. Your reply still posts; the thread stays resolved.</div>`
     : t.resolvedMeanwhile && mine.length ? `<div class="c reply race">${person(t.resolvedBy).name} resolved this after you replied. Your reply still posts; the thread stays resolved.</div>` : "";
   const box = S.replyTo === t.id ? `<textarea id="draft" placeholder="Reply to ${p.name}…" aria-label="Reply">${esc(S.draftText)}</textarea>
     <div class="actions"><span class="fineprint">Posted when you finish the review · <kbd>⌘↩</kbd> reply · <kbd>Esc</kbd> cancel</span><button class="secondary" data-act="reply-cancel">Cancel</button><button class="primary" data-act="reply-save">Reply</button></div>`
@@ -1562,8 +1721,8 @@ function render() {
   const ed = document.getElementById("ed"), scroll = ed ? ed.scrollTop : 0;
   const rows = document.querySelector(".stack-rows"), rowsAt = rows && !stackFresh ? rows.scrollTop : null;
   stackFresh = false;
-  const html = titlebar() + `<div class="body">${stripe()}${tool()}<main class="editor-area">${tabs()}${reviewbar()}${editor()}</main></div>` + statusbar() + toast();
-  document.getElementById("ide").innerHTML = gl() ? glWords(html) : html;
+  const html = titlebar() + `<div class="body">${stripe()}${tool()}<main class="editor-area">${tabs()}${reviewbar()}${editor()}</main></div>` + statusbar() + pushDialog() + toast();
+  document.getElementById("ide").innerHTML = asHuman(gl() ? glWords(html) : html);
   const ed2 = document.getElementById("ed"); if (ed2 && keepScroll) ed2.scrollTop = scroll;
   // the stack card keeps where the reviewer scrolled it; shown afresh, it opens at the next PR to review
   const rows2 = document.querySelector(".stack-rows");
@@ -1869,9 +2028,31 @@ document.getElementById("ide").addEventListener("click", e => {
     case "repo-use": S.pop = null; if (t.disabled) break;
       if (t.dataset.v === "third") delete LISTED[S.origin]; else LISTED[S.origin] = t.dataset.v;
       decide(S); say(`Pull requests on ${repoOf(S)}`, t.dataset.v === "third" ? "gh's default: your pick is forgotten." : "Remembered for this project."); break;
-    case "remotes": say("Opens Git › Manage Remotes", "Paste the repository's URL from GitHub or GitLab; Review Lens picks it up at once."); break;
-    case "held-open": say("Opens !148 on GitLab in your browser", "Publish or delete your drafts there, then open Finish review again."); break;
-    case "held-resend": S.held = null; S.pop = null; say("Summary sent again", "Posted on !148."); break;
+    case "link-ok": { const u = document.getElementById("link-url").value.trim(), o = /gitlab\.com/.test(u) ? "labHttps" : /github\.com/.test(u) ? "httpsNone" : /bitbucket|codeberg/.test(u) ? "bb" : "coHttps";
+      goTo(o, "none"); break; }
+    case "site": { const v = t.dataset.v; if (["httpsNone", "labHttps"].includes(v)) { goTo(v, "none"); S.linkless = true; } else if (["company", "more"].includes(v)) S.site = v; else S.other = v; break; }
+    case "site-back": if (S.other && S.noRemote) { S.other = null; S.asked1 = false; } else if (S.other) { Object.assign(S, { other: null, asked1: false, reask: true, tokenKind: null, probe: "unknown" }); } else if (S.linkless) goTo("none", "none"); else S.site = null; break;
+    case "request": S.asked1 = true; say("Opens a request in your browser", `"${t.dataset.v}" is already written in it. No name or address from your project is added.`); break;
+    case "repo-pick": S.repoPick = t.dataset.v; break;
+    case "by-address": S.byAddress = !S.byAddress; break;
+    case "repo-link": if (!S.byAddress && !S.make && S.repoPick && S.repoPick !== "acme/invoices") { S.make = "else"; break; } S.linkless = false; if (S.make === "found" && !S.byAddress) S.fresh = true; else say("This project is connected", "Its reviews show here from now on."); break;
+    case "repo-new": case "make-ask": S.make = "ask"; S.mine = false; break;
+    case "repo-mine": S.make = null; S.mine = true; S.newName = null; S.repoPick = null; break;
+    case "make-open": S.make = "wait"; say(`Opens ${S.gl ? "GitLab" : "GitHub"}'s own "New ${S.gl ? "project" : "repository"}" page`, "In your browser, where you are normally signed in already."); break;
+    case "make-look": S.newName = made === "other" ? me() + "/billing-app" : null; S.make = { miss: "miss", full: "full" }[made] || "found"; if (S.make !== "found") { made = "ok"; drawPeople(); } break;
+    case "first-commit": project = "ready"; drawPeople(); say("Opens PyCharm's own Commit window", "You choose the files and write the message."); break;
+    case "to-main": project = "ready"; drawPeople(); say("Opens PyCharm's own branch list", "You pick main there. This card follows."); break;
+    case "git-init": project = "nocommit"; goTo("none", "none"); drawPeople(); say("PyCharm started git here", "It asked you which folder first."); break;
+    case "upload": S.pushing = true; break;
+    case "push-cancel": S.pushing = false; break;
+    case "push-ok": S.pushing = false; S.uploaded = true; say("Pushed main to origin", "PyCharm uploaded your code."); break;
+    case "reask": if (S.two) goTo("two", "none"); else Object.assign(S, { reask: true, tokenKind: null, probe: "unknown", other: null, tokText: "" }); break;
+    case "branches": S.showBranches = !S.showBranches; break;
+    case "place": S.choice = t.dataset.o; break;
+    case "where-use": { const o = t.dataset.o; if (S.two) SIGNED_AT[S.origin] = S.auth === "in"; const was = S.two; goTo(o, SIGNED_AT[o] ? "rl" : "none", true); if (was) say(`Reviewing on ${S.gl ? "GitLab" : "GitHub"}`, "Remembered for this project."); break; }
+    case "runs": S.pop = null; if (t.dataset.v === "other") { S.other = SELF; S.reaskable = true; break; } S.other = null; if (S.tokenKind !== t.dataset.v) { S.tokenKind = t.dataset.v; S.tokens = []; S.tokText = ""; S.auth = "out"; } S.other = null; break;
+    case "token-page": S.tokText = "glpat-sample-token"; S.tokenErr = null; say(`Opens ${SELF} in your browser`, "In this prototype a sample token is already pasted for you."); break;
+    case "branch": say("Opens the branch for review", "This prototype has sample files for #148 only."); break;
     case "caret": if (e.target.closest(".blame,.plus,.bar button")) return;
       // shift-click selects lines from the caret, as in the IDE; a "+" inside the selection comments on all of them
       S.sel = e.shiftKey && S.caret ? { from: Math.min(S.caret, +t.dataset.line), to: Math.max(S.caret, +t.dataset.line) } : null;
@@ -1959,6 +2140,7 @@ document.getElementById("ide").addEventListener("click", e => {
   render();
 });
 function submitReview() {
+  S.held = null;
   if (gl() && S.vPick === 1 && S.refuseApprove) {
     S.pop = null;
     say("GitLab refused the approval (401)", `Nothing was posted${pendingCount() ? `: your ${drafts()} ${pendingCount() > 1 ? "are" : "is"} kept here as drafts` : ""}. Your project may not let the author approve.`, null, "err");
@@ -2009,6 +2191,8 @@ const SIGNED = [["cli", "gh / glab, both accounts"], ["other", "gh, example-logi
 function cellOf(origin, signed) {
   const s = resolve(Object.assign(blank(), { origin, signed }), true), kind = s.self ? ({ gitlab: "GitLab", github: "GitHub Enterprise" }[s.tokenKind] || null) : s.gl ? "GitLab" : "GitHub";
   if (s.notGit) return ["none", "Not a Git repository", "Nothing to review"];
+  if (ORIGINS[origin]?.two) return ["pick", "Asks: GitHub or GitLab", "asked once, then remembered"];
+  if (ORIGINS[origin]?.other) return ["none", "Branches only", "Not GitHub or GitLab"];
   if (s.noRemote) return ["none", "Link a repository…", "No remote"];
   if (s.asks) return ["pick", `Asks: sign in as ${s.expect}, or review as ${s.account}`, "git connects as an account that isn't signed in; the list shows meanwhile"];
   if (s.auth === "in") return ["in", `Reviewing as ${s.account}`, whyOf(s) + (s.lost ? ` · ${s.lost} lost access` : "")];
@@ -2069,6 +2253,47 @@ document.getElementById("rules").addEventListener("click", e => {
 });
 // the GitLab chips switch the origin to gitlab.com, as they only happen there
 const glOn = () => { if (S.gl) return; document.getElementById("opt-origin").value = "gitlab"; S.origin = "gitlab"; resolve(S); };
+const SIGNED_AT = {};
+// the project as it is now on [origin], this person's account there as [signed]
+function goTo(origin, signed, two) {
+  document.getElementById("opt-origin").value = origin; document.getElementById("opt-signed").value = signed;
+  S = resolve(Object.assign(blank(), { tool: "review", two: !!two }));
+}
+const HUMANS = [
+  ["set", "Ravi", "Already set up", "<b>Ravi</b> set up this project last week. Today it is only about the reviews.", "gitlab", "rl", "ravi-k", "ravi-k"],
+  ["new", "Mia", "New, on GitLab", "<b>Mia</b> has just installed Review Lens. Her project <b>invoices</b> is on gitlab.com. Her username there is <b>mia-stone</b>.", "labHttps", "none", "mia-stone", "mia-stone"],
+  ["co", "Asha", "Company's own GitLab", "<b>Asha</b> has just installed Review Lens. Her company has its own GitLab at git.acme.dev. Her username there is <b>asha</b>.", "coHttps", "none", "billing-team", "asha"],
+  ["none", "Tom", "Project not connected", "<b>Tom</b> has <b>invoices</b> on his Mac and on GitLab, but the two aren't connected. His username is <b>tom-b</b>.", "none", "none", "tom-b", "tom-b"],
+  ["mac", "Zoe", "Code only on the Mac", "<b>Zoe</b> has <b>invoices</b> only on her Mac. It isn't on any website yet. She has an account on both GitHub and GitLab. Her username is <b>zoe-p</b>.", "none", "none", "zoe-p", "zoe-p"],
+  ["two", "Lena", "Same code on both", "<b>Lena</b>'s team keeps <b>invoices</b> on GitHub and on GitLab. She is signed in to GitHub only. Her username is <b>lena-w</b> on both.", "two", "none", "lena-team", "lena-w"],
+  ["bb", "Sam", "On Bitbucket", "<b>Sam</b> has just installed Review Lens. The project is on Bitbucket.", "bb", "none", "sam-r", "sam-r"],
+];
+let human = null;
+// what the person did on the provider's page: a switch of this prototype, outside the window
+let made = "ok", project = "ready";
+const PROJECT = [["ready", "Is on main"], ["feature", "Is on another branch"], ["elsewhere", "Has main open in another folder"], ["nocommit", "Has no commit yet"], ["notgit", "Has no git yet"]];
+const MADE = [["ok", "All went well"], ["other", "Used another name"], ["full", "Left the README box on"], ["miss", "Didn't create it"]];
+// text only, never an attribute: the page's own names stay behind the words
+function asHuman(html) {
+  const h = HUMANS.find(x => x[0] === human); if (!h) return html;
+  return html.replace(/>([^<]+)</g, (_, t) => `>${t.replace(/ledger-pipelines/g, "invoices").replace(/^LP$/, "IN").replace(/acme.invoices/g, h[6] + "/invoices").replace(/vatsarishabh22|(?<![a-z])rishabh(?![a-z0-9])/g, h[7]).replace(/^(VR|R)$/, h[7].slice(0, 2).toUpperCase())}<`);
+}
+function drawPeople() {
+  const h = HUMANS.find(x => x[0] === human);
+  document.getElementById("people").innerHTML = `<h1>The first minute in Review Lens</h1><p>Seven people open the same project, <b>invoices</b>. Pick one, then use the <b>Review</b> panel in the window as they would.</p>
+    <div class="row6">${HUMANS.map(([id, name, sub]) => `<button class="who6 ${id === human ? "on" : ""}" data-human="${id}"><b>${name}</b><small>${sub}</small></button>`).join("")}</div>
+    ${h ? `<div class="story" style="flex-wrap:wrap"><span style="flex:1 1 300px">${h[3]}</span><span style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:none">${["none", "mac"].includes(human) ? `<label>If ${h[1]} creates a repository: <select id="made">${MADE.map(([v, w]) => `<option value="${v}" ${made === v ? "selected" : ""}>${w}</option>`).join("")}</select></label>` : ""}${human === "mac" ? `<label>The project: <select id="project">${PROJECT.map(([v, w]) => `<option value="${v}" ${project === v ? "selected" : ""}>${w}</option>`).join("")}</select></label>` : ""}<button class="secondary" data-human="${h[0]}">Start again</button></span></div>` : ""}`;
+}
+function beHuman(id) {
+  if (id !== human) { made = "ok"; project = "ready"; } human = id; const h = HUMANS.find(x => x[0] === id);
+  for (const m of [REMEMBERED, HOW, OUT, LEFT, SERVER_KIND, LISTED, SIGNED_AT]) for (const k in m) delete m[k];
+  for (const [o, v] of [["opt-fork", "no"], ["opt-device", "ok"], ["opt-refused", ""], ["opt-file", ""]]) document.getElementById(o).value = v;
+  for (const o of ["opt-first", "opt-wrongbrowser", "opt-ended", "opt-stuck"]) document.getElementById(o).checked = false;
+  if (id === "two") SIGNED_AT.httpsNone = true;
+  goTo(id === "mac" && project === "notgit" ? "notgit" : h[4], h[5]); drawPeople(); render();
+}
+document.getElementById("people").addEventListener("change", e => { if (e.target.id === "made") made = e.target.value; if (e.target.id === "project") { project = e.target.value; beHuman(human); } });
+document.getElementById("people").addEventListener("click", e => { const b = e.target.closest("[data-human]"); if (b) beHuman(b.dataset.human); });
 const pickOrigin = () => { S = resolve(blank()); S.tool = "review"; render(); renderTable(); };
 document.getElementById("opt-origin").addEventListener("change", pickOrigin);
 document.getElementById("opt-signed").addEventListener("change", pickOrigin);
@@ -2096,7 +2321,7 @@ document.getElementById("opt-limited").addEventListener("click", () => { glOn();
 const toFinish = () => { if (S.mode === "review") { S.pop = "submit"; S.popAt = S.tabs.length ? "bar" : "panel"; if (S.popAt === "panel") S.tool = "review"; } else say("Start the review of !148 first", "Then open Finish review."); };
 document.getElementById("opt-webdrafts").addEventListener("click", () => { glOn(); S.webDrafts = true; toFinish(); render(); });
 document.getElementById("opt-held").addEventListener("click", () => { glOn(); S.held = "drafts"; toFinish(); render(); });
-document.getElementById("opt-heldsum").addEventListener("click", () => { glOn(); S.held = "summary"; toFinish(); render(); });
+document.getElementById("opt-heldsum").addEventListener("click", () => { glOn(); S.held = "summary"; S.sumText = "Good shape. One question on the retries"; toFinish(); render(); });
 document.getElementById("opt-refuse").addEventListener("click", () => { glOn(); S.refuseApprove = true; toFinish(); render(); });
 document.getElementById("opt-wide").addEventListener("click", () => { S.impactWide = !S.impactWide; render(); });
 document.getElementById("opt-slow").addEventListener("click", () => { S.impactSlow = !S.impactSlow; render(); });
@@ -2142,4 +2367,5 @@ document.getElementById("opt-resume").addEventListener("click", () => {
   render();
 });
 render(); renderTable();
+beHuman("new");
 </script>

@@ -15,7 +15,7 @@ data class ListedTarget(val target: ReviewTarget, val title: String, val pr: Pul
 data class Listing(
     val targets: List<ListedTarget>, val branchesOnly: Boolean, val hostName: String,
     val stacks: List<List<ListedTarget>> = emptyList(), val stackKeys: Map<Int, String> = emptyMap(),
-    /** Why the host listed nothing, when the user can act on it ("Update gh …"). */
+    /** Why the host listed nothing, when the user can act on it ("… check for a keychain prompt"). */
     val why: String? = null,
     /** Said once above the card ([Pick.notice]). */
     val notice: String? = null,
@@ -39,13 +39,31 @@ data class Listing(
     val signedOut: String? = null,
     /** Which account reviews this repository, asked at its first open ([FirstQuestion]); the account isn't remembered while it stands. */
     val question: FirstQuestion? = null,
+    /** Where the listed repository is ([ReviewHosts.place]); null for a checkout with no server. */
+    val place: Place? = null,
+    /** The websites this project can be reviewed on ([Pick.websites]); null with one. */
+    val websites: Websites? = null,
+    /** What a company's own server runs, known or to be asked ([Pick.runs]); null on a public one. */
+    val runs: ServerRuns? = null,
+    /** A project with no remote: how far connecting it has come, and what finds its repository ([Pick.unlinked]); null for any other. */
+    val unlinked: Unlinked? = null, val finder: RepositoryFinder? = null,
+    /** With no review open, what stands before the first upload to a repository that is empty; null for any other. */
+    val upload: FirstUpload? = null,
+    /** With no review open, whether a branch of the listed repository was fetched or pushed here. */
+    val uploaded: Boolean = false,
 ) {
     /**
      * The row above the list: none while the card offers a sign-in (the prototype's list draws one or the other), nor with
-     * no host (a server Review Lens can't sign in to, a CLI that didn't answer: the list's own words say why), nor while the
+     * no host (a server no kind is known for, a CLI that didn't answer: the list's own words say why), nor while the
      * [question] stands, as the account isn't settled; else [inUse].
      */
     val row: InUse? get() = inUse.takeIf { signIn == null && host != null && question == null }
+
+    /**
+     * Whether the panel is still the setup page (spec/gitlab.md, Setting up a project): which website, or what its server runs, is still to be said, or a sign-in is offered and no account
+     * was ever this repository's. One signed out, ended or to be chosen has its own card.
+     */
+    val settingUp: Boolean get() = unlinked != null || websites?.answered == false || runs?.asks == true && place != null || signIn != null && place != null && inUse == null && signedOut == null && question == null
 
     /** Whether this list knows [login] works here: listed as it (true), or its card shows (false); null when it can't say. */
     fun worksAs(login: String): Boolean? = if (signIn != null && inUse?.login.equals(login, ignoreCase = true)) false else true.takeIf { row?.let { it.signedIn && it.login.equals(login, ignoreCase = true) } == true }
@@ -55,6 +73,8 @@ data class Listing(
      * checkout's account, in the host's own words where it gave some, through a tool's [via] naming the tool; null when it listed the repository as [login].
      */
     fun refusal(login: String, via: String? = null): String? = when {
+        // nothing to list yet: whose repositories were found says it
+        unlinked?.found != null -> unlinked.found.viewer.takeUnless { it.equals(login, ignoreCase = true) }?.let { "$hostName read your repositories as $it, not $login" }
         host == null -> why ?: tool(via, login) ?: notice ?: "$login isn't signed in to ${signIn ?: hostName}"
         // read as another account (glab holds one): named, also where the card stands in for the words
         branchesOnly -> why ?: viewer?.takeUnless { it.equals(login, ignoreCase = true) }?.let { "$hostName read ${listed ?: "this repository"} as $it, not $login" }
@@ -87,8 +107,9 @@ class ReviewTargets(
      * meanwhile (it lists), or is kept and still refused (the reason, no card); the listing is the second load's whole.
      */
     fun list(): Listing {
-        val first = load(pick())
-        return if (first.again) load(pick()).listing else first.listing
+        fun once() = pick().let { it to load(it) }
+        val (picked, load) = once().let { first -> if (first.second.again) once() else first }
+        return load.listing.let { it.copy(place = ReviewHosts.place(git, picked, it.listed.takeUnless { _ -> it.branchesOnly }), websites = picked.websites, runs = picked.runs, unlinked = it.unlinked ?: picked.unlinked, finder = picked.finder) }
     }
 
     private class Load(val listing: Listing, val again: Boolean)
@@ -105,18 +126,29 @@ class ReviewTargets(
         if (asks?.beforeList == true) return Load(Listing(branches(), branchesOnly = true, picked.name ?: ReviewHosts.nameOf(null), unit = picked.unit, repository = git.originUrl()?.let(::remotePath), held = asks.held, question = asks), again = false)
         // the host's own reason (a refused token, an untrusted certificate) is one the user can act on
         if (prs == null) {
-            val failure = answer?.exceptionOrNull() as? CliException
+            val found = picked.finder?.let { f -> runCatching {
+                val to = picked.unlinked?.to
+                // an SSH address you pasted is how you reach it, by an alias maybe: before the host's own
+                to?.path?.let(f::at)?.let { r -> r.copy(all = r.all.map { it.copy(ssh = to.ssh ?: it.ssh) }) } ?: f.recent().let { r ->
+                    // one made a moment ago, or not among the last ones, isn't in the list: the host's page would then refuse its name
+                    val name = picked.unlinked?.new?.name?.takeIf { n -> r.all.none { it.path.equals("${r.viewer}/$n", ignoreCase = true) } }
+                    r.copy(all = r.all + listOfNotNull(name?.let { f.namesake(r.viewer, it) }))
+                }
+            } }
+            val failure = answer?.exceptionOrNull() as? CliException ?: found?.exceptionOrNull()?.let { it as? CliException ?: CliException("${picked.name}'s answer couldn't be read") }
+            // the page names the account, so another one connected meanwhile changes nothing by itself
+            if (asks == null) found?.getOrNull()?.let { remember(picked.server!!, it.viewer, picked.via) }
             val card = signInOffered(picked, failure)
             // no answer says nothing of the account: the row names the one the pick took, through its tool
-            val all = (host?.server ?: card)?.let { held(it, null, null) }.orEmpty()
+            val all = (host?.server ?: card ?: picked.server?.takeIf { picked.finder != null })?.let { held(it, null, null) }.orEmpty()
             // the card says why branches stand in; a reason it doesn't carry still shows: the host's own, else the pick's (an
             // old gh, a keychain that didn't answer: why no other sign-in took over from a refused token)
             val said = failure?.message.takeIf { card == null }
-            return Load(Listing(branches(), branchesOnly = true, host?.name ?: ReviewHosts.nameOf(null), why = said?.takeUnless { failure?.refused == true } ?: picked.why ?: said, notice = picked.notice.takeIf { card != null },
+            return Load(Listing(branches(), branchesOnly = true, host?.name ?: picked.name?.takeIf { picked.finder != null } ?: ReviewHosts.nameOf(null), why = said?.takeUnless { failure?.refused == true } ?: picked.why ?: said, notice = picked.notice.takeIf { card != null },
                 switch = picked.switch, listed = host?.repository, host = host, unit = picked.unit, signIn = card, account = picked.account, remembered = picked.remembered,
                 repository = host?.repository ?: git.originUrl()?.let(::remotePath), held = all,
                 // a refused token (401) is signed out, as the card says; no answer says nothing of the account
-                inUse = picked.inUse(all, signedIn = failure?.refused != true), signedOut = picked.signedOut, question = asks.takeIf { card == null }),
+                inUse = picked.inUse(all, signedIn = failure?.refused != true), signedOut = picked.signedOut, question = asks.takeIf { card == null }, unlinked = picked.unlinked?.copy(found = found?.getOrNull())),
                 // a tool stuck after a 401 says so, not refused; Review Lens's own sign-in of the account still lists
                 again = all.any { it.login.equals(picked.remembered, ignoreCase = true) && HeldAccount.OWN in it.from }.let { ours ->
                     failure?.refused == true && (picked.account != null || ours) || picked.cli != null && ours && host?.refused == true })
@@ -138,16 +170,21 @@ class ReviewTargets(
         }
         if (asks == null) read.viewer?.let { remember(host.server, it, picked.via) }
         // what this list sees is written down, so a parent pushed to before the next list is said to have moved, not guessed
-        val parents = StackStore(git).observe(prs, host.repository)
+        val parents = StackStore(git).observe(prs, StackStore.at(host.server, host.repository))
         val repo = listedRepo(git.originUrl(), host.repository)
+        val remote = git.ownRemoteName()
         val targets = prs.map { pr ->
-            ListedTarget(ReviewTarget.forPr(pr.number, pr.title, pr.head, ReviewTarget.baseOn(pr.base, repo), repo, host.server, host.repository, picked.unit), pr.title, pr, parents[pr.number])
+            ListedTarget(ReviewTarget.forPr(pr.number, pr.title, pr.head, ReviewTarget.baseOn(pr.base, repo, remote), repo, host.server, host.repository, remote, picked.unit), pr.title, pr, parents[pr.number])
         }
         val byNumber = targets.associateBy { it.pr!!.number }
         val stacks = stacks(prs, parents).map { stack -> stack.map { byNumber.getValue(it.number) } }
         val all = held(host.server, read.viewer, picked.cli)
+        // only a list with nothing in it, of the repository a push from here goes to, asks the host once more; no answer leaves the plain list
+        val own = prs.isEmpty() && host.repository.equals(git.originUrl()?.let(::remotePath), ignoreCase = true)
+        val before = if (own) runCatching { git.firstUpload(remote) } else null
+        val upload = before?.getOrNull()?.takeIf { runCatching { host.isEmpty() }.getOrDefault(false) }
         return Load(Listing(targets, branchesOnly = false, host.name, stacks, StackStore.keys(prs, parents), switch = picked.switch, listed = host.repository, host = host, unit = picked.unit, account = picked.account,
-            viewer = read.viewer, cli = picked.cli, remembered = remembered, held = all, inUse = picked.inUse(all, viewer = read.viewer), question = asks), again = false)
+            viewer = read.viewer, cli = picked.cli, remembered = remembered, held = all, inUse = picked.inUse(all, viewer = read.viewer), question = asks, upload = upload, uploaded = before?.isSuccess == true && before.getOrNull() == null), again = false)
     }
 
     /**
@@ -156,7 +193,7 @@ class ReviewTargets(
      * pick still finds its pair.
      */
     internal fun signInOffered(picked: Pick, failure: CliException?): String? =
-        picked.signIn?.takeIf { picked.host == null || failure?.refused == true && picked.account == null }
+        picked.signIn?.takeIf { picked.host == null && picked.finder == null || failure?.refused == true && picked.account == null }
 
     /**
      * Progress of a review this reviewer started (a tick, a pending draft, a posted verdict, or words still being
@@ -168,21 +205,24 @@ class ReviewTargets(
         val drafts = meta.drafts.orEmpty().count { !it.posted }
         if (meta.reviewed.isEmpty() && meta.verdict == null && drafts == 0 && meta.summary == null && meta.typing == null) return null
         val changes = runCatching { git.changes(meta.range) }.getOrNull() ?: return null
-        return ReviewProgress(meta.viewedNow(changes).size, changes.size, meta.verdict, meta.headMoved(listed.pr?.headSha), drafts, meta.reviewed.isNotEmpty())
+        return ReviewProgress(meta.viewedNow(changes).size, changes.size, meta.verdict, meta.headMoved(listed.pr?.headSha), drafts, meta.reviewed.isNotEmpty(),
+            withdrawn = meta.verdict == Verdict.APPROVE && listed.pr?.approved == false)
     }
 
-    /** For a review whose head moved, how many of the files you viewed the host marks changed since; null when it can't say. Runs the host's CLI. */
-    fun changedSince(listed: ListedTarget, viewed: ViewedSync): Int? {
-        val number = listed.pr?.number ?: return null
+    /** For a review whose head moved, how many of the files you viewed [host] says changed since; null when it can't say. Asks it over the network. */
+    fun changedSince(listed: ListedTarget, host: ReviewHost): Int? {
+        val pr = listed.pr ?: return null
         val meta = ReviewMeta.load(git, listed.target.key) ?: return null
         val changes = git.changes(meta.range)
-        return changedSince(meta.viewedNow(changes).map { it.path }, changes.map { it.path }, viewed.viewedStates(number).files, meta.unsent)
+        val viewed = meta.viewedNow(changes)
+        return changedSince(viewed.map { it.path }, changes.map { it.path }, host.viewedSince(pr.number, pr.headSha, changes, viewed), meta.unsent)
     }
 
     private fun branches(): List<ListedTarget> {
-        val base = git.defaultBase()
+        val remote = git.ownRemoteName()
+        val base = git.defaultBase(remote)
         return git.remoteBranches().filter { it != base }.map {
-            ListedTarget(ReviewTarget.forBranch(it, base), it.removePrefix("${GitClient.REMOTE}/"), null)
+            ReviewTarget.forBranch(it, base, remote).let { t -> ListedTarget(t, t.headBranch, null) }
         }
     }
 }

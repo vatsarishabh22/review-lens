@@ -9,7 +9,7 @@ data class ThreadComment(val author: String, val body: String, val id: String = 
 
 /**
  * A review thread as GitHub has it. [line] is already moved by GitHub to [commit] (null when outdated); [originalLine]
- * is where it was written. [mine]: the viewer started it.
+ * is where it was written; neither for a thread on the whole file. [mine]: the viewer started it.
  */
 data class ReviewThread(
     val id: String,
@@ -30,17 +30,24 @@ data class ReviewThread(
     val resolvedByMe: Boolean = false,
     /** The first line of a thread on several lines ([line] is the last), as GitHub moved it; null for one line. */
     val startLine: Int? = null,
+    /** Left on an older push, its lines or its file changed since: GitHub takes its [line] away, GitLab keeps the one on that push's [commit]. */
+    val outdated: Boolean = line == null && originalLine != null,
+    /** [PullRequest.files], for the thread's comments. */
+    val files: String? = null,
 ) {
-    /** Resolved by someone else, so a reply the viewer has waiting on it needs saying (it still posts; the thread stays resolved). */
+    /** What a reply to it does once it is resolved, promised only to who may resolve it: anyone else's opens it again on GitLab. */
+    val replyPosts get() = "Your reply still posts" + if (canResolve || canUnresolve) "; the thread stays resolved." else "."
+
+    /** Resolved by someone else, so a reply the viewer has waiting on it needs saying ([replyPosts]). */
     val resolvedByOther get() = resolved && !resolvedByMe
 
-    val state get() = when { resolved -> ThreadState.RESOLVED; line == null -> ThreadState.OUTDATED; else -> ThreadState.OPEN }
+    val state get() = when { resolved -> ThreadState.RESOLVED; outdated -> ThreadState.OUTDATED; else -> ThreadState.OPEN }
 
     /** The line it sits under in the file at [scopeEnd], or null when GitHub anchored it elsewhere (spec: Threads). */
     fun lineAt(scopeEnd: String): Int? = line?.takeIf { !leftSide && commit == scopeEnd }
 
     /** Where the list says it is. */
-    val where get() = line?.let { "line $it" } ?: "line $originalLine on an older push"
+    val where get() = ((line ?: originalLine)?.let { "line $it" } ?: "whole file") + if (outdated) " on an older push" else ""
 }
 
 /** A comment's first line of text with its markdown dropped (badges keep their alt text), for one-line previews. */

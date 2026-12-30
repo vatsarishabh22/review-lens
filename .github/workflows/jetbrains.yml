@@ -54,12 +54,17 @@ jobs:
           path: jetbrains/build/distributions/*.zip
 
   # paths, git and the IDE's own password file (encrypted by Windows itself there) behave differently on Windows
-  windows:
-    name: JetBrains · test on Windows
+  # four machines at once, as LostRaceTest alone takes most of the time: about 8 minutes, not 19
+  windows-parts:
+    name: JetBrains · test on Windows · ${{ matrix.part }}
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1 of 3", "2 of 3", "3 of 3", others]
     steps:
       # the runner's git turns every line ending into CRLF, the shared fixtures' and the test repositories' too
       - run: git config --global core.autocrlf false
@@ -73,14 +78,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew test --continue
         shell: bash
-        env: # the runner's own is spelled short (C:\Users\RUNNER~1), the IDE names its files by the long one: no file matched
+        env:
+          TEST_PART: ${{ matrix.part }}
+          # the runner's own is spelled short (C:\Users\RUNNER~1), the IDE names its files by the long one: no file matched
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
       - if: always() # a run that timed out is read from them too
         uses: actions/upload-artifact@v4
         with:
-          name: windows-test-results
+          name: windows-test-results-${{ strategy.job-index }}
           path: jetbrains/build/test-results/test/*.xml
+
+  # one check by the name it always had: green when every part passed, or nothing changed
+  windows:
+    name: JetBrains · test on Windows
+    needs: [changes, windows-parts]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.changes.outputs.run }}" = false || test "${{ needs.windows-parts.result }}" = success
+        working-directory: /
 
   # a real Linux inside GitHub's Windows, with a repository in it and other logins than Windows has, from an IDE on Windows
   wsl:
@@ -123,6 +140,7 @@ jobs:
           java-version: 25
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew test --tests '*WslTest'
+        timeout-minutes: 20 # about 5 as a rule; it says its steps and, hung, where (WslTest)
         env:
           REVIEW_LENS_WSL: \\wsl.localhost\rl\home\dev
           TEMP: ${{ runner.temp }}

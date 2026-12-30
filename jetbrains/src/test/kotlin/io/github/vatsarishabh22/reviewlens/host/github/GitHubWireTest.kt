@@ -92,10 +92,11 @@ class GitHubWireTest {
     @Test
     fun `on your own pull request only a comment review goes, greyed before anything is written`() {
         val own = "GitHub doesn't let you approve or request changes on your own pull request."
-        assertEquals(own, slot(own = true).denied(Verdict.APPROVE))
-        assertEquals(own, slot(own = true).denied(Verdict.REQUEST_CHANGES))
-        assertNull(slot(own = true).denied(Verdict.COMMENT))
-        assertNull(slot().denied(Verdict.APPROVE))
+        assertEquals(own, slot(own = true).denied(Verdict.APPROVE, "h2"))
+        assertEquals(own, slot(own = true).denied(Verdict.REQUEST_CHANGES, "h2"))
+        assertNull(slot(own = true).denied(Verdict.COMMENT, "h2"))
+        assertNull(slot().denied(Verdict.APPROVE, "h2"))
+        assertEquals("a pending review waits even with no comment", listOf(false, true), listOf(slot(), slot().copy(pending = PendingReview("PRR_1", 0))).map { it.open })
         assertEquals(own, slot(own = true).refusal(Verdict.APPROVE, "LGTM", box(comments = 2), "h2"))
         assertNull(slot(own = true).refusal(Verdict.COMMENT, "x", box(), "h2"))
     }

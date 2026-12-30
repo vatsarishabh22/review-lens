@@ -86,5 +86,30 @@
         "tests/test_retry.py#test_gives_up"
       ]
     }
+  },
+  "uncertain": {
+    "by": "octo-reviewer",
+    "sent": [
+      {
+        "path": "invoices/export.py",
+        "line": 22,
+        "blob": "14d6ed33afe668fd14bca587acaf79544436afb1",
+        "body": "Retry only on connection errors, not on 4xx.",
+        "posted": false
+      },
+      {
+        "path": "invoices/export.py",
+        "line": 23,
+        "blob": "14d6ed33afe668fd14bca587acaf79544436afb1",
+        "body": "Agreed, the attempt number is enough.",
+        "posted": false,
+        "replyTo": "PRRT_kwDOdemo23"
+      }
+    ],
+    "known": [
+      "PRRC_kwDOdemo12"
+    ],
+    "summary": "Good shape. One question on the retries",
+    "resent": true
   }
 }

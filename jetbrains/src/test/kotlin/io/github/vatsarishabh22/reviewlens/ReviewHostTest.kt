@@ -3,12 +3,12 @@ package io.github.vatsarishabh22.reviewlens
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.*
 import io.github.vatsarishabh22.reviewlens.host.github.*
+import io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind
 import io.github.vatsarishabh22.reviewlens.services.*
 import io.github.vatsarishabh22.reviewlens.ui.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,24 +17,62 @@ import java.nio.file.Files
 /** Which host a checkout talks to, from `origin`'s URL (spec/gitlab.md, "Picking the host"), and fetching a review's head. */
 class ReviewHostTest {
     @Test
-    fun `GitHub, which claims every server, is the last kind asked`() = assertSame(GitHubKind, ReviewHosts.kinds.last())
-
-    @Test
     fun `a pick carries the claiming kind's unit and name, whatever its connect put in, signed in or not`() {
         fun kind(u: ReviewUnit) = object : HostKind {
             override val unit = u
             override val name = if (u == ReviewUnit.MR) "GitLab" else "GitHub"
-            override fun claims(server: String, on: Machine) = server == "gitlab.com" || u == ReviewUnit.PR
-            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) = Pick(null)
+            override val badge = HostBadge("??", 0)
+            override fun claims(server: String, on: Machine) = server == if (u == ReviewUnit.MR) "gitlab.com" else "github.com"
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) = Pick(null, unit = ReviewUnit.MR, signIn = server, remembered = "me")
         }
-        val kinds = listOf(kind(ReviewUnit.MR), kind(ReviewUnit.PR))
-        assertEquals(ReviewUnit.MR, ReviewHosts.connect(kinds, "gitlab.com", Machine.LOCAL) { Pick(null) }.unit)
-        // a lost review's pick has no host, yet its words still name the host, never "your code host"
-        val lost = java.nio.file.Files.createTempDirectory("rl-name")
-        ReviewHosts.picked[lost] = ReviewHosts.connect(kinds, "gitlab.com", Machine.LOCAL) { Pick(null, signIn = "gitlab.com", remembered = "me") }
-        try { assertEquals("GitLab", ReviewHosts.nameOf(GitClient(lost))) } finally { ReviewHosts.picked.remove(lost) }
-        assertEquals(ReviewUnit.PR, ReviewHosts.connect(kinds, "github.com", Machine.LOCAL) { Pick(null, unit = ReviewUnit.MR) }.unit)
-        assertEquals("no kind claims: GitHub's words", ReviewUnit.PR, ReviewHosts.connect(kinds.take(1), "example.org", Machine.LOCAL) { error("never asked") }.unit)
+        val before = ReviewHosts.kinds; val asks = ReviewHosts.askServer
+        ReviewHosts.kinds = listOf(kind(ReviewUnit.MR), kind(ReviewUnit.PR)); ReviewHosts.askServer = { _, _ -> null }
+        // no host in any of them, yet its words name it, never "your code host"; a server nobody knows names none
+        fun on(server: String): String {
+            val dir = Files.createTempDirectory("rl-name").toRealPath(); val git = GitClient(dir)
+            for (c in listOf(listOf("git", "init", "-q"), listOf("git", "remote", "add", "origin", "https://$server/a/b.git"))) check(ProcessBuilder(c).directory(dir.toFile()).start().waitFor() == 0)
+            try { return "${ReviewHosts.forList(git).unit} ${ReviewHosts.nameOf(git)}" } finally { ReviewHosts.picked.remove(git.root); dir.toFile().deleteRecursively() }
+        }
+        try { assertEquals(listOf("MR GitLab", "PR GitHub", "PR your code host"), listOf("gitlab.com", "github.com", "example.org").map(::on)) } finally { ReviewHosts.kinds = before; ReviewHosts.askServer = asks }
+    }
+
+    @Test
+    fun `where the code is says the provider only when one is sure of the server`() {
+        val dir = Files.createTempDirectory("rl-place"); val git = GitClient(dir)
+        fun sh(vararg a: String) = check(ProcessBuilder(listOf("git", *a)).directory(dir.toFile()).start().waitFor() == 0)
+        sh("init", "-q"); sh("remote", "add", "origin", "https://github.com/a/b.git")
+        val gitlab = object : HostKind by GitLabKind { // its real rule: a claim is what it knows
+            override fun claims(server: String, on: Machine) = server == "git.acme.test" || server == "gitlab.com"
+        }
+        val answers = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ReviewHost::class.java)) { _, m, _ -> if (m.name == "getServer") "ghe.acme.test" else null } as ReviewHost
+        val kinds = ReviewHosts.kinds
+        ReviewHosts.kinds = listOf(gitlab, GitHubKind)
+        try {
+            fun at(server: String?, host: ReviewHost? = null, listed: String? = null, by: String? = if (server in setOf("gitlab.com", "git.acme.test")) "GitLab" else "GitHub") = ReviewHosts.place(git, Pick(host, server = server, name = by), listed)?.let { "${it.host} ${it.badge?.text}" }
+            assertEquals("GitLab GL", at("gitlab.com"))
+            assertEquals("GitHub GH", at("github.com"))
+            assertEquals("git.acme.test (GitLab) GL", at("git.acme.test"))
+            assertEquals("one that listed", "ghe.acme.test (GitHub) GH", at(null, answers, "a/b"))
+            assertEquals("one nobody knows", "bitbucket.org null", at("bitbucket.org", by = null))
+            val gh = Files.createDirectories(dir.resolve("gh")); Files.writeString(gh.resolve("hosts.yml"), "held.acme.test:\n    users:\n        me:\n    user: me\n")
+            val here = Machine(variable = { if (it == "GH_CONFIG_DIR") gh.toString() else null })
+            assertEquals("GitHub knows a company's server gh holds an account on, signed out here or not", listOf(true, false, true), listOf("held.acme.test", "bitbucket.org", "github.com").map { GitHubKind.claims(it, here) })
+            assertEquals("no server", null, at(null))
+            assertEquals("a fork's parent listed, else the branches standing in are the project's own", listOf("up/b", "a/b"), listOf("up/b", null).map { ReviewHosts.place(git, Pick(answers, name = "GitHub"), it)?.repository })
+            sh("remote", "remove", "origin")
+            assertEquals("no repository named", null, at("gitlab.com"))
+
+            fun of(t: ReviewTarget) = ReviewHosts.place(git, t)?.let { "${it.repository} ${it.host}" }
+            sh("remote", "add", "origin", "https://github.com/a/b.git"); sh("remote", "add", "upstream", "https://gitlab.com/c/d.git")
+            val mr = ReviewTarget.forPr(5, "t", "h", "upstream/main", null, "git.acme.test", "x/y", "upstream", ReviewUnit.MR)
+            assertEquals("the review's own, whatever the project is on now", "x/y git.acme.test (GitLab)", of(mr))
+            assertEquals("a merge request is never said to be on GitHub", "x/y elsewhere.test (GitLab)", of(mr.copy(server = "elsewhere.test")))
+            assertEquals("a pull request there was listed by GitHub", "x/y elsewhere.test (GitHub)", of(ReviewTarget.forPr(5, "t", "h", "main", "x/y", "elsewhere.test", unit = ReviewUnit.PR)))
+            assertEquals("a branch: its own remote's", "c/d GitLab", of(ReviewTarget.forBranch("upstream/feat", "upstream/main", "upstream")))
+            assertEquals("another remote's, listed beside origin's", "c/d GitLab", of(ReviewTarget.forBranch("upstream/feat", "origin/main")))
+            assertEquals("a/b GitHub", of(ReviewTarget.forBranch("origin/feat", "origin/main")))
+            assertEquals("one saved before servers were: origin's", "a/b GitHub", of(ReviewTarget.forPr(7, "t", "h", "origin/main", unit = ReviewUnit.PR)))
+        } finally { ReviewHosts.kinds = kinds; dir.toFile().deleteRecursively() }
     }
 
     // its own client: the IDE's needs a running IDE, which this plain test doesn't start
@@ -54,7 +92,8 @@ class ReviewHostTest {
         assertEquals(RemoteHost("github.com", false), remoteHost("https://github.com/acme/shop.git"))
         assertEquals(RemoteHost("GitHub.com", false), remoteHost("https://GitHub.com/acme/shop.git"))
         assertEquals(RemoteHost("GITHUB.COM", true), remoteHost("git@GITHUB.COM:acme/shop.git"))
-        assertEquals(RemoteHost("github.example.com", false), remoteHost("https://token@github.example.com:8443/acme/shop"))
+        assertEquals("another port is another server", RemoteHost("github.example.com:8443", false), remoteHost("https://token@github.example.com:8443/acme/shop"))
+        assertEquals("the usual port, written, and plain HTTP's, as every call is HTTPS", List(3) { RemoteHost("git.acme.test", false) }, listOf("https://git.acme.test:443/a/b", "https://git.acme.test:0443/a/b", "http://git.acme.test:8080/a/b").map { remoteHost(it) })
         assertEquals(RemoteHost("github.com", true), remoteHost("ssh://git@github.com:22/acme/shop.git"))
         assertEquals(RemoteHost("github.com", true), remoteHost("git@github.com:acme/shop.git"))
         assertEquals(RemoteHost("github-personal", true), remoteHost("git@github-personal:acme/shop.git"))
@@ -73,10 +112,10 @@ class ReviewHostTest {
     fun `remotes are git remote -v's fetch URLs with their markers, a dotted name kept whole, a marker without a remote dropped`() {
         val urls = "origin\tgit@github.com:me/shop.git (fetch)\norigin\tgit@github.com:me/push.git (push)\nmy.fork\thttps://github.com/x/shop (fetch)\nmy.fork\thttps://github.com/x/shop (push)\n"
         val markers = "remote.my.fork.gh-resolved base\nremote.ghost.gh-resolved base\n"
-        assertEquals(listOf(Remote("my.fork", "https://github.com/x/shop", "base"), Remote("origin", "git@github.com:me/shop.git")), parseRemotes(urls, markers))
-        assertEquals(emptyList<Remote>(), parseRemotes("", ""))
+        assertEquals(listOf(Remote("my.fork", "https://github.com/x/shop", "base"), Remote("origin", "git@github.com:me/shop.git")), GitHubKind.marked(parseRemotes(urls), markers))
+        assertEquals(emptyList<Remote>(), GitHubKind.marked(parseRemotes(""), ""))
         assertEquals("a partial clone's filter after (fetch), measured", listOf(Remote("origin", "https://github.com/x/shop")),
-            parseRemotes("origin\thttps://github.com/x/shop (fetch) [blob:none]\norigin\thttps://github.com/x/shop (push)\n", ""))
+            parseRemotes("origin\thttps://github.com/x/shop (fetch) [blob:none]\norigin\thttps://github.com/x/shop (push)\n"))
     }
 
     /** gh reads a remote's URL as git uses it, measured: `gh:cli/cli` under `url."https://github.com/".insteadOf gh:` is cli/cli. */
@@ -86,7 +125,18 @@ class ReviewHostTest {
         fun git(vararg args: String) = check(ProcessBuilder("git", *args).directory(dir.toFile()).start().waitFor() == 0)
         git("init", "-q"); git("config", "url.https://github.com/.insteadOf", "gh:"); git("remote", "add", "origin", "gh:acme/shop")
         val client = GitClient(dir)
-        assertEquals(listOf(Remote("origin", "https://github.com/acme/shop")), parseRemotes(client.remoteUrls(), client.remoteMarkers()))
+        assertEquals(listOf(Remote("origin", "https://github.com/acme/shop")), parseRemotes(client.remoteUrls()))
+    }
+
+    @Test
+    fun `what gh repo set-default marked is read from the checkout's own settings`() {
+        val dir = Files.createTempDirectory("review-lens-marker")
+        fun git(vararg args: String) = check(ProcessBuilder("git", *args).directory(dir.toFile()).start().waitFor() == 0)
+        git("init", "-q"); git("remote", "add", "origin", "https://github.com/me/shop"); git("remote", "add", "my.fork", "https://github.com/x/shop")
+        val client = GitClient(dir); val remotes = parseRemotes(client.remoteUrls())
+        assertEquals(remotes, GitHubKind.marked(remotes, client.remoteSettings(GitHubKind.MARKER)))
+        git("config", "remote.my.fork.gh-resolved", "base")
+        assertEquals(listOf("base", null), GitHubKind.marked(remotes, client.remoteSettings(GitHubKind.MARKER)).map { it.resolved })
     }
 
     /** gh 2.103.3's pick, measured in a scratch checkout (release log 2026-11-26). */
@@ -121,15 +171,6 @@ class ReviewHostTest {
         assertEquals("github.com", sshHost("ssh.github.com"))
         assertEquals("GitLab's SSH over 443 is gitlab.com", "gitlab.com", sshHost("altssh.gitlab.com"))
         assertEquals("github.example.com", sshHost("github.example.com"))
-    }
-
-    @Test
-    fun `a gh too old for auth token is told apart from one with no account`() {
-        val old = "Update gh to 2.17 or later to reach GitHub"
-        assertEquals(old, GitHubKind.noTokenWhy(CliException("unknown flag: --hostname"))) // an unknown subcommand given --hostname, measured on gh 2.103
-        assertEquals(old, GitHubKind.noTokenWhy(CliException("unknown command \"token\" for \"gh auth\"")))
-        assertEquals("gh didn't answer in 10 s; check for a keychain prompt", GitHubKind.noTokenWhy(CliException("gh didn't answer in 10 s", timedOut = true)))
-        assertEquals("no account: sign in", null, GitHubKind.noTokenWhy(CliException("no oauth token found for github.com")))
     }
 
     @Test
@@ -340,7 +381,7 @@ class ReviewHostTest {
         assertFalse("a list never replaces it", file.rememberIfNone("github.com", "work", "gh"))
         assertEquals("Octo", file.login("github.com"))
         assertNull("another server: origin moved", file.login("gitlab.com"))
-        for (text in listOf("", "{", "[1]", """{"server":"github.com","login":""}""", """{"server":"github.com"}""")) {
+        for (text in listOf("", "{", "[1]", """{"server":"github.com","login":""}""", """{"server":"github.com"}""", """{"accounts":{"github.com":{"login":""}}}""", """{"accounts":{"github.com":"octo"}}""", """{"server":"github.com","login":"octo"}""")) {
             Files.writeString(path, text)
             assertNull("read as nothing remembered: $text", file.login("github.com"))
         }
@@ -349,29 +390,29 @@ class ReviewHostTest {
     }
 
     @Test
-    fun `a server Review Lens can't sign in to names the remembered account gh doesn't hold, and a gh that couldn't be asked is said, never that`() {
+    fun `the card of any server names the remembered account gh doesn't hold, and a gh that couldn't be asked is said, never that`() {
         val dir = Files.createTempDirectory("review-lens-account")
         for (c in listOf(listOf("git", "init", "-q"), listOf("git", "remote", "add", "origin", "https://example.invalid/me/shop.git"))) check(ProcessBuilder(c).directory(dir.toFile()).start().waitFor() == 0)
         val git = GitClient(dir)
         fun pick(server: String = "example.invalid", token: () -> String?) = GitHubKind.connect(git, server, emptyList(), list = true, remembered = "octo", ownRead = { null }, cli = {
             object : TokenSource { override fun token(timeoutMs: Int) = token(); override fun renewed(refused: String, timeoutMs: Int): String? = null }
         })
-        // gh holds no account there: no host, and the note names the account
-        assertEquals(listOf(null, "octo", "octo isn't signed in to gh: sign in with gh auth login"), pick { null }.let { listOf(it.host, it.remembered, it.why) })
+        // gh holds no account there: no host, and the card names the account, a company's server too
+        assertEquals(listOf(null, "octo", null, "example.invalid"), pick { null }.let { listOf(it.host, it.remembered, it.why, it.signIn) })
         // gh stuck on a keychain prompt, or not installed: said as such, and no card names octo as signed out, on github.com too
         assertEquals(listOf("gh didn't answer in 10 s; check for a keychain prompt", null, "octo"), pick("github.com") { throw CliException("gh didn't answer in 10 s", timedOut = true) }.let { listOf(it.why, it.signIn, it.remembered) })
         assertEquals("a clean empty answer on github.com is signed out: the card", "github.com", pick("github.com") { null }.signIn)
-        assertEquals("Install gh and sign in (gh auth login)", pick { throw CliException("Cannot run program \"gh\": error=2") }.why)
+        for (none in listOf("Cannot run program \"gh\": error=2", "unknown flag: --hostname")) assertEquals("no gh, or one before 2.17 (measured): the card", listOf(null, "example.invalid"), pick { throw CliException(none) }.let { listOf(it.why, it.signIn) })
         // glab the same on gitlab.com: stuck with an account remembered is said, never the card naming it signed out
         val stuck = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.com", "octo", { null }, {
             object : TokenSource { override fun token(timeoutMs: Int): String? = throw CliException("glab didn't answer in 10 s", timedOut = true); override fun renewed(refused: String, timeoutMs: Int): String? = null }
         })
         assertEquals(listOf(null, "octo"), listOf(stuck.signIn, stuck.remembered))
-        // a company GitLab glab holds no account for: no host, and the note says what to run
+        // a company GitLab glab holds no account for: no host, and its card
         val none = io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind.connect(git, "gitlab.example.invalid", "octo", { null }, {
             object : TokenSource { override fun token(timeoutMs: Int): String? = null; override fun renewed(refused: String, timeoutMs: Int): String? = null }
         })
-        assertEquals(listOf(null, null, "Sign in to GitLab with glab auth login"), listOf(none.host, none.signIn, none.why))
+        assertEquals(listOf(null, "gitlab.example.invalid", null), listOf(none.host, none.signIn, none.why))
     }
 
     @Test

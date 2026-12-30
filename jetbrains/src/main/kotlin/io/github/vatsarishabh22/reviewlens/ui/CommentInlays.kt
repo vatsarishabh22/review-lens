@@ -179,7 +179,7 @@ class CommentInlays(private val project: Project) : Disposable {
 
     /**
      * The "+" on [line]: a comment on the selected lines when the selection covers several and [line] is one of them,
-     * else on [line]. GitHub takes several lines only inside one block of the diff, so a selection beyond it falls back to
+     * else on [line]. Several lines stay inside one block of the diff, all GitHub takes, so a selection beyond it falls back to
      * [line] and says why.
      */
     private fun comment(editor: Editor, line: Int) {
@@ -187,7 +187,7 @@ class CommentInlays(private val project: Project) : Disposable {
         val file = FileDocumentManager.getInstance().getFile(editor.document) ?: return open(editor, line)
         val changed = ReviewGutter.of(project).changedLines(file).map { it + 1 }.toSet()
         if (!inOneDiffBlock(changed, lines.first, lines.last)) {
-            notifyInReview(project, "Commenting on line $line", "GitHub takes a comment on several lines only inside one block of the diff: changed lines and the 3 around them.")
+            notifyInReview(project, "Commenting on line $line", "A comment on several lines stays inside one block of the diff: changed lines and the 3 around them.")
             return open(editor, line)
         }
         open(editor, lines.last, startLine = lines.first)
@@ -247,6 +247,7 @@ class CommentInlays(private val project: Project) : Disposable {
         val comments = ReviewDrafts.of(project)
         if (open.posted != null) {
             kept(open, body) // until the host has it: the editor may close before it answers
+            ReviewDrafts.of(project).handled(open.posted.id)
             HostThreads.of(project).edit(open.posted, body, saved = { forget(open); next() }) { refused(it, "Couldn't save the edit"); reopen(open, body) }
             return
         }
@@ -384,13 +385,13 @@ class CommentInlays(private val project: Project) : Disposable {
             val typed = open != null && open.posted == null
             val raced = (thread.resolvedByOther && (mine.isNotEmpty() || typed)).takeIf { it }?.let {
                 val who = thread.resolvedBy ?: "Someone"
-                indented(wrappingText(if (typed) "$who resolved this thread. Your reply still posts, and it stays resolved."
-                    else "$who resolved this after you replied. Your reply still posts; the thread stays resolved.", JBFont.small())
+                indented(wrappingText(if (typed) "$who resolved this thread. ${thread.replyPosts}"
+                    else "$who resolved this after you replied. ${thread.replyPosts}", JBFont.small())
                     .apply { foreground = ReviewColors.warn; setSize(WIDTH - JBUI.scale(40), Short.MAX_VALUE.toInt()) })
             }
             val tail = when {
                 open != null && open.posted == null -> boxPanel(open, "Reply").apply { border = JBUI.Borders.customLineTop(ReviewColors.line) }
-                thread.state == ThreadState.OPEN -> replyBar { open(editor, line, null, thread) }
+                !thread.resolved -> replyBar { open(editor, line, null, thread) }
                 else -> null
             }
             stack(stack(head, vgap(2), postedBody(editor, thread, line, thread.comments[0], open, JBUI.scale(24)), *listOfNotNull(confirmRow(thread, thread.comments[0])).toTypedArray())
@@ -416,23 +417,22 @@ class CommentInlays(private val project: Project) : Disposable {
 
     /** A comment's text, or the box editing it. */
     private fun postedBody(editor: Editor, thread: ReviewThread, line: Int, comment: ThreadComment, open: Box?, inset: Int): JComponent =
-        if (open?.posted?.id == comment.id) boxPanel(open, "Save") else commentBody(editor, comment.body, thread.startLine, line, inset)
+        if (open?.posted?.id == comment.id) boxPanel(open, "Save") else commentBody(editor, comment.body, thread.startLine, line, inset, thread.files)
 
     /**
-     * A comment's body: its text, and each suggestion as the lines it covers ([startLine]..[line] of this file) removed and
+     * A comment's body: its text, and each suggestion as the lines it covers ([startLine]..[line] of this file, or those its header says) removed and
      * the suggested ones added. [plain] for your drafts, written as plain text.
      */
-    private fun commentBody(editor: Editor, body: String, startLine: Int?, line: Int, inset: Int, plain: Boolean = false): JComponent {
-        fun prose(text: String): JComponent = if (plain) text(text).apply { foreground = ReviewColors.editorText } else markdown(text, inset)
+    private fun commentBody(editor: Editor, body: String, startLine: Int?, line: Int, inset: Int, files: String? = null, plain: Boolean = false): JComponent {
+        fun prose(text: String): JComponent = if (plain) text(text).apply { foreground = ReviewColors.editorText } else markdown(text, inset, files)
         val parts = bodyParts(body)
         if (parts.none { it is BodyPart.Suggestion }) return prose(body)
         val document = editor.document
-        val old = ((startLine ?: line)..line).filter { it in 1..document.lineCount }
-            .map { document.getText(TextRange(document.getLineStartOffset(it - 1), document.getLineEndOffset(it - 1))) }
+        fun old(lines: IntRange) = lines.filter { it in 1..document.lineCount }.map { document.getText(TextRange(document.getLineStartOffset(it - 1), document.getLineEndOffset(it - 1))) }
         return stack(*parts.flatMapIndexed { i, part ->
             val shown = when (part) {
                 is BodyPart.Text -> prose(part.markdown)
-                is BodyPart.Suggestion -> suggestion(editor, old, part.lines, span(startLine, line))
+                is BodyPart.Suggestion -> part.replaces(startLine, line).let { r -> suggestion(editor, old(r), part.lines, span(r.first.takeIf { it != r.last }, r.last)) }
             }
             if (i == 0) listOf(shown) else listOf(vgap(6), shown)
         }.toTypedArray())
@@ -465,7 +465,7 @@ class CommentInlays(private val project: Project) : Disposable {
             add(row(ActionLink("Cancel") { confirming = null; editors().forEach(::render) }, ActionLink("Delete") {
                 confirming = null
                 if (notSent()) editors().forEach(::render) // no write to redraw it: the question goes
-                else HostThreads.of(project).delete(comment) { refused(it, "Couldn't delete the comment") }
+                else ReviewDrafts.of(project).handled(comment.id).also { HostThreads.of(project).delete(comment) { refused(it, "Couldn't delete the comment") } }
             }, gap = 12).apply { components.filterIsInstance<ActionLink>().forEach { it.font = JBFont.small() } }, BorderLayout.EAST)
         }
     }
@@ -682,24 +682,24 @@ class CommentInlays(private val project: Project) : Disposable {
         box?.saved = was.saved
     }
 
-    /** A comment body as GitHub renders it (markdown, links open in the browser), sized to the card's width less [inset]. */
-    private fun markdown(body: String, inset: Int) = JEditorPane().apply {
+    /** A comment body as GitHub renders it (markdown, links open in the browser), sized to the card's width less [inset]; its attached files are under [files]. */
+    private fun markdown(body: String, inset: Int, files: String?) = JEditorPane().apply {
         putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
         font = JBFont.label(); foreground = ReviewColors.editorText
         isEditable = false; isOpaque = false; isFocusable = false; border = null
         addHyperlinkListener(BrowserHyperlinkListener.INSTANCE)
-        editorKit = markdownKit(); text = markdownHtml(body).orEmpty()
+        editorKit = markdownKit(); text = markdownHtml(body, files).orEmpty()
         setSize(WIDTH - inset, Short.MAX_VALUE.toInt())
     }
 
-    /** Above line 1: the threads on this file the version shown can't place (outdated, on removed lines, or on a newer push). */
+    /** Above line 1: the threads on this file the version shown can't place (on another push, on removed lines or on the whole file). */
     private fun outdatedStrip(count: Int): JComponent {
         val threads = if (count == 1) "1 thread on this file isn't" else "$count threads on this file aren't"
         val show = ActionLink("Show in Comments") {
             val window = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID) ?: return@ActionLink
             window.activate { UIUtil.findComponentOfType(window.component, ChangedFilesView::class.java)?.showComments() }
         }.apply { font = JBFont.small() }
-        val strip = row(JBLabel("$threads on this version: written on an older push or on removed lines.", AllIcons.General.Balloon, JBLabel.LEFT)
+        val strip = row(JBLabel("$threads on a line of this version.", AllIcons.General.Balloon, JBLabel.LEFT)
             .apply { foreground = ReviewColors.muted; font = JBFont.small() }, show).apply {
             border = JBUI.Borders.empty(4, 10)
             isOpaque = true; background = ReviewColors.surface

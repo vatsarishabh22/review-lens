@@ -1,9 +1,12 @@
 package io.github.vatsarishabh22.reviewlens
 
+import com.intellij.testFramework.replaceService
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.ReviewHosts
+import io.github.vatsarishabh22.reviewlens.host.github.GitHubKind
+import io.github.vatsarishabh22.reviewlens.host.gitlab.GitLabKind
 import io.github.vatsarishabh22.reviewlens.services.Busy
 import io.github.vatsarishabh22.reviewlens.services.LoadedTarget
 import io.github.vatsarishabh22.reviewlens.services.ReviewDrafts
@@ -62,6 +65,12 @@ class LostRaceTest : BasePlatformTestCase() {
     @Volatile private var listedAs: String? = null
     /** Why the host lists nothing, when it says so. */
     @Volatile private var listFails: String? = null
+    /** The repository a pick made from now on lists. */
+    @Volatile private var lists = "acme/shop"
+    /** Runs as the host is asked for the list. */
+    @Volatile private var whileListing: () -> Unit = {}
+    /** What a list's pick offers to list instead: a fork's two. */
+    @Volatile private var switch = Switch()
     /** The pull requests the host lists. */
     @Volatile private var listed: List<PullRequest> = emptyList()
     /** An edit's call held until this opens; [editEntered] once it waits. */
@@ -71,6 +80,10 @@ class LostRaceTest : BasePlatformTestCase() {
     @Volatile private var finishRefusedMidway = false
     /** Finish is taken: what it posted. */
     @Volatile private var finishTakes = false
+    /** How Finish fails in place of posting; null: it posts. */
+    @Volatile private var finishStops: Exception? = null
+    /** What the viewer has unpublished on the host as Finish reads it; null: the read fails. */
+    @Volatile private var waiting: Int? = null
     private val posted = java.util.concurrent.CopyOnWriteArrayList<String>()
     /** What happens on this laptop right after a taken Finish posted. */
     @Volatile private var afterPost: () -> Unit = {}
@@ -120,9 +133,9 @@ class LostRaceTest : BasePlatformTestCase() {
             return n in this@LostRaceTest.refused
         }
         override val name = "GitHub"
-        override fun openPullRequests() = listFails?.let { throw CliException(it) } ?: OpenReviews(listed, viewer = listedAs)
+        override fun openPullRequests() = whileListing().let { listFails }?.let { throw CliException(it) } ?: OpenReviews(listed, viewer = listedAs)
         override fun headRef(number: Int) = ""
-        override val repository = "acme/shop"
+        override val repository = lists
         override val server = "github.com"
         override fun changedFiles(from: String, to: String) = 0
         override val threads: ThreadSync = object : ThreadSync {
@@ -141,11 +154,15 @@ class LostRaceTest : BasePlatformTestCase() {
             override fun deleteComment(commentId: String) = Unit
         }
         override val finish: FinishSync? get() = if (!finishRefusedMidway && !finishTakes) null else object : FinishSync {
-            override fun reviewSlot(number: Int): ReviewSlot = throw UnsupportedOperationException()
+            override fun reviewSlot(number: Int): ReviewSlot = waiting.let { n -> object : ReviewSlot {
+                override val started = n ?: throw UnsupportedOperationException(); override val open = started > 0
+                override fun denied(verdict: Verdict, scopeEnd: String) = null; override fun held(outbox: Outbox, scopeEnd: String) = null
+            } }
             override fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>) {
+                finishStops?.let { throw it }
                 if (finishTakes) { posted += summary; postedOn += commit; postedComments += (comments + replies).map { it.body }; afterPost(); return }
                 this@LostRaceTest.refused += n; working = false
-                throw CliException("Review Lens can't tell what reached GitHub")
+                throw CantTell("GitHub")
             }
         }
         override val checks: ChecksSource? = null
@@ -165,8 +182,11 @@ class LostRaceTest : BasePlatformTestCase() {
         }
     }
 
+    /** What a page asks of the panel to connect a project, for a page that never does. */
+    private fun noConnects() = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(io.github.vatsarishabh22.reviewlens.ui.Connects::class.java)) { _, _, _ -> null } as io.github.vatsarishabh22.reviewlens.ui.Connects
+
     /** gh's answer for the remembered account: its token works, or it is signed out (no host, Review Lens can sign in). */
-    private val kind = object : HostKind {
+    private val kind = object : HostKind by GitHubKind {
         override val unit = ReviewUnit.PR
         override val name = "GitHub"
         override fun claims(server: String, on: Machine) = true
@@ -186,13 +206,19 @@ class LostRaceTest : BasePlatformTestCase() {
                 working && (own != null || ghHolds) -> Pick(host(it), account = own, cli = "gh".takeIf { own == null }, remembered = remembered)
                 ownHolds && own == null -> Pick(null, signIn = server, account = remembered.takeIf { accountKept }, remembered = remembered)
                 else -> Pick(null, signIn = server, account = own, remembered = remembered)
-            }
+            }.copy(switch = switch)
         }
     }
 
     // the light project's services outlive a test: each test reviews its own PR, so its first load is a new review
     private val target = ReviewTarget.forPr(next.incrementAndGet(), "t", "pr", "main", unit = ReviewUnit.PR)
     private lateinit var head: String
+
+    /** CI on Windows runs this class in parts, side by side (`TEST_PART`, "2 of 3"): a test's name puts it in exactly one. */
+    override fun run(result: junit.framework.TestResult) {
+        val (part, of) = Regex("""(\d+) of (\d+)""").matchEntire(System.getenv("TEST_PART").orEmpty())?.destructured ?: return super.run(result)
+        if (Math.floorMod(name.hashCode(), of.toInt()) == part.toInt() - 1) super.run(result)
+    }
 
     override fun setUp() {
         super.setUp()
@@ -205,6 +231,7 @@ class LostRaceTest : BasePlatformTestCase() {
         ReviewMeta.change(git, target.key) { ReviewMeta(target, ScopeRange(base, head), "All", emptyMap()) }
         AccountFile(git).rememberIfNone("github.com", "me", null)
         ReviewHosts.kinds = listOf(kind)
+        ReviewHosts.askServer = { _, path -> serverSays(path) }; ReviewHosts.serverKinds = io.github.vatsarishabh22.reviewlens.host.signin.ServerKinds { repo.resolve(".git/ide/servers.json") }
         ReviewHosts.picked.clear()
         ReviewHosts.gitSays.clear(); ReviewHosts.greet = { _, _ -> greeted.incrementAndGet(); greets?.let { "Hi $it! You've successfully authenticated" }.orEmpty() }
         ReviewService.of(project).git = git
@@ -227,7 +254,7 @@ class LostRaceTest : BasePlatformTestCase() {
         } finally {
             // a write still out keeps the fake kind, the service's checkout and the repository: restored, it would run the real gh
             try {
-                ReviewHosts.greet = greet; ReviewHosts.gitSays.clear()
+                ReviewHosts.greet = greet; ReviewHosts.gitSays.clear(); ReviewHosts.askServer = askServer; ReviewHosts.serverKinds = serverKinds
                 if (drained) { ReviewHosts.kinds = kinds; ReviewHosts.picked.clear(); service.git = null; repo.toFile().deleteRecursively() }
             } finally { super.tearDown() }
         }
@@ -817,6 +844,32 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals("lost as me", "me", service.lost?.login)
     }
 
+    fun `test a review goes on its own server again, neither its held sign-in nor the cached one of a mirror's used`() {
+        val mirror = object : ReviewHost by host(0) { override val server = "mirror.test" }
+        ReviewHosts.picked[git.root] = Pick(mirror) // made while a mirror was the project's own remote
+        loadWorking()
+        assertEquals("one saved before servers were goes on as it did", "mirror.test", service.account?.host?.server)
+        ReviewMeta.change(git, target.key) { it!!.copy(target = target.copy(server = "github.com")) }
+        ReviewHosts.picked[git.root] = service.account!! // the list's too, as the account its load remembered
+        load()
+        assertEquals("github.com", service.account?.host?.server)
+        assertEquals("github.com", service.callHost().server)
+    }
+
+    fun `test a review on another server than the project now says so, lost as nobody and nobody remembered there`() {
+        loadWorking()
+        ReviewMeta.change(git, target.key) { it!!.copy(target = target.copy(server = "gitlab.example")) }
+        Files.delete(git.gitDir.resolve("review-lens/account.json")); working = false // the mirror's sign-in has ended
+        load()
+        assertEquals("nobody lost, nobody held", "null null", "${service.lost?.login} ${service.account?.host}")
+        working = true
+        load(); val loads = service.loads
+        assertEquals("This review is on gitlab.example, but `origin` isn't any more: point it back there, or exit the review",
+            runCatching { service.callHost() }.exceptionOrNull()?.message)
+        pump(500)
+        assertEquals("nobody remembered there, no load for it", "null 0", "${AccountFile(git).login("github.com")} ${service.loads - loads}")
+    }
+
     /** Nothing remembered for the checkout, its cached pick left. */
     private fun noAccount() { Files.deleteIfExists(git.gitDir.resolve("review-lens/account.json")) }
 
@@ -1114,6 +1167,70 @@ class LostRaceTest : BasePlatformTestCase() {
         pump(300); var listed = false; p.whenListed { listed = true }; assertTrue("listed", waitUntil { listed }); pump(100)
     }
 
+    /** The repository line in [panel] as it reads: its words, "▾" with a menu, and whether it can be clicked; null while hidden. */
+    private fun line(panel: io.github.vatsarishabh22.reviewlens.ui.ReviewPanel): String? = com.intellij.util.ui.UIUtil.findComponentOfType(panel, io.github.vatsarishabh22.reviewlens.ui.RepositoryLine::class.java)!!.takeIf { it.isVisible }
+        ?.let { l -> com.intellij.util.ui.UIUtil.findComponentsOfType(l, javax.swing.JLabel::class.java).mapNotNull { it.text?.ifEmpty { null } }.joinToString(" ") + if (l.isEnabled) " click" else "" }
+
+    fun `test the first line names the listed repository, in a fork as its switch, and in a review the review's own`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        val panel = panel()
+        try {
+            assertEquals("Repository: acme/shop on GitHub", line(panel))
+            fun again() { var listed = false; panel.whenListed { listed = true }; assertTrue(waitUntil { listed }); pump(100) }
+            var meanwhile: String? = null; whileListing = { meanwhile = line(panel) }
+            switch = Switch(Fork("me/shop", "acme/shop")); again()
+            assertEquals("Repository: acme/shop on GitHub ▾ click", line(panel))
+            assertEquals("kept while it is listed again", "Repository: acme/shop on GitHub", meanwhile)
+            switch = Switch(unconfirmed = true); again()
+            assertEquals("no answer about the fork yet: the menu says so", "Repository: acme/shop on GitHub ▾ click", line(panel))
+            working = false; again()
+            assertEquals("signed out, the card under it", "Repository: acme/shop on GitHub", line(panel)); working = true
+            switch = Switch(Fork("me/shop", "acme/shop")); again()
+            assertEquals("Repository: acme/shop on GitHub ▾ click", line(panel))
+            // the review below: on a company's server, while the project is on github.com, whose choices aren't its own
+            ReviewLifecycle(git).start(target, head); ReviewMeta.change(git, target.key) { it!!.copy(target = target.copy(server = "git.acme.test")) }
+            load(); assertTrue(waitUntil { line(panel)?.contains("git.acme.test") == true })
+            assertEquals("the review's own server, never the project's", "Repository: acme/shop on git.acme.test (GitHub)", line(panel))
+        } finally { com.intellij.openapi.util.Disposer.dispose(panel) }
+    }
+
+    fun `test a pull request's page never stays under another repository's name, and one picked while a list loads is listed after it`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        switch = Switch(Fork("me/shop", "acme/shop"))
+        val panel = panel()
+        fun card() = panel.javaClass.getDeclaredField("card").apply { isAccessible = true }.get(panel)
+        fun pick(repo: String) = panel.javaClass.getDeclaredMethod("listFrom", io.github.vatsarishabh22.reviewlens.ui.SwitchRow::class.java).apply { isAccessible = true }.invoke(panel, io.github.vatsarishabh22.reviewlens.ui.SwitchRow(repo, "", repo))
+        try {
+            var asked = 0; whileListing = { asked++ }
+            panel.javaClass.getDeclaredMethod("show", String::class.java).apply { isAccessible = true }.invoke(panel, "detail")
+            pick("acme/shop"); pump(500)
+            assertEquals("the one listed already: the page stays", "detail 0", "${card()} $asked")
+            fun again() { var done = false; panel.whenListed { done = true }; assertTrue(waitUntil { done }); pump(100) }
+            again(); assertEquals("the same repository listed again", "detail", card())
+            this.lists = "me/shop"; again() // as another account, which sees another repository
+            assertEquals("list Repository: me/shop on GitHub ▾ click", "${card()} ${line(panel)}")
+            listFails = "HTTP 502"; again()
+            assertEquals("the branches standing in are the project's own", "Repository: acme/shop on GitHub ▾ click", line(panel)); listFails = null; this.lists = "acme/shop"; again()
+            // the first list read the old pick: the second pick, the repository shown all along, is listed after it
+            asked = 0; whileListing = { if (++asked == 1) com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait { pick("acme/shop") } }
+            pick("me/shop"); assertTrue("listed $asked times", waitUntil { asked >= 2 }); pump(500)
+            assertEquals("acme/shop", ListedPick(git).repo("github.com"))
+        } finally { com.intellij.openapi.util.Disposer.dispose(panel) }
+    }
+
+    fun `test in a review of the listed repository the line keeps its switch, every choice greyed`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        switch = Switch(Fork("me/shop", "acme/shop"))
+        val panel = panel()
+        val line = com.intellij.util.ui.UIUtil.findComponentOfType(panel, io.github.vatsarishabh22.reviewlens.ui.RepositoryLine::class.java)!!
+        try {
+            assertEquals(listOf("acme/shop true", "me/shop true"), line.choices().map { "${it.name} ${it.enabled}" })
+            ReviewLifecycle(git).start(target, head); val n = service.loads; load(); assertTrue(waitUntil { service.loads > n && service.isActive }); pump(500)
+            assertEquals("Repository: acme/shop on GitHub ▾ click", line(panel))
+            assertEquals(listOf("acme/shop false", "me/shop false"), line.choices().map { "${it.name} ${it.enabled}" })
+        } finally { com.intellij.openapi.util.Disposer.dispose(panel) }
+    }
+
     /** The panel with a browser that approves [login] once [approve]d: stored in the IDE's list, as the real sign-in does. */
     private inner class Connects(val login: String) {
         val approve = java.util.concurrent.CountDownLatch(1)
@@ -1300,9 +1417,488 @@ class LostRaceTest : BasePlatformTestCase() {
     fun `test the card names the account the row would, one gh stood in for too`() {
         fun host() = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ReviewHost::class.java)) { _, m, _ -> when (m.name) { "openPullRequests" -> throw CliException("Bad credentials", refused = true); "getServer" -> "github.com"; "getRepository" -> "me/shop"; "getName" -> "GitHub"; else -> null } } as ReviewHost
         val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, _ -> }, {}, { _, _ -> }, signIn = { null }, onFailed = { _, _ -> })
-        val list = io.github.vatsarishabh22.reviewlens.ui.PrListView({}, {}, {}, card)
+        val list = io.github.vatsarishabh22.reviewlens.ui.PrListView({}, {}, card, "shop", connects = noConnects())
         list.show(io.github.vatsarishabh22.reviewlens.services.ReviewTargets(git, { Pick(host(), cli = "gh", standsIn = "octo", signIn = "github.com") }, { _, _, _ -> }, { _, _, _ -> emptyList() }).list(), emptyMap())
         assertEquals(listOf("Sign in again as octo"), com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JButton::class.java).map { it.text })
+    }
+
+    fun `test a project on two websites asks once, lists the one picked, and changes it in the line's menu, never in a review`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        sh("remote", "add", "gitlab", "git@gitlab.com:acme/shop.git"); sh("update-ref", "refs/remotes/origin/feat/x", "HEAD")
+        val reads = java.util.concurrent.CopyOnWriteArrayList<String>(); var glSignedIn = true; var meanwhile: () -> Unit = {}
+        fun on(site: String, called: String, u: ReviewUnit) = object : HostKind by kind {
+            override val unit = u
+            override val name = called
+            override val badge = HostBadge(called.filter { it.isUpperCase() }, 0)
+            override val signInApp = if (site == "gitlab.com") GitLabKind.signInApp else kind.signInApp
+            override fun claims(server: String, on: Machine) = server == site
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick {
+                if (site == "gitlab.com" && !glSignedIn) return Pick(null, signIn = server)
+                val real = host(0)
+                return Pick(object : ReviewHost by real {
+                    override val name = called; override val server = site
+                    override fun openPullRequests(): OpenReviews { reads += site; meanwhile.also { meanwhile = {} }(); return OpenReviews(emptyList(), viewer = "me") }
+                }, cli = "tool", remembered = remembered, switch = if (site == "github.com") switch else Switch())
+            }
+        }
+        ReviewHosts.kinds = listOf(on("gitlab.com", "GitLab", ReviewUnit.MR), on("github.com", "GitHub", ReviewUnit.PR))
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        fun shown(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) shown(it) else emptyList() }
+        fun words() = shown(list).mapNotNull { when (it) { is javax.swing.text.JTextComponent -> it.text; is javax.swing.JLabel -> it.text; is javax.swing.JRadioButton -> if (it.isSelected) "(x)" else "( )"; is javax.swing.AbstractButton -> "[${it.text}]"; else -> null }?.ifEmpty { null } }
+        fun click(text: String) = shown(list).filterIsInstance<javax.swing.AbstractButton>().single { it.text == text }.doClick()
+        fun radio(n: Int) = shown(list).filterIsInstance<javax.swing.JRadioButton>()[n].doClick()
+        fun relist() { var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again }); pump(300) }
+        val menu = com.intellij.util.ui.UIUtil.findComponentOfType(panel, io.github.vatsarishabh22.reviewlens.ui.RepositoryLine::class.java)!!
+        fun rows() = menu.choices().map { "${it.part}: ${if (it.ticked) "*" else ""}${it.name}${if (it.enabled) "" else " greyed"}" }
+        val question = listOf("Set up reviews for ${project.name}", "You do this once for this project.", "Where is the code?", "This project is on two websites. Which one do you review on?",
+            "(x)", "GitHub", "github.com/acme/shop", "( )", "GitLab", "gitlab.com/acme/shop", "[Review on GitHub]", "You can change it later.", "Who are you there?", "Start reviewing", "Reviews waiting for you show here.", "No account?", "[Review a branch instead]")
+        assertEquals("nothing read, no line above", "${question} [] null", "${words()} $reads ${line(panel)}")
+        fun lay(c: java.awt.Container) { c.doLayout(); c.components.filterIsInstance<java.awt.Container>().forEach(::lay) }
+        val card = com.intellij.util.ui.UIUtil.findComponentOfType(list, io.github.vatsarishabh22.reviewlens.ui.WebsiteCard::class.java)!!
+        repeat(3) { card.setSize(210, card.preferredSize.height); com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JComponent::class.java).forEach { it.invalidate() }; lay(card) }
+        assertEquals("a long address is read whole in a narrow panel", listOf(true, true), shown(card).filterIsInstance<javax.swing.text.JTextComponent>().filter { "/" in it.text }.map { t ->
+            val end = t.modelToView2D(t.document.length).bounds; end.x + end.width <= t.width && end.y + end.height <= t.height && javax.swing.SwingUtilities.convertRectangle(t.parent, t.bounds, card).maxX <= 210 })
+        click("Review a branch instead"); assertTrue("a branch needs no answer", "feat/x" in words()); click("Review a branch instead")
+        radio(1); relist(); assertEquals("a list read again keeps the page", "[Review on GitLab]", words().single { it.startsWith("[Review on") })
+        glSignedIn = false; click("Review on GitLab"); assertTrue(waitUntil { "Who are you on GitLab?" in words() }); pump(200)
+        assertEquals("[acme/shop, on GitLab, [Change]] gitlab", "${words().dropWhile { it != "Where is the code?" }.drop(1).take(3)} ${WebsiteChoice(git).remote()}")
+        click("Change"); assertEquals("asked again, with the one picked selected", listOf("( )", "GitHub", "(x)", "GitLab"), words().filter { it in setOf("(x)", "( )", "GitHub", "GitLab") })
+        relist(); assertTrue("a list read again leaves it", "[Review on GitLab]" in words())
+        click("Review on GitLab"); assertTrue("the same one again goes on", waitUntil { "Who are you on GitLab?" in words() }); pump(200)
+        glSignedIn = true; relist()
+        assertEquals("Repository: acme/shop on GitLab ▾ click", line(panel))
+        assertEquals(listOf("Review this project on: GitHub", "Review this project on: *GitLab"), rows())
+        // in a fork there, both choices, each in its part
+        switch = Switch(Fork("me/shop", "acme/shop")); notes.clear(); menu.choices().first().pick(); assertTrue(waitUntil { line(panel)?.contains("GitHub") == true }); pump(300)
+        assertEquals(listOf("Review this project on: *GitHub", "Review this project on: GitLab", "Pull requests from: *acme/shop", "Pull requests from: me/shop"), rows())
+        assertEquals("Reviewing on GitHub | Remembered for this project.", notes.joinToString { "${it.title} | ${it.content}" })
+        // picked while a list of the other website is on its way: that one never shows
+        val seen = java.util.concurrent.CopyOnWriteArrayList<String?>(); reads.clear(); val shownBefore = field(panel, "listing")
+        meanwhile = { com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait { menu.choices()[1].pick() }; pumpOff(); meanwhile = { javax.swing.SwingUtilities.invokeAndWait { seen += "${field(panel, "listing") === shownBefore} ${"Loading merge requests…" in words()}" } } }
+        panel.whenListed {}; assertTrue("$reads", waitUntil { line(panel)?.contains("GitLab") == true && !(field(panel, "waiting") as io.github.vatsarishabh22.reviewlens.ui.Waiters).busy }); pump(300)
+        assertEquals("[github.com, gitlab.com] [true true]", "$reads $seen")
+        // an account switched to while the old website's list was on its way: that switch's own list, waiting its turn, never shows either
+        menu.choices().first().pick(); assertTrue(waitUntil { line(panel)?.contains("GitHub") == true }); pump(300)
+        // the other website's question which account reviews it goes with the pick, before the new list is in
+        val asks = field(panel, "asks") as io.github.vatsarishabh22.reviewlens.ui.SignInCard; var asked: Boolean? = null
+        asks.ask(FirstQuestion("github.com", listOf("me", "alex").map { HeldAccount(it, listOf("gh")) }, null), ReviewUnit.PR, "acme/shop"); assertTrue(asks.isVisible)
+        meanwhile = { javax.swing.SwingUtilities.invokeAndWait { asked = asks.isVisible } }
+        menu.choices()[1].pick(); assertTrue(waitUntil { line(panel)?.contains("GitLab") == true }); pump(300); assertEquals(false, asked)
+        menu.choices().first().pick(); assertTrue(waitUntil { line(panel)?.contains("GitHub") == true }); pump(300)
+        val hub = field(panel, "listing"); var kept: Boolean? = null
+        meanwhile = {
+            val use = panel.javaClass.declaredMethods.single { it.name == "use" && it.parameterCount == 5 }.apply { isAccessible = true }
+            javax.swing.SwingUtilities.invokeAndWait { use.invoke(panel, "me", null, null, false, null) }; pumpOff()
+            assertTrue("the switch is done", waitUntil(false) { service.busy.ending == null }); com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait { menu.choices()[1].pick() }; pumpOff()
+            meanwhile = { javax.swing.SwingUtilities.invokeAndWait { kept = field(panel, "listing") === hub } }
+        }
+        panel.whenListed {}; assertTrue(waitUntil { WebsiteChoice(git).remote() == "gitlab" && !(field(panel, "waiting") as io.github.vatsarishabh22.reviewlens.ui.Waiters).busy }); pump(300)
+        assertEquals("true gitlab.com", "$kept ${(field(panel, "listing") as io.github.vatsarishabh22.reviewlens.services.Listing).host?.server}")
+        // refused while a start or an account switch is under way
+        notes.clear(); val held = service.busy.claim(ReviewService.Ending.LOADING)!!; menu.choices().first().pick(); assertTrue(waitUntil { notes.isNotEmpty() }); service.busy.release(held)
+        assertEquals("gitlab Changing the website is back once that's done.", "${WebsiteChoice(git).remote()} ${notes.single().content}")
+        // a sign-in approved on the website left behind hides nothing of the new one's list
+        glSignedIn = false; panel.javaClass.getDeclaredField("readBefore").apply { isAccessible = true }.set(panel, true); panel.javaClass.getDeclaredField("readElsewhere").apply { isAccessible = true }.set(panel, true)
+        relist(); relist(); assertTrue("${words()}", "Who are you on GitLab?" in words() || words().any { "signed out" in it }); glSignedIn = true; relist()
+        menu.choices().first().pick(); assertTrue(waitUntil { line(panel)?.contains("GitHub") == true }); pump(300)
+        // in a review its website stays: greyed, and one picked in a menu opened before it changes nothing
+        val open = menu.choices()[1]
+        ReviewLifecycle(git).start(target, head); val n = service.loads; load(); assertTrue(waitUntil { service.loads > n && service.isActive }); pump(500)
+        open.pick(); pump(300)
+        val other = (field(panel, "listing") as io.github.vatsarishabh22.reviewlens.services.Listing).websites!!.all.single { it.remote == "gitlab" }
+        assertFalse("nor one that gets past the panel, as the review began in between", service.reviewOn(git, other))
+        assertEquals("origin [true, true, true, true]", "${WebsiteChoice(git).remote()} ${rows().map { it.endsWith("greyed") }}")
+    }
+
+    fun `test a token on its way when its card goes is still said, taken or refused`() {
+        val ends = java.util.concurrent.CopyOnWriteArrayList<String>(); var go = java.util.concurrent.CountDownLatch(1)
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, title -> ends += title }, {}, { _, _ -> }, signIn = { null },
+            paste = { token, _, _, _ -> go.waited(); if (token == "bad") throw CliException("refused that token") else "asha" }, onFailed = { t, w -> ends += "$t: $w" })
+        for (token in listOf("good", "bad")) {
+            card.offer("git.acme.test", null, ReviewUnit.MR, runs = ServerRuns("git.acme.test", emptyList(), "GitLab", PastedToken("git.acme.test", "x", "api", "n", "l")))
+            com.intellij.util.ui.UIUtil.findComponentOfType(card, javax.swing.JPasswordField::class.java)!!.text = token
+            com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JButton::class.java).single { it.text == "Connect" }.doClick()
+            card.offer(null, null, ReviewUnit.MR); go.countDown(); assertTrue(waitUntil { ends.size == if (token == "good") 1 else 2 }); go = java.util.concurrent.CountDownLatch(1)
+        }
+        assertEquals(listOf("Signed in to git.acme.test as asha", "Couldn't connect to git.acme.test: refused that token."), ends)
+    }
+
+    fun `test a question on a company's server takes a new account's token too, and Cancel stops one on its way`() {
+        val ends = java.util.concurrent.CopyOnWriteArrayList<String>(); val go = java.util.concurrent.CountDownLatch(1); val stops = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        val card = io.github.vatsarishabh22.reviewlens.ui.SignInCard({ false }, { _, _, title -> ends += title }, {}, { _, _ -> }, signIn = { null },
+            paste = { _, _, _, stopped -> if (go.count > 0) { go.waited(); stops += stopped(); null } else "asha" }, onFailed = { t, w -> ends += "$t: $w" })
+        fun buttons() = com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JButton::class.java)
+        fun click(t: String) = buttons().single { it.text == t }.doClick()
+        fun type() { com.intellij.util.ui.UIUtil.findComponentOfType(card, javax.swing.JPasswordField::class.java)!!.text = "t" }
+        val q = FirstQuestion("git.acme.test", listOf("ann", "ben").map { HeldAccount(it, listOf("gh")) }, null); val runs = ServerRuns("git.acme.test", emptyList(), "GitLab", PastedToken("git.acme.test", "x", "api", "n", "l"))
+        card.ask(q, ReviewUnit.MR, "acme/shop"); assertEquals("none where no token is taken", listOf("Review as ann"), buttons().map { it.text })
+        card.ask(null, ReviewUnit.MR, null); card.ask(q, ReviewUnit.MR, "acme/shop", runs)
+        click("Connect a new account…"); type(); click("Connect"); click("Cancel"); go.countDown()
+        assertTrue(waitUntil { stops.isNotEmpty() }); pump(300)
+        assertEquals("back at the question, nothing said", "[true] [] [Review as ann, Connect a new account…]", "$stops $ends ${buttons().map { it.text }}")
+        click("Connect a new account…"); type(); card.ask(q.copy(git = GitAs("ben", "SSH key for git.acme.test")), ReviewUnit.MR, "acme/shop", runs)
+        assertEquals("the token typed stays when git's account becomes known", "t", com.intellij.util.ui.UIUtil.findComponentOfType(card, javax.swing.JPasswordField::class.java)?.let { String(it.password) })
+        click("Connect"); assertTrue(waitUntil { ends.isNotEmpty() })
+        assertEquals(listOf("Signed in to git.acme.test as asha"), ends)
+    }
+
+    fun `test the client that asks a server signed out has no proxy password to give, or a 401 without a challenge is lost`() {
+        java.net.Authenticator.getDefault().let { before ->
+            java.net.Authenticator.setDefault(object : java.net.Authenticator() {})
+            try { assertEquals(java.util.Optional.empty<java.net.Authenticator>(), io.github.vatsarishabh22.reviewlens.host.http.SignedOutCall.client.authenticator()) } finally { java.net.Authenticator.setDefault(before) }
+        }
+    }
+
+    /** What a company's server answers, signed out: nothing that tells what it runs. */
+    @Volatile private var serverSays: (String) -> ServerAnswer? = { null }
+    private val askServer = ReviewHosts.askServer
+    private val serverKinds = ReviewHosts.serverKinds
+
+    fun `test a company's server is asked what it runs, then you, and its token is pasted on the page`() {
+        loadWorking(); exit(); pump(200); listedAs = "asha"; ghAccounts = emptyList()
+        noAccount()
+        sh("remote", "set-url", "origin", "https://git.acme.test/acme/shop.git"); sh("update-ref", "refs/remotes/origin/feat/x", "HEAD")
+        var token: String? = null; val checks = java.util.concurrent.CopyOnWriteArrayList<String>(); var gate2: java.util.concurrent.CountDownLatch? = null
+        val pasted = object : PersonalTokens {
+            override fun on(server: String) = PastedToken(server, "glpat-…", "api", "https://$server/new", "https://$server/list")
+            override fun loginOf(server: String, token: String): String { checks += "$server $token"; gate2?.waited(); if (token == "glpat-read") throw CliException("That token can't post your review"); return "asha" }
+        }
+        fun on(called: String, own: String, u: ReviewUnit) = object : HostKind by kind {
+            override val unit = u; override val name = called; override val serverName = own; override val tokens = pasted; override val signInApp = null
+            override val badge = HostBadge(called.filter { it.isUpperCase() }, 0)
+            override val sign = ServerSign("/$called") { it.body == called }
+            override fun claims(server: String, on: Machine) = false
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick {
+                val site = server
+                if (token == null) return Pick(null, signIn = server, account = remembered, remembered = remembered)
+                val real = host(0)
+                return Pick(object : ReviewHost by real { override val name = called; override val server = site; override fun openPullRequests() = OpenReviews(emptyList(), viewer = "asha") }, account = "asha", remembered = remembered, signIn = server)
+            }
+        }
+        ReviewHosts.kinds = listOf(on("GitLab", "GitLab", ReviewUnit.MR), on("GitHub", "GitHub Enterprise", ReviewUnit.PR))
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        fun shown(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) shown(it) else emptyList() }
+        fun words() = shown(list).mapNotNull { when (it) { is javax.swing.JPasswordField -> "(token ${String(it.password)})"; is javax.swing.text.JTextComponent -> it.text; is javax.swing.JLabel -> it.text; is javax.swing.AbstractButton -> "[${it.text}]" + if (it.isEnabled) "" else " off"; else -> null }?.ifEmpty { null } }
+        fun click(text: String) = shown(list).filterIsInstance<javax.swing.AbstractButton>().single { it.text == text }.doClick()
+        fun relist() { var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again }); pump(300) }
+        fun type(text: String) { shown(list).filterIsInstance<javax.swing.JPasswordField>().single().text = text }
+        fun blue() = shown(list).filterIsInstance<javax.swing.JButton>().filter { com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI.isDefaultButton(it) }.map { it.text }
+        val head = listOf("Set up reviews for ${project.name}", "You do this once for this project.", "Where is the code?")
+        val branch = listOf("No account?", "[Review a branch instead]")
+        val asks = listOf("[GitLab]", "[GitHub Enterprise]", "[Something else]", "Who are you there?", "Start reviewing", "Reviews waiting for you show here.") + branch
+        assertEquals("${head + listOf("What does git.acme.test run?", "Review Lens couldn't tell. Your team's review page shows it.") + asks} null", "${words()} ${line(panel)}")
+        serverSays = { throw CliException("Can't reach git.acme.test", unsent = true) }; relist()
+        assertTrue("${words()}", "Can't reach git.acme.test. Your team's review page shows it." in words())
+
+        // none of them: the branches, and a way back
+        click("Something else"); assertTrue(waitUntil { "This website isn't supported yet" in words() }); pump(200)
+        assertTrue("${words()}", words().containsAll(listOf("Review Lens works with GitLab and GitHub today. Requests help decide what comes next. Your branches are below.", "feat/x", "[Request your website]", "[Back]")) && "Where is the code?" !in words())
+        assertEquals("Repository: acme/shop on git.acme.test", line(panel))
+        click("Back"); assertEquals("asked again, the branches away", "${head + listOf("What does git.acme.test run?", "Your team's review page shows it.") + asks} null", "${words()} ${line(panel)}")
+        relist(); assertEquals("a list read again leaves the question, no line above it", "true null", "${"What does git.acme.test run?" in words()} ${line(panel)}")
+        click("GitHub Enterprise"); assertTrue(waitUntil { "Connect to git.acme.test to see pull requests" in words() }); pump(200)
+        click("Not GitHub?"); relist(); click("GitLab"); assertTrue(waitUntil { "Connect to git.acme.test to see merge requests" in words() }); pump(200)
+        fun form(typed: String) = listOf("First, create a token there. The page opens with the right settings filled in: the api scope.", "[Open git.acme.test]", "Then paste it here", "(token $typed)", "[Connect]")
+        assertEquals(head + listOf("acme/shop", "on git.acme.test (GitLab)", "[Not GitLab?]", "Who are you on git.acme.test?", "Connect to git.acme.test to see merge requests") + form("") +
+            listOf("Kept in your IDE's password store, never in the project.", "Start reviewing", "Merge requests waiting for you show here.") + branch, words())
+        assertEquals(listOf("Open git.acme.test"), blue())
+
+        click("Connect"); assertTrue("Paste a token first." in words()); assertEquals("nothing asked", emptyList<String>(), checks)
+        type("glpat-read"); assertEquals("the button to press next", listOf("Connect"), blue()); click("Connect")
+        assertTrue("${words()}", waitUntil { "That token can't post your review." in words() }); assertTrue("the token stays to be seen to", "(token glpat-read)" in words())
+        relist(); assertTrue("a list read again leaves the token", "(token glpat-read)" in words())
+        // the server is asked once however often it is clicked
+        checks.clear(); gate2 = java.util.concurrent.CountDownLatch(1); type("glpat-good"); assertTrue("what was said of the last one is gone", words().none { "can't post" in it })
+        val store = ideRows.read(); click("Connect"); assertTrue("${words()}", "[Connect] off" in words() && "Asking git.acme.test…" in words())
+        shown(list).filterIsInstance<javax.swing.JPasswordField>().single().postActionEvent(); token = "in"; gate2!!.countDown()
+        try {
+            assertTrue("${words()}", waitUntil { line(panel) == "Repository: acme/shop on git.acme.test (GitLab)" }); pump(300)
+            assertEquals("[git.acme.test glpat-good] Signed in to git.acme.test as asha", "$checks ${notes.last { "Signed in" in it.title }.title}")
+            assertEquals("asha", AccountFile(git).login("git.acme.test")); assertFalse("the page is behind you", "Where is the code?" in words())
+            assertEquals("held by Review Lens", listOf("asha" to listOf("Review Lens")), (field(panel, "listing") as io.github.vatsarishabh22.reviewlens.services.Listing).held.map { it.login to it.from })
+            assertEquals("no token in the project or the list of accounts", listOf(false, false), listOf(git.gitDir.resolve("review-lens/account.json"), com.intellij.openapi.application.PathManager.getConfigDir().resolve("review-lens/accounts.json")).map { "glpat" in Files.readString(it) })
+            // the token ran out: its account is asked for by name, with a new one
+            token = null; relist(); assertTrue("${words()}", "asha is signed out" in words()); click("Sign in again as asha")
+            assertTrue("${words()}", words().containsAll(listOf("Connect to git.acme.test as asha", "[Cancel]"))); click("Cancel"); assertTrue("asha is signed out" in words())
+        } finally { io.github.vatsarishabh22.reviewlens.host.signin.Accounts.ide.signOut("git.acme.test", "asha"); assertEquals(store, ideRows.read()) }
+    }
+
+    fun `test a website known not to be supported is said at once over its branches, and asked for from the browser`() {
+        loadWorking(); exit(); pump(200)
+        sh("remote", "set-url", "origin", "https://bitbucket.org/acme/shop.git"); sh("update-ref", "refs/remotes/origin/feat/x", "HEAD")
+        serverSays = { fail("bitbucket.org was asked what it runs"); null }
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        fun shown(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) shown(it) else emptyList() }
+        fun words(c: java.awt.Container) = shown(c).mapNotNull { when (it) { is javax.swing.text.JTextComponent -> it.text; is javax.swing.JLabel -> it.text; is javax.swing.AbstractButton -> "[${it.text}]"; else -> null }?.ifEmpty { null } }
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        assertTrue("${words(list)}", waitUntil { "Bitbucket isn't supported yet" in words(list) && "feat/x" in words(list) })
+        assertEquals("nothing to go back to, no other question", listOf(true, false, false), listOf("[Request Bitbucket]", "[Back]", "Where is the code?").map { it in words(list) })
+        assertEquals("Repository: acme/shop on bitbucket.org", line(panel))
+
+        val sent = "Your browser opened the request. Nothing is sent until you submit it there."; val pages = mutableListOf<String>(); var back = 0
+        for ((runs, button) in listOf(ServerRuns("bitbucket.org", emptyList(), other = true, website = "Bitbucket") to "Request Bitbucket", ServerRuns("git.acme.test", emptyList(), other = true) to "Request your website")) {
+            val card = io.github.vatsarishabh22.reviewlens.ui.UnsupportedCard(runs, { pages += it }) { back++ }
+            assertFalse(sent in words(card)); shown(card).filterIsInstance<javax.swing.JButton>().single { it.text == button }.doClick(); assertTrue(sent in words(card))
+            shown(card).filterIsInstance<javax.swing.JButton>().filter { it.text == "Back" }.forEach { it.doClick() }
+        }
+        assertEquals("a company server's name is in no request", listOf("Bitbucket", null).map(io.github.vatsarishabh22.reviewlens.host.UnsupportedWebsites::requestPage) to 1, pages to back)
+    }
+
+    fun `test a project with no remote is connected on the page, its website, account and repository one after the other`() {
+        loadWorking(); exit(); pump(200); listedAs = "tom-b"; ghAccounts = emptyList(); noAccount()
+        sh("remote", "remove", "origin")
+        val folder = repo.fileName.toString()
+        var signedIn = false; var broken: CliException? = null; val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var meanwhile: () -> Unit = {}; var viewer = "tom-b"; var stuck = false; var unlisted: String? = null
+        fun repository(path: String) = RemoteRepository(path, null)
+        var mine = listOf("tom-b/recipes", "acme/$folder", "tom-b/notes")
+        val finder = object : RepositoryFinder {
+            override fun recent(): Repositories { asked += "recent"; broken?.let { throw it }; return Repositories(viewer, mine.map(::repository)) }
+            override fun at(path: String): Repositories { asked += "at $path"; if (path != "team/app" && path != unlisted) throw CliException("Your account can't see $path", status = 404); return Repositories("tom-b", listOf(repository(path))) }
+            override fun takes(repository: RemoteRepository, commits: List<String>): Boolean { asked += "takes ${repository.path} ${commits.size}"; meanwhile.also { meanwhile = {} }(); return repository.path != "tom-b/notes" }
+            override fun isEmpty(repository: RemoteRepository): Boolean { asked += "empty ${repository.path}"; return repository.path != "tom-b/full" }
+        }
+        fun on(site: String, called: String, u: ReviewUnit) = object : HostKind by kind {
+            override val unit = u; override val name = called; override val badge = HostBadge(called.filter { it.isUpperCase() }, 0)
+            override val signInApp = if (site == "gitlab.com") GitLabKind.signInApp else kind.signInApp
+            override fun newRepository(server: String, name: String) = if (site == "gitlab.com") GitLabKind.newRepository(server, name).copy(name = name.takeIf { unlisted != null }) else kind.newRepository(server, name)
+            override fun claims(server: String, on: Machine) = server == site
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick {
+                if (!signedIn) return Pick(null, signIn = server)
+                if (stuck) return Pick(null, "gh didn't answer in 10 s", remembered = remembered, unanswered = true)
+                if (remotes.isEmpty()) return Pick(null, finder = object : RepositoryFinder by finder {}, signIn = server, remembered = remembered)
+                val real = host(0)
+                return Pick(object : ReviewHost by real { override val name = called; override val server = site; override val repository = "acme/$folder"; override fun openPullRequests() = OpenReviews(emptyList(), viewer = "tom-b") }, cli = "tool", remembered = remembered)
+            }
+        }
+        ReviewHosts.kinds = listOf(on("gitlab.com", "GitLab", ReviewUnit.MR), on("github.com", "GitHub", ReviewUnit.PR))
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        fun shown(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) shown(it) else emptyList() }
+        fun words() = shown(list).mapNotNull { when (it) { is com.intellij.ui.components.JBTextField -> "(${it.text})"; is javax.swing.text.JTextComponent -> it.text; is javax.swing.JLabel -> it.text; is javax.swing.JRadioButton -> if (it.isSelected) "(x)" else "( )"; is javax.swing.AbstractButton -> "[${it.text}]" + if (it.isEnabled) "" else " off"; else -> null }?.ifEmpty { null } }
+        fun click(text: String) = shown(list).filterIsInstance<javax.swing.AbstractButton>().single { it.text == text }.doClick()
+        fun radio(n: Int) = shown(list).filterIsInstance<javax.swing.JRadioButton>()[n].doClick()
+        fun shows(text: String) { assertTrue("$text: ${words()}", waitUntil { text in words() }); pump(200) }
+        fun relist() { var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again }); pump(300) }
+        val head = listOf("Set up reviews for ${project.name}", "You do this once for this project.", "Where is the code?")
+        val later = listOf("Who are you there?", "Which repository is it?", "Start reviewing", "Reviews waiting for you show here.")
+        shows("This project isn't connected to a website yet")
+        assertEquals("${head + listOf("This project isn't connected to a website yet", "Where do you keep it, or where do you want to?", "[GitHub]", "[GitLab]", "[My company's own server]", "[Another website]") + later} null", "${words()} ${line(panel)}")
+
+        // a website no kind here is: said, with the way back, and nothing kept
+        click("Another website"); click("Bitbucket")
+        assertTrue("${words()}", words().containsAll(listOf("Bitbucket isn't supported yet", "Review Lens works with GitHub and GitLab today. Requests help decide what comes next.", "[Request Bitbucket]")))
+        click("Back"); assertTrue("Which website?" in words()); click("Back")
+
+        // the website, then the account there
+        click("GitLab"); shows("Who are you on GitLab?")
+        assertTrue("${words()}", words().containsAll(listOf("On GitLab", "[Change]", "Sign in to GitLab to see merge requests")) && "No account?" !in words())
+        click("Change"); shows("This project isn't connected to a website yet"); click("GitLab"); shows("Who are you on GitLab?")
+        signedIn = true; relist(); shows("Your repositories on GitLab")
+        val yours = listOf("Your repositories on GitLab", "(x)", "acme/$folder", "Same name as this project", "( )", "tom-b/recipes", "( )", "tom-b/notes", "[Connect]", "This only connects the project. Nothing is uploaded.", "[Create a new one]", "[Paste an address]")
+        val end = listOf("Start reviewing", "Merge requests waiting for you show here.")
+        assertEquals("${head + listOf("On GitLab", "[Change]", "Who are you there?", "tom-b", "[Use another account]", "Which repository is it?") + yours + end} null", "${words()} ${line(panel)}")
+
+        // other code: nothing is changed
+        radio(2); click("Connect")
+        shows("tom-b/notes holds other code")
+        assertTrue("${words()}", "It shares no history with this project, so its merge requests don't belong here. Nothing was changed." in words()); assertEquals("", git.remoteUrls())
+        click("Choose another"); assertTrue("Your repositories on GitLab" in words())
+
+        // an address: one the account can't see says so beside it, one that is none too, and the right one is asked about
+        fun paste(text: String) { shown(list).filterIsInstance<com.intellij.ui.components.JBTextField>().single().text = text; click("Continue") }
+        click("Paste an address"); paste(""); assertTrue("Paste an address first." in words())
+        paste("nothing"); shows("That isn't a repository's address: copy it from your browser.")
+        paste("https://gitlab.com/acme/hidden"); shows("Your account can't see acme/hidden.")
+        assertEquals("said once, the address still there", "1 true", "${words().count { it.startsWith("Your account can't see") }} ${"(https://gitlab.com/acme/hidden)" in words()}")
+        paste("https://gitlab.com/team/app"); shows("Is this the one?"); assertTrue("${words()}", words().containsAll(listOf("(x)", "team/app", "[Connect]")))
+        click("Choose one of my repositories"); shows("Your repositories on GitLab")
+
+        // another list since, as when the website is changed while it connects: nothing is written after all
+        meanwhile = { panel.javaClass.getDeclaredField("listing").apply { isAccessible = true }.set(panel, null) }
+        click("Connect"); pump(300); assertEquals("", git.remoteUrls()); relist(); shows("Your repositories on GitLab")
+
+        // an account held there too is a click away, and its list says whose it is
+        ghAccounts = listOf("tom-a", "tom-b"); relist(); assertEquals("the one the page named goes on", "tom-b", AccountFile(git).login("gitlab.com")); assertTrue("${words()}", "[Use tom-a]" in words() && "[Use tom-b]" !in words())
+        viewer = "tom-a"; click("Use tom-a"); shows("tom-a"); assertEquals("tom-a true false", "${AccountFile(git).login("gitlab.com")} ${"[Use tom-b]" in words()} ${notes.any { "null" in it.title }}")
+        viewer = "tom-b"; click("Use tom-b"); shows("tom-b"); ghAccounts = emptyList(); relist()
+
+        // two accounts and none settled: asked above, the page still there to go to another website
+        git.gitDir.resolve("review-lens/account.json").toFile().delete(); ghAccounts = listOf("tom-a", "tom-b"); relist(); shows("Choose your account above.")
+        fun button(text: String) = shown(panel).filterIsInstance<javax.swing.AbstractButton>().singleOrNull { it.text == text } // from the panel down: nothing above it hidden
+        assertEquals("true true", "${shown(panel).any { it is javax.swing.text.JTextComponent && it.text == "Which account reviews this repository?" }} ${button("Change") != null}")
+        viewer = "tom-a"; button("Review as tom-a")!!.doClick(); shows("Your repositories on GitLab")
+        assertEquals("the page names the account, no message a repository there isn't", "tom-a []", "${AccountFile(git).login("gitlab.com")} ${notes.map { it.title }.filter { "null" in it }}")
+        viewer = "tom-b"; AccountFile(git).remember("gitlab.com", "tom-b", "gh"); ghAccounts = emptyList(); relist(); shows("Your repositories on GitLab")
+
+        // the sign-in couldn't be asked: why, on the account's step, never a repository to pick
+        stuck = true; relist(); shows("gh didn't answer in 10 s.")
+        assertEquals("true false", "${"No account could be read there. Refresh to ask again." in words()} ${"Paste the repository's address" in words()}"); stuck = false; relist(); shows("Your repositories on GitLab")
+
+        // no answer: why, and a way on
+        broken = CliException("Can't reach gitlab.com", unsent = true); relist(); shows("Can't reach gitlab.com."); broken = null; relist(); shows("Your repositories on GitLab")
+        mine = (1..9).map { "tom-b/r$it" }; relist(); shows("None of your repositories on GitLab is called $folder"); click("Choose one of my repositories"); shows("tom-b/r9")
+        assertTrue("none is its namesake: nothing to connect yet", "[Connect] off" in words())
+        val search = com.intellij.util.ui.UIUtil.findComponentsOfType(list, com.intellij.ui.SearchTextField::class.java).single { it.textEditor.emptyText.text == "Search 9 repositories" }
+        radio(0); assertTrue("[Connect]" in words()); search.text = "R7"
+        assertEquals("never the one the search hides", "[tom-b/r7] true", "${words().filter { it.startsWith("tom-b/r") }} ${"[Connect] off" in words()}")
+        radio(0); assertTrue("[Connect]" in words()); search.text = ""; assertEquals(9 to true, words().count { it.startsWith("tom-b/r") } to ("[Connect]" in words()))
+        mine = emptyList(); relist(); shows("None of your repositories on GitLab is called $folder"); click("Choose one of my repositories"); assertTrue("There are none yet." in words())
+
+        // made on GitLab's own page meanwhile: none yet, one with a README, then the empty one
+        val pages = mutableListOf<String>()
+        com.intellij.openapi.application.ApplicationManager.getApplication().replaceService(com.intellij.ide.browsers.BrowserLauncher::class.java, object : com.intellij.ide.browsers.BrowserLauncher() {
+            override fun open(url: String) { pages += url }
+            override fun browse(file: java.io.File) = Unit
+            override fun browse(file: java.nio.file.Path) = Unit
+            override fun browse(url: String, browser: com.intellij.ide.browsers.WebBrowser?, project: com.intellij.openapi.project.Project?) { pages += url }
+        }, testRootDisposable)
+        click("Create a new one"); click("Create on GitLab"); assertEquals("[https://gitlab.com/projects/new#blank_project]", "$pages")
+        click("I created it"); shows("No new repository found"); assertTrue("${words()}", "A new repository can take a minute to show here: look again, or paste its address. You are signed in here as tom-b. Check that your browser uses the same account on GitLab." in words())
+        assertFalse("no name filled in, none asked for: $asked", "at tom-b/$folder" in asked)
+        broken = CliException("Can't reach gitlab.com"); click("Look again"); assertTrue(waitUntil { notes.any { it.title == "Looking for your new repository failed" } }); pump(200); broken = null
+        mine = listOf("tom-b/full"); click("Look again"); shows("tom-b/full already has files in it")
+        click("Create another one"); assertEquals(2, pages.size); mine = listOf("tom-b/full", "tom-b/billing"); relist(); shows("Create the repository in your browser"); click("I created it"); shows("Is this the one you created?")
+        assertTrue("${words()}", words().containsAll(listOf("(x)", "tom-b/billing", "New and empty", "[Connect]")) && "tom-b/full" !in words())
+        // where the page fills the name in, one the list hasn't yet is found by it, on the way back and in the list
+        unlisted = "none"; mine = listOf("tom-b/full"); relist(); click("I created it"); shows("No new repository found") // the one refused above isn't the new one, after a Refresh too
+        unlisted = "tom-b/$folder"; click("Look again"); shows("Is this the one you created?"); assertTrue("${words()}", "tom-b/$folder" in words())
+        click("Choose one of my repositories"); relist(); shows("Your repositories on GitLab"); assertTrue("${words()}", words().containsAll(listOf("(x)", "tom-b/$folder", "Same name as this project"))); unlisted = null
+        mine = listOf("acme/$folder"); relist(); shows("acme/$folder")
+
+        asked.clear(); click("Connect"); assertTrue("${line(panel)} ${words()}", waitUntil { line(panel) == "Repository: acme/$folder on GitLab" }); pump(300)
+        assertEquals("[takes acme/$folder 1] origin\thttps://gitlab.com/acme/$folder.git (fetch)", "$asked ${git.remoteUrls().lines().first()}")
+        assertTrue("${notes.map { it.title }}", waitUntil { notes.any { it.title == "This project is connected to acme/$folder" } })
+        assertEquals("the page is behind you", listOf(false, true), listOf("Where is the code?" in words(), "No open merge requests" in words()))
+
+        // while it connects no second click starts it again, and one that failed can be tried again
+        val calls = mutableListOf<String>()
+        val card = io.github.vatsarishabh22.reviewlens.ui.RepositoryCard(Unlinked("app", emptyList(), Destination("gitlab.com"), "GitLab", null, Repositories("tom-b", listOf(repository("team/app")))), null, ReviewUnit.MR, object : io.github.vatsarishabh22.reviewlens.ui.Connects {
+            override fun to(server: String?) { calls += "to $server" }
+            override fun paste(address: String, refused: (String) -> Unit) { calls += "paste $address" }
+            override fun connect(repository: RemoteRepository, ended: (Boolean) -> Unit) { calls += repository.path; endedNow = ended }
+            override fun another(server: String) = null
+            override fun use(login: String) = Unit
+            override fun lookFor(making: Making, failed: () -> Unit, ended: (Created?) -> Unit) { calls += "look ${making.known.sorted()}"; notLooked = failed; lookedFor = ended }
+        })
+        fun go() = shown(card).filterIsInstance<javax.swing.JButton>().single { it.text == "Connect" }
+        fun waits() = shown(card).any { it is javax.swing.JLabel && it.text == "Connecting…" }
+        fun link() = shown(card).any { it is javax.swing.AbstractButton && it.text == "Paste an address" } // the platform hides a link that is off
+        assertTrue(link()); go().doClick(); go().doClick(); assertEquals("[team/app] true false false", "$calls ${waits()} ${go().isEnabled} ${link()}")
+        endedNow(false); assertEquals("false true true", "${waits()} ${go().isEnabled} ${link()}")
+        val many = io.github.vatsarishabh22.reviewlens.ui.RepositoryCard(Unlinked("app", emptyList(), Destination("gitlab.com"), "GitLab", null, Repositories("tom-b", (1..100).map { repository("team/r$it") }), NewPage("", null)), null, ReviewUnit.MR, noConnects())
+        assertTrue("only the last ones are known", shown(many).any { it is javax.swing.text.JTextComponent && it.text == "None of your last 100 repositories on GitLab is called app" })
+    }
+
+    fun `test an empty repository names the one step before the first upload, and follows what you do in the IDE`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"; val at = GitClient(repo); var empty: Boolean? = true; var open = emptyList<PullRequest>()
+        at.remoteBranches().forEach { sh("update-ref", "-d", "refs/remotes/$it") }
+        val main = at.currentRef(); sh("checkout", "-q", "-b", "work")
+        ReviewHosts.kinds = listOf(object : HostKind by kind {
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) =
+                kind.connect(git, server, remotes, list, remembered, via).let { p -> p.copy(host = object : ReviewHost by p.host!! { override fun openPullRequests() = OpenReviews(open, viewer = "me"); override fun isEmpty() = empty ?: throw CliException("offline") }) }
+        })
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        fun shown(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) shown(it) else emptyList() }
+        fun words() = shown(list).mapNotNull { when (it) { is javax.swing.text.JTextComponent -> it.text; is javax.swing.JLabel -> it.text; is javax.swing.AbstractButton -> "[${it.text}]"; else -> null }?.ifEmpty { null } }
+        fun click(text: String) = shown(list).filterIsInstance<javax.swing.AbstractButton>().single { it.text == text }.doClick()
+        fun shows(text: String) { assertTrue("$text: ${words()}", waitUntil { text in words() }); pump(100) }
+        // open in another worktree git lets nobody switch to it here: that folder is named, with nothing to click
+        val other = repo.resolveSibling("${repo.fileName}-main"); sh("worktree", "add", "-q", "$other", main)
+        fun relist() { var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again }); pump(200) }
+        relist(); shows("Upload $main first"); assertTrue("${words()}", words().any { "$other" in it || "${other.toRealPath()}" in it } && words().none { it.startsWith("[") }); sh("worktree", "remove", "$other"); relist()
+        shows("Switch to $main first"); assertTrue("${words()}", "You are on work. The first branch you upload becomes the main one on GitHub." in words())
+        // no window is on screen in a test, so the IDE opens none: said, never a click without a word
+        click("Switch branch"); assertTrue("${notes.map { it.title }}", waitUntil { notes.any { "didn't open its Branches window" in it.title } })
+        sh("checkout", "-q", main); shows("${project.name} is connected"); assertTrue("[Upload your code]" in words())
+        // another branch since the card was drawn: the step is named again, nothing is uploaded from the wrong one
+        sh("checkout", "-q", "work"); notes.clear(); click("Upload your code"); shows("Switch to $main first"); assertEquals("[]", "${notes.map { it.title }}")
+        sh("checkout", "-q", main); relist(); shows("[Upload your code]")
+        empty = null; relist(); assertEquals("no answer is never a done upload", listOf(true, false), listOf("No open pull requests" in words(), "Your code is on GitHub" in words())); empty = true; relist(); shows("[Upload your code]")
+        click("Upload your code"); assertTrue(waitUntil { notes.any { "didn't open its Push window" in it.title } })
+        sh("checkout", "-q", "work"); shows("Switch to $main first"); sh("checkout", "-q", main); shows("[Upload your code]") // one click, and the card follows to the end
+        sh("update-ref", "refs/remotes/origin/$main", "HEAD"); shows("Your code is on GitHub"); assertTrue("There are no pull requests yet. When someone opens one, it shows here." in words())
+        open = listOf(PullRequest(5, "First", "o", "h", "main", Person("tom", "Tom"))); relist(); open = emptyList(); relist()
+        assertEquals("once one was open, there were some", listOf(true, false), listOf("No open pull requests" in words(), "Your code is on GitHub" in words()))
+    }
+
+    fun `test a project in no git repository says how to start, then goes on by itself`() {
+        loadWorking(); exit(); pump(200); notes.clear()
+        val base = java.nio.file.Path.of(project.basePath!!); val made = generateSequence(base) { it.parent }.takeWhile { !java.nio.file.Files.exists(it) }.lastOrNull()
+        java.nio.file.Files.createDirectories(base); assertFalse("the test's own project folder", GitClient.isNear("$base"))
+        val panel = io.github.vatsarishabh22.reviewlens.ui.ReviewPanel(project, com.intellij.toolWindow.ToolWindowHeadlessManagerImpl.MockToolWindow(project)); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        fun words() = com.intellij.util.ui.UIUtil.findComponentsOfType(list, javax.swing.text.JTextComponent::class.java).map { it.text }
+        try {
+            assertTrue("${words()}", "This project has no git yet" in words()); assertEquals("no error beside it", "[]", "${notes.map { it.title }}")
+            var heard: Boolean? = null; panel.whenListed { heard = it }; assertEquals("nobody waits for a list there is none of", false, heard)
+            com.intellij.util.ui.UIUtil.findComponentsOfType(list, javax.swing.JButton::class.java).single { it.text == "Start git here" }.doClick()
+            assertTrue("${notes.map { it.title }}", waitUntil { notes.any { "didn't open its Create Git Repository window" in it.title } })
+            ProcessBuilder("git", "init", "-q").directory(base.toFile()).start().waitFor()
+            assertTrue("${words()}", waitUntil { "This project isn't connected to a website yet" in words() })
+        } finally { base.resolve(".git").toFile().deleteRecursively(); made?.toFile()?.deleteRecursively(); ReviewHosts.picked.remove(base) }
+    }
+
+    private var endedNow: (Boolean) -> Unit = {}
+    private var notLooked: () -> Unit = {}
+    private var lookedFor: (Created?) -> Unit = {}
+
+    /** Lets what a click just started reach its end, from a thread that isn't the EDT. */
+    private fun pumpOff() = Thread.sleep(400)
+
+    fun `test a first sign-in is a page of steps, the branches a click away, that goes with the approval, then the list`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        var signedIn = false; val answer = java.util.concurrent.CountDownLatch(1); val after = java.util.concurrent.CopyOnWriteArrayList<List<String>>(); var words = { emptyList<String>() }
+        ReviewHosts.kinds = listOf(object : HostKind by kind {
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) =
+                if (signedIn) { javax.swing.SwingUtilities.invokeAndWait { after += words() }; kind.connect(git, server, remotes, list, remembered, via) } else Pick(null, why = "Update gh", signIn = server)
+        })
+        val fake = object : SignIn {
+            override val hostName = "GitHub"; override val scope = "repo read:org"; override val picksAccount = true
+            override fun code() = DeviceCode("AB12-CD34", "https://example.test/device", "dev", 5, 899)
+            override fun await(code: DeviceCode, stopped: () -> Boolean): SignInEnd { answer.await(); return SignInEnd.Stopped }
+        }
+        sh("update-ref", "refs/remotes/origin/feat/x", "HEAD")
+        val panel = panel { fake }; com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        val list = field(panel, "list") as io.github.vatsarishabh22.reviewlens.ui.PrListView
+        fun shown(c: java.awt.Container): List<java.awt.Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is java.awt.Container) shown(it) else emptyList() }
+        words = { shown(list).mapNotNull { when (it) { is com.intellij.ui.SearchTextField -> "(search)"; is com.intellij.openapi.actionSystem.impl.ActionButton -> "(refresh)"; is javax.swing.text.JTextComponent -> it.text; is javax.swing.JLabel -> it.text; is javax.swing.AbstractButton -> "[${it.text}]"; else -> null }?.ifEmpty { null } } }
+        fun click(text: String) = shown(list).filterIsInstance<javax.swing.AbstractButton>().single { it.text == text }.doClick()
+        fun relist() { var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again }); pump(300) }
+        val top = listOf("Set up reviews for ${project.name}", "(refresh)", "You do this once for this project.", "Update gh.", "Where is the code?", "acme/shop", "on GitHub", "Who are you on GitHub?")
+        val end = listOf("Start reviewing", "Pull requests waiting for you show here.", "No account?", "[Review a branch instead]")
+        val offer = listOf("Sign in to GitHub to see pull requests", "Review Lens lists the PRs waiting on you and posts your review as you, and syncs Viewed.", "[Sign in with GitHub]")
+        try {
+            assertEquals("the page alone, no line above it", "${top + offer + end} null", "${words()} ${line(panel)}")
+            click("Review a branch instead"); val open = words(); relist(); val still = words(); click("Review a branch instead")
+            assertEquals("the branches under it, a list read again changing nothing", "[(search), BRANCHES, feat/x] true", "${open.drop(15)} ${open.take(15) == top + offer + end && open == still}")
+            assertEquals("closed again", top + offer + end, words())
+            click("Sign in with GitHub"); pump(500); relist(); val code = words()
+            assertEquals("the code is the same step, a list read meanwhile leaving it", listOf(true, true, true), listOf(code.take(8) == top, "AB12-CD34" in code, code.takeLast(4) == end))
+            fun lay(c: java.awt.Container) { c.doLayout(); c.components.filterIsInstance<java.awt.Container>().forEach(::lay) }
+            val card = field(list, "signInCard") as io.github.vatsarishabh22.reviewlens.ui.SignInCard
+            repeat(2) { card.setSize(280, 400); com.intellij.util.ui.UIUtil.findComponentsOfType(card, javax.swing.JComponent::class.java).forEach { it.invalidate() }; lay(card) }
+            val cut = shown(card).filterIsInstance<javax.swing.JButton>().map { b -> "${b.text} ${javax.swing.SwingUtilities.convertRectangle(b.parent, b.bounds, card).let { it.x + minOf(b.width, b.preferredSize.width) <= 280 - 12 && b.width >= b.preferredSize.width }}" }
+            assertEquals("no button is cut in a narrow page", listOf("Copy true", "Open example.test/device true", "Cancel true"), cut)
+            // a load that failed says nothing of the next one
+            val kinds = ReviewHosts.kinds; panel.javaClass.getDeclaredField("readBefore").apply { isAccessible = true }.set(panel, true)
+            ReviewHosts.kinds = listOf(object : HostKind by kind { override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick = throw IllegalStateException("git broke") })
+            var failed = false; panel.whenListed { failed = !it }; assertTrue(waitUntil { failed }); val broke = words(); ReviewHosts.kinds = kinds; relist()
+            assertEquals("[Couldn't list pull requests] true", "${broke.filter { "list" in it }} ${words().containsAll(top)}")
+            // approved while a list read signed out is on its way: what the card's own end does, looked at before anything is stored or read
+            val loads = field(panel, "waiting") as io.github.vatsarishabh22.reviewlens.ui.Waiters; val old = field(panel, "listing") as io.github.vatsarishabh22.reviewlens.services.Listing; loads.add {}
+            signedIn = true; card.offer(null, null, ReviewUnit.PR)
+            @Suppress("UNCHECKED_CAST") (field(card, "onSignedIn") as (String, String, String) -> Unit)("github.com", "me", "Signed in to GitHub as me"); after += words()
+            // it lands, those waiting for it (the list after the sign-in, if stored by now) hearing after
+            @Suppress("UNCHECKED_CAST") val queue = field(loads, "waiting") as MutableList<(Boolean) -> Unit>; val queued = queue.toList(); queue.clear()
+            panel.whenListed(old) { after += words(); queued.forEach { it(true) } }
+            assertTrue(waitUntil { line(panel) != null }); pump(300)
+            assertEquals("no step is left empty while the list is read, nor a sign-in offered again", List(3) { setOf("(search)", "(refresh)", "Loading pull requests…") }, after.take(3).map { it.toSet() })
+            assertEquals("Repository: acme/shop on GitHub", line(panel)); assertEquals(setOf("(search)", "(refresh)", "No open pull requests"), words().toSet())
+        } finally { answer.countDown() }
     }
 
     fun `test a sign-in approved after its window closed brings its signed-out repository back too`() {
@@ -2041,7 +2637,7 @@ class LostRaceTest : BasePlatformTestCase() {
         assertEquals(listOf(
             "reply, moved to another line: IN ITS THREAD $reply",
             "reply, outdated: ${loose("Your reply to dan", "$elsewhere You can still reply.", reply)}", "reply, not on this scope: ${loose("Your reply to dan", "$elsewhere You can still reply.", reply)}",
-            "reply, resolved: IN ITS THREAD, dan resolved this thread. Your reply still posts, and it stays resolved. $reply",
+            "reply, resolved: IN ITS THREAD, dan resolved this thread. Your reply still posts; the thread stays resolved. $reply",
             "reply, deleted: ${loose("Your reply to dan", "This thread was deleted on GitHub, so your reply has nowhere to go. Copy your text to keep it.", "Esc cancel / [Cancel, Copy text]")}",
             "reply, its comment deleted: IN ITS THREAD $reply",
             "edit, moved to another line: IN ITS THREAD $save",
@@ -2051,7 +2647,7 @@ class LostRaceTest : BasePlatformTestCase() {
             "edit, its comment deleted: ${loose("Your edited comment", "This comment was deleted on GitHub, so there is nothing left to edit. Copy your text to keep it.", "Esc cancel / [Cancel, Copy text]")}",
         ).joinToString("\n"), seen.map { s ->
             // a box in its own thread's card: the thread's words are not this test's, the note and the box's foot are
-            if ("HIDDEN" in s) s else if ("“int()" in s) s.substringBefore("'mine'") + "'mine' " + s.substring(maxOf(s.indexOf("Your reply to"), s.indexOf("Your edited comment"))) else s.substringBefore(": ") + ": IN ITS THREAD" + (if ("dan resolved this" in s) ", dan resolved this thread. Your reply still posts, and it stays resolved." else "") + " " + s.substring(s.lastIndexOf(if ("Saved on" in s) "Saved on" else "Posted when")).replace("/ Reply… / [", "/ [")
+            if ("HIDDEN" in s) s else if ("“int()" in s) s.substringBefore("'mine'") + "'mine' " + s.substring(maxOf(s.indexOf("Your reply to"), s.indexOf("Your edited comment"))) else s.substringBefore(": ") + ": IN ITS THREAD" + (if ("dan resolved this" in s) ", dan resolved this thread. Your reply still posts; the thread stays resolved." else "") + " " + s.substring(s.lastIndexOf(if ("Saved on" in s) "Saved on" else "Posted when")).replace("/ Reply… / [", "/ [")
         }.joinToString("\n"))
     }
 
@@ -2576,7 +3172,7 @@ class LostRaceTest : BasePlatformTestCase() {
         val first = finish(); Files.writeString(reviewFile, good); afterPost = {}
         startAgain(); start("two"); val second = finish()
         assertEquals("nothing posted twice", "[one, two]", "$postedComments"); assertEquals("[, ]", "$posted")
-        assertTrue(first, first.startsWith("open=false") && "Posted on GitHub, but not saved here: Review Lens couldn't read this review's file. If these comments still show as pending later, delete them, or Finish will post them again." in first && "kept as drafts" !in first)
+        assertTrue(first, first.startsWith("open=false") && "Posted on GitHub, but not saved here: Review Lens couldn't read this review's file. If these comments still show as pending later, open Finish review: it checks which of them posted." in first && "kept as drafts" !in first)
         assertFalse(second, "Posted on GitHub" in second)
         assertEquals("[one posted, two posted]", savedReview().drafts!!.map { it.body + if (it.posted) " posted" else "" }.toString())
         // the folder can't be written: Exit can't end the review either, which stays open knowing what went
@@ -2589,6 +3185,99 @@ class LostRaceTest : BasePlatformTestCase() {
         // an approval with nothing under it has no comments to warn about
         startAgain(); afterPost = { Files.writeString(reviewFile, "{broken") }
         assertTrue(finish().let { "Posted on GitHub, but not saved here: Review Lens couldn't read this review's file.[]" in it })
+    }
+
+    fun `test a Finish nobody can tell the end of is settled from the host before another, and sent again it adds nothing twice`() {
+        loadWorking(); finishTakes = true; waiting = 0
+        val drafts = ReviewDrafts.of(project); val change = service.changes.single { it.path == "a.kt" }
+        fun mine(vararg bodies: String) { threadsNow = bodies.map { ReviewThread("T$it", "a.kt", 1, 1, false, head, false, null, "u", true, listOf(ThreadComment("me", it, "C$it", mine = true))) } }
+        fun stops(because: Exception? = CantTell("GitHub")) { finishStops = because; io.github.vatsarishabh22.reviewlens.ui.finishReview(project, "Sum", Verdict.COMMENT) { posted += "refused: $it" }; assertTrue(waitUntil { service.busy.ending == null }); pump(300); finishStops = null }
+        fun unsettled() = savedReview().uncertain?.let { u -> "${u.sent.map { it.body }}${u.summary?.let { " and $it" }.orEmpty()}${if (u.resent == true) " again" else ""}" }
+        fun kept() = "${savedReview().drafts.orEmpty().map { it.body + if (it.posted) " posted" else "" }} unsettled ${unsettled()}"
+        fun <T> box(then: (javax.swing.JButton) -> T): String = inFinish { typed, popup ->
+            typed.text = "" // the summary of the Finish that stopped, which each box starts with
+            val go = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.JButton::class.java).single { it.text != "Cancel" }
+            assertTrue(waitUntil { go.toolTipText != "Waiting for GitHub's latest comments" }); then(go)
+            val said = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.text.JTextComponent::class.java).filter { it.isVisible && !it.isEditable }.map { it.text }
+            "${go.text} ${go.isEnabled}: ${said.filter { "Finish" in it }.joinToString(" / ") { it.substringBefore(" 0 of ") }}"
+        }
+        val waits = "Your last Finish stopped: 1 comment of yours waits on GitHub unpublished. Send again publishes it and adds no comment twice."
+
+        drafts.add(change, 1, "one"); stops(CliException("GitHub said no"))
+        assertEquals("refused: nothing of it is there", "[one] unsettled null", kept())
+        stops(); assertEquals("[one] unsettled [one] and Sum", kept()); assertEquals("no other Finish takes it", 0, drafts.outbox().size)
+        waiting = null // no read: these boxes settle nothing
+        assertEquals("an IDE that ended saved no more of its summary", "Sum", inFinish { typed, _ -> typed.text })
+        drafts.typeSummary(target.key, "typed since"); drafts.keepSummary(); assertEquals("typed since", inFinish { typed, _ -> typed.text }); drafts.typeSummary(target.key, ""); drafts.keepSummary()
+        assertEquals("Submit to GitHub false: Couldn't read from GitHub what your last Finish posted. Open Finish review again to check.", box {})
+        waiting = 1; assertEquals("Send again true: $waits", box {})
+        assertEquals("an empty review left there", true, io.github.vatsarishabh22.reviewlens.ui.holdOf(savedReview().uncertain, io.github.vatsarishabh22.reviewlens.host.github.GitHubSlot("P", head, io.github.vatsarishabh22.reviewlens.host.github.PendingReview("R", 0), false), true, null, Outbox(emptyList(), emptyList()), "GitHub")!!.let { it.again && "no comments in it" in it.words })
+        notes.clear(); assertFalse(drafts.edit(drafts.mine().single(), "one, edited")); saidNow().let { said -> assertTrue("$said", said.any { "may have posted this comment" in it }) }
+        drafts.add(change, 1, "since"); assertEquals("Send again true: $waits 1 comment you wrote since will be posted too.", box {})
+        ReviewMeta.change(git, target.key) { m -> m!!.copy(uncertain = m.uncertain!!.copy(by = "someone-else")) }; service.update { it }
+        assertTrue(box {}.startsWith("Submit to GitHub false: Your last Finish went as someone-else, and only that account"))
+        ReviewMeta.change(git, target.key) { m -> m!!.copy(uncertain = m.uncertain!!.copy(by = null)) }; service.update { it }
+
+        // sent again, stopped again: both wait there, and sending a third time is no way out
+        waiting = 1; stops(); assertEquals("[one, since] unsettled [one, since] and Sum again", kept())
+        waiting = 2; assertEquals("Submit to GitHub false: GitHub still keeps some of your last Finish unpublished. Publish or delete it on GitHub, then open Finish review again.", box {})
+        // published on the website
+        waiting = 0; mine("one", "since")
+        assertEquals("nothing left to say but what is typed", "Submit to GitHub false: Your last Finish did post 2 comments on GitHub.", box {}); assertEquals("[one posted, since posted] unsettled [] and Sum", kept())
+        assertEquals("its summary, typed again", "Your last Finish may have posted this summary. Check GitHub before you send it again.", io.github.vatsarishabh22.reviewlens.ui.summaryDoubt(savedReview().uncertain, " Sum ", "GitHub"))
+
+        // sent again, it is published with nothing added, and read back
+        drafts.add(change, 1, "three"); stops(); waiting = 1; postedComments.clear(); notes.clear()
+        afterPost = { waiting = 0; mine("one", "since", "three") }; stops(null); afterPost = {}
+        assertEquals("[]", "$postedComments"); assertEquals("[one posted, since posted, three posted] unsettled null", kept()); saidNow().let { said -> assertTrue("$said", said.any { "Commented on GitHub with 1 comment" in it }) }
+
+        // one left behind all the same: said, and still not taken by a next Finish
+        startAgain(); drafts.add(change, 1, "four"); stops(); waiting = 1; notes.clear(); stops(null)
+        assertEquals("[one posted, since posted, three posted, four] unsettled [four] again", kept()); saidNow().let { said -> assertTrue("$said", said.any { "may not show on GitHub" in it }) }
+        startAgain(); notes.clear(); assertTrue(drafts.delete(drafts.mine().single { it.body == "four" })); assertEquals("[one posted, since posted, three posted] unsettled null", kept())
+        saidNow().let { said -> assertTrue("$said", said.any { "Deleted here only" in it }) }
+
+        // right after it stopped a read proves nothing gone: it waits, and pends again once the box is opened anew
+        waiting = 0; drafts.add(change, 1, "five")
+        finishStops = CantTell("GitHub")
+        assertEquals("Submit to GitHub false: Your last Finish doesn't show on GitHub yet. Open Finish review again to check once more.", box { go -> go.doClick(); assertTrue(waitUntil { service.busy.ending == null && savedReview().uncertain != null }); pump(500) })
+        finishStops = null
+        assertEquals("Submit to GitHub true: Your last Finish didn't post 1 comment: pending again.", box {})
+        assertEquals(1, drafts.outbox().size); assertNull(unsettled())
+        // the box reads the host again after a stop: what the stopped call left there can be sent again at once
+        finishStops = CantTell("GitHub")
+        assertEquals("Send again true: $waits", box { go -> waiting = 1; go.doClick(); assertTrue(waitUntil { service.busy.ending == null && savedReview().uncertain != null }); pump(500) })
+        // sent again, nothing is unpublished and it doesn't show yet: unsettled still, never pending by that read
+        afterPost = { waiting = 0 }; stops(null); afterPost = {}; assertEquals("[five]", unsettled())
+        startAgain(); assertEquals("Submit to GitHub true: Your last Finish didn't post 1 comment: pending again.", box {}); assertNull(unsettled())
+        assertNotNull("sent again, its summary may be there", io.github.vatsarishabh22.reviewlens.ui.summaryDoubt(Unsettled(null, listOf(Draft("a", 1, "b", "c")), emptyList(), "Sum"), "Sum", "GitHub", again = true))
+        // a box closed since, its read landing late, settles no Finish begun after it
+        stops(); val old = savedReview().uncertain!!.copy(summary = "an older one"); io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).reload(); assertNull(drafts.settle(old, final = true)); assertEquals("[five] and Sum", unsettled())
+        val claim = hold(ReviewService.Ending.POSTING); assertNull(drafts.settle(savedReview().uncertain, final = true)); service.busy.release(claim)
+        // a new one with the same words goes out, and the old one stays behind: the comment there is the new one's
+        drafts.add(change, 1, "five"); mine("one", "since", "three"); waiting = 1; ReviewMeta.change(git, target.key) { m -> m!!.copy(drafts = m.drafts!!.dropLast(1) + m.drafts!!.last().copy(line = 1, blob = change.newBlob, startLine = 1)) }; service.update { it }
+        afterPost = { mine("one", "since", "three", "five") }; stops(null); afterPost = {}
+        assertEquals("[five] again", unsettled()); assertEquals(listOf(false, true), savedReview().drafts!!.takeLast(2).map { it.posted })
+        // its comment there edited or deleted before the box is opened: posted, as its words won't tell any more
+        startAgain(); ReviewMeta.change(git, target.key) { m -> m!!.copy(uncertain = m.uncertain!!.copy(known = emptyList())) }; service.update { it }; io.github.vatsarishabh22.reviewlens.services.HostThreads.of(project).reload(); drafts.handled("Cthree"); assertEquals("[five] again", unsettled()); drafts.handled("Cfive")
+        assertEquals(null, unsettled()); assertTrue(savedReview().drafts!!.all { it.posted }); waiting = 0; mine("one", "since", "three"); drafts.add(change, 1, "five")
+        // the IDE ending while it posts leaves what it had saved before the first call
+        val saved = java.util.concurrent.CopyOnWriteArrayList<String>(); afterPost = { saved += kept() }; stops(null); afterPost = {}
+        assertTrue("$saved", saved.single().endsWith("five] unsettled [five] and Sum"))
+        // while it posts, the box says what it said: the Finish on its way is no last one
+        startAgain(); drafts.add(change, 1, "six"); var during = ""
+        inFinish { _, popup ->
+            fun words() = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.text.JTextComponent::class.java).filter { it.isVisible && !it.isEditable }.map { it.text }.filter { "Finish" in it || "posted with it" in it }
+            val go = com.intellij.util.ui.UIUtil.findComponentsOfType(popup.content, javax.swing.JButton::class.java).single { it.text != "Cancel" }
+            assertTrue(waitUntil { go.isEnabled })
+            afterPost = { com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait { service.update { it }; during = "${words().joinToString()} ${go.text}" } }
+            go.doClick(); assertTrue(waitUntil { !service.isActive }); afterPost = {}
+        }
+        assertEquals("1 comment will be posted with it, as one review. 0 of 1 files viewed. Posting…", during)
+        // a verdict alone leaves nothing to read back: said each time, until the review is marked as reviewed
+        startAgain(); finishStops = CantTell("GitHub"); io.github.vatsarishabh22.reviewlens.ui.finishReview(project, "", Verdict.APPROVE) {}; assertTrue(waitUntil { service.busy.ending == null }); finishStops = null
+        assertEquals("Submit to GitHub false: Your last Finish may have reached GitHub. Check there before you send it again.", box {})
+        io.github.vatsarishabh22.reviewlens.ui.finishReview(project, "", null) {}; assertTrue(waitUntil { !service.isActive }); assertNull(savedReview().uncertain)
     }
 
     fun `test what posted but couldn't be saved is known everywhere in this session, whatever saves the file next`() {
@@ -2743,6 +3432,27 @@ class LostRaceTest : BasePlatformTestCase() {
     private fun remembered() = AccountFile(git).login("github.com")
     private fun listOnce() = io.github.vatsarishabh22.reviewlens.services.ReviewTargets(git).list()
 
+    fun `test the list counts the files you viewed that changed since as its host answers, one with no Viewed of its own too`() {
+        loadWorking(); exit(); pump(200); listedAs = "me"
+        val meta = ReviewMeta.load(git, target.key)!!; val file = git.changes(meta.range).first()
+        ReviewMeta.change(git, target.key) { meta.copy(reviewed = mapOf(file.path to file.newBlob), unsent = null) }
+        listed = listOf(PullRequest(target.prNumber!!, "t", "pr", "f".repeat(40), "main", Person("x", "x")))
+        val told = java.util.concurrent.CopyOnWriteArrayList<String>(); var answer: () -> Map<String, ViewedState> = { throw CliException("offline") }
+        ReviewHosts.kinds = listOf(object : HostKind by kind {
+            override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) =
+                kind.connect(git, server, remotes, list, remembered, via).let { p -> p.copy(host = object : ReviewHost by p.host!! {
+                    override val viewed: ViewedSync? = null
+                    override fun viewedSince(number: Int, head: String, scope: List<FileChange>, viewed: List<FileChange>): Map<String, ViewedState> { told += "$number ${head.take(2)} ${scope.size} ${viewed.map { it.path }}"; return answer() }
+                }) }
+        })
+        val panel = panel(); com.intellij.openapi.util.Disposer.register(testRootDisposable, panel)
+        fun label(): String { val n = told.size; var again = false; panel.whenListed { again = true }; assertTrue(waitUntil { again && told.size > n }); pump(500); return (field(panel, "progress") as Map<*, *>).values.joinToString { (it as ReviewProgress).label } }
+        assertEquals("no answer", "🔄 New commits since your review", label())
+        answer = { mapOf(file.path to ViewedState.DISMISSED) }; assertEquals("🔄 1 file changed since your review", label())
+        answer = { mapOf(file.path to ViewedState.VIEWED) }; val rebased = label(); assertFalse(rebased, "🔄" in rebased)
+        assertEquals("${target.prNumber} ff ${git.changes(meta.range).size} [${file.path}]", told.toSet().single())
+    }
+
     fun `test a first open with two accounts asks before any is used or remembered, load after load`() {
         firstOpen("me", "other", gitIs = "other"); val before = picks.get()
         sh("update-ref", "refs/remotes/origin/pr", head) // a branch, listed with no account, for when none may do
@@ -2808,6 +3518,7 @@ class LostRaceTest : BasePlatformTestCase() {
 
     fun `test nobody is git's account on GitLab, whatever its URL says`() {
         firstOpen("me", "other"); sh("remote", "set-url", "origin", "https://other@gitlab.com/acme/shop.git")
+        ReviewHosts.kinds = listOf(object : HostKind by kind { override val gitLogin = GitLabKind.gitLogin })
         assertEquals("me null", listOnce().question?.let { "${it.selected.login} ${it.git}" })
     }
 

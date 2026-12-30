@@ -1,5 +1,15 @@
 package io.github.vatsarishabh22.reviewlens.core
 
+/** A host's OAuth app for the device sign-in (spec/gitlab.md, Signing in): a public client, no secret ships. */
+data class SignInApp(
+    val server: String, val hostName: String, val site: String, val api: String,
+    val codePath: String, val tokenPath: String, val clientId: String, val scope: String, val loginField: String,
+    /** Where you revoke what you approved: only the host can end it everywhere. */
+    val accessPage: String,
+    /** Whether the page that takes the code lets you choose the account (both seen). */
+    val picksAccount: Boolean,
+)
+
 /** The code a device sign-in shows (spec/gitlab.md, Signing in): [userCode] entered at [verificationUri]. */
 data class DeviceCode(val userCode: String, val verificationUri: String, val deviceCode: String, val intervalS: Int, val expiresInS: Int)
 

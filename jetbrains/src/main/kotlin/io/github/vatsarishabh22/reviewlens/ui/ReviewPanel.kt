@@ -5,17 +5,22 @@ import com.intellij.ide.util.PropertiesComponent
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.content.ContentFactory
+import com.intellij.util.concurrency.AppExecutorUtil
 import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.host.*
 import io.github.vatsarishabh22.reviewlens.services.*
 import java.awt.BorderLayout
 import java.awt.CardLayout
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import javax.swing.JPanel
 
 const val TOOL_WINDOW_ID = "Review"
@@ -31,21 +36,22 @@ class ReviewToolWindowFactory : ToolWindowFactory, DumbAware {
 }
 
 /**
- * The Review tool window: "Reviewing as" above the PR list and one PR's detail before a review, and above its changed
- * files during one.
+ * The Review tool window: where the code is and "Reviewing as" above the PR list and one PR's detail before a review, and
+ * above its changed files during one.
  */
-class ReviewPanel(private val project: Project, private val toolWindow: ToolWindow, signIn: (String) -> SignIn? = ReviewHosts::signIn) : JPanel(CardLayout()), Disposable {
+class ReviewPanel(private val project: Project, private val toolWindow: ToolWindow, private val signIn: (String) -> SignIn? = ReviewHosts::signIn) : JPanel(CardLayout()), Disposable {
 
     private val service = ReviewService.of(project)
     private val cards = JPanel(CardLayout())
+    private val repositoryLine = RepositoryLine { service.isActive }
     private val accountRow = AccountRow(::signOut, { login, via -> use(login, via) }, { exitReview(project) }, { service.isActive },
         { ReviewService.signOutWaits(project)?.let(::waitLine) },
         connects = { server -> signIn(server)?.hostName?.takeUnless { service.isActive } }, onConnect = ::connectNew) { service.lost != null }
     private val listCard = SignInCard({ project.isDisposed }, ::signedIn, { use(it, null) }, ::storedAs, heard = { s, l -> signInChanged(s, l, git) },
-        onBack = { login, code -> use(login, null) { read -> sayNotice(read); code() } }, onFailed = { t, w -> signInFailed(project, t, w) })
+        onBack = { login, code -> use(login, null) { read -> sayNotice(read); code() } }, signIn = signIn, onFailed = { t, w -> signInFailed(project, t, w) })
     /** The first open's question (spec/gitlab.md, Signing in, step 7), above the list and a pull request's page alike. */
     private val asks: SignInCard = SignInCard({ project.isDisposed }, { s, l, t -> signedIn(s, l, t, answers = l.equals(listing?.question?.takeUnless { it.beforeList }?.git?.login, ignoreCase = true)) }, ::answer, ::storedAs, heard = { s, l -> signInChanged(s, l, git) }, onFailed = { t, w -> signInFailed(project, t, w) }, onConnect = ::connectNew)
-    private val list = PrListView(::openDetail, ::loadList, ::listFrom, listCard)
+    private val list = PrListView(::openDetail, ::loadList, listCard, project.name, ::reviewOn, ::serverRuns, Linking(), ::openStep) { says(null) }
     private val detail = PrDetailView(project, { show(LIST) }, ::openPr)
     private val files = ChangedFilesView(project, this)
     /** A review that couldn't be opened: why, and Exit ([unopenedCard]). */
@@ -69,10 +75,16 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Waiting on the listing in flight; once it is in, they wait on its host counts ([counted]), and a new load may start. */
     private val waiting = Waiters()
     private var counted = Waiters()
+    /** Whether the list on its way was asked for before a sign-in since: the one it offers is done, and it is read again. */
+    private var readBefore = false
+    /** Whether the list on its way was asked for before you picked another website, or said what its server runs: never shown, the new one's is. */
+    private var readElsewhere = false
+    /** How many such answers were given: a list read before the last one is another website's. */
+    private var websitePicks = 0
 
     init {
         cards.add(list, LIST); cards.add(detail, DETAIL); cards.add(files, FILES); cards.add(unopened, UNOPENED)
-        home.add(stack(accountRow, asks), BorderLayout.NORTH); home.add(cards)
+        home.add(stack(repositoryLine, accountRow, asks), BorderLayout.NORTH); home.add(cards)
         add(home, HOME); add(connect, CONNECT)
         service.onChanged(this, ::refresh)
         refresh()
@@ -84,7 +96,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         val stuck = service.unopened
         if (connecting && (active || stuck != null)) { connect.leave(); connecting(false) } // the sign-in goes on, its end a balloon
         if (stuck != null) {
-            accountRow.show(null) // it goes as nobody
+            accountRow.show(null); says(null) // it goes as nobody, and nothing read says where
             unopened.removeAll(); unopened.add(unopenedCard(project, service.git ?: return, stuck), BorderLayout.NORTH)
             show(UNOPENED); unopened.revalidate(); unopened.repaint()
             wasActive = null // once exited, a fresh list
@@ -92,7 +104,7 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         }
         if (active) {
             if (wasActive != true) listCard.offer(null, null, unit()) // hidden once a review shows; a sign-in under way goes on (spec step 2)
-            // a review has no list read: who it goes as, from its pick, read again after every load (a sign-in lost or back, a switch)
+            // a review has no list read: where it is, and who it goes as, from its pick, read again after every load (a sign-in lost or back, a switch)
             if (wasActive != true || service.loads != loadsSeen) showReviewer()
             loadsSeen = service.loads
             files.refresh()
@@ -107,8 +119,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Shows [listing]'s question, none for null: nothing else while it is asked before the list, the branches once an answer was refused; Start waits for either. */
     private fun question(listing: Listing?) {
         val q = listing?.question
-        asks.ask(q, listing?.unit ?: unit(), listing?.repository ?: listing?.listed)
-        cards.isVisible = q?.beforeList != true || asks.refusing
+        asks.ask(q, listing?.unit ?: unit(), listing?.repository ?: listing?.listed, listing?.runs)
+        cards.isVisible = q?.beforeList != true || asks.refusing || listing.unlinked != null // with no remote the page has the way back to another website
         detail.asked = q != null
     }
 
@@ -166,13 +178,120 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     /** Lists PRs (or branches) and which of them this reviewer has started before. */
     fun loadList() = whenListed {}
 
-    /** "Reviewing as" during a review: the account its calls go as, the review's own pick ([ReviewService.account]). */
+    /** The first line names [place], the last list's switch on it while that list is of the same place (a review's own). */
+    private fun says(place: Place?) = repositoryLine.show(place, listing?.takeIf { place != null && it.place == place }?.let(::choices).orEmpty())
+
+    /** The line's menu on [listing]: a part for each thing there is to choose, the website, then the repository in a fork. */
+    private fun choices(listing: Listing): List<LineChoice> =
+        listing.websites?.let { w -> w.all.map { LineChoice("Review this project on", it.place.host, it.address, ticked = it == w.used) { reviewOn(it) } } }.orEmpty() +
+            switchRows(listing.switch, listing.listed).map { LineChoice("${listing.unit.heading}s from", it.name, it.note, it.repo.equals(listing.listed, ignoreCase = true), it.enabled) { listFrom(it) } }
+
+    /** Your answer to which website you review on, or the menu's pick (spec/gitlab.md, Setting up a project): remembered, then its list. */
+    private fun reviewOn(website: Website) {
+        val answers = listing?.websites?.answered == false
+        settle("Switching to ${website.place.host}", "Changing the website", { service.reviewOn(it, website) }) {
+            if (!answers) notify(project, "Reviewing on ${website.place.host}", "Remembered for this project.")
+        }
+    }
+
+    /** Your answer to what a company's [server] runs, a kind's name or null for none of them (spec/gitlab.md, Setting up a project): remembered for every project on it, then its list. */
+    private fun serverRuns(server: String, kind: String?) = settle("Remembering what $server runs", "Changing what $server runs", { service.serverRuns(it, server, kind) })
+
+    /** The setup page's answers for a project with no remote (spec/gitlab.md, Setting up a project, No remote). */
+    private inner class Linking : Connects {
+        override fun to(server: String?) = head(server?.let(::Destination))
+
+        private fun head(to: Destination?) = settle("Choosing a website", "Choosing a website", { service.headFor(it, to) })
+
+        override fun paste(address: String, refused: (String) -> Unit) {
+            val git = git ?: return
+            background(project, "Reading the address", { ReviewHosts.destination(git, address) }, current = { true }) { to ->
+                if (to == null) refused("That isn't a repository's address: copy it from your browser") else head(to)
+            }
+        }
+
+        override fun connect(repository: RemoteRepository, ended: (Boolean) -> Unit) {
+            val git = git ?: return ended(false)
+            val to = listing?.unlinked?.to ?: return ended(false); val finder = listing?.finder ?: return ended(false)
+            background(project, "Connecting to ${repository.path}", { ReviewHosts.addressOf(git, to.server, repository, finder) },
+                // another website, account or list since: nothing is written for a card that is gone
+                current = { listing?.finder === finder }, failed = { ended(false) }) { url ->
+                if (url == null) return@background ended(true)
+                settle("Connecting to ${repository.path}", "Connecting the project", { service.connect(it, url, to) }, failed = { ended(false) }) {
+                    notify(project, "This project is connected to ${repository.path}", "Its reviews show here from now on. Nothing was uploaded.")
+                }
+            }
+        }
+
+        override fun lookFor(making: Making, failed: () -> Unit, ended: (Created?) -> Unit) {
+            val finder = listing?.finder ?: return failed(); val at = listing?.unlinked ?: return failed()
+            background(project, "Looking for your new repository", { finder.created(making, at.name, at.found?.viewer?.takeIf { at.new?.name != null }) }, current = { listing?.finder === finder }, failed = failed, then = ended)
+        }
+
+        override fun use(login: String) = use(login, null)
+
+        override fun another(server: String) = signIn(server)?.let { { connectNew(server) } }
+    }
+
+    /** Opens the IDE's own [window], the step towards the first upload that the card named for [upload] (null: git itself); the list follows what you do there. */
+    private fun openStep(window: IdeWindow, upload: FirstUpload?) {
+        val git = git
+        background(project, "Opening the ${window.words} window", {
+            ideReadsGit(project)
+            git?.firstUpload()
+        }, current = { !service.isActive }) { now ->
+            if (now != upload) return@background listAgain() // another branch, or a commit, since: the card names the step again
+            if (git != null) follow(upload, end = null) { git.firstUpload() } else follow(false, end = true) { GitClient.isNear(project.basePath!!) }
+            openIdeWindow(project, window, this)
+        }
+    }
+
+    /** What reads git while you are in the IDE's window; one at a time. */
+    private var following: ScheduledFuture<*>? = null
+
+    /** Lists again each time [read], asked of git on this computer, has changed from [was], until it is [end]; it stops looking after five minutes, when Refresh is still there. */
+    private fun <T> follow(was: T, end: T, read: () -> T) {
+        following?.cancel(false)
+        val until = System.nanoTime() + TimeUnit.MINUTES.toNanos(5); var last = was
+        // ponytail: git is read every 2 s; the Git plugin's own change event would need a dependency on it
+        lateinit var mine: ScheduledFuture<*>
+        mine = AppExecutorUtil.getAppScheduledExecutorService().scheduleWithFixedDelay({
+            val now = runCatching(read).getOrDefault(last)
+            if (now == end || System.nanoTime() > until) mine.cancel(false)
+            if (now != last) ApplicationManager.getApplication().invokeLater({ if (following === mine && !service.isActive) listAgain() }, ModalityState.nonModal(), project.disposed)
+            last = now
+        }, 2, 2, TimeUnit.SECONDS)
+        following = mine
+    }
+
+    /** One of the setup page's answers, [doing] it off EDT with [take] (false: a review or a switch holds it, said as [what]), [then] the list it leads to. */
+    private fun settle(doing: String, what: String, take: (GitClient) -> Boolean, failed: () -> Unit = {}, then: () -> Unit = {}) {
+        val git = git ?: return
+        if (service.isActive) return // a review began since the menu opened
+        background(project, doing, { take(git) }, current = { true }, failed = failed) { picked ->
+            if (!picked) {
+                // what held it may be done by now: then the pick goes through, as a click never vanishes without a word
+                if (!service.isActive && !refusedBusy(project, what)) settle(doing, what, take, failed, then) else failed()
+                return@background
+            }
+            then()
+            readElsewhere = waiting.busy; websitePicks++
+            if (service.isActive) return@background
+            listCard.offer(null, null, unit()); question(null) // the other website's; a sign-in under way goes on, its end a balloon
+            show(LIST); list.loading(unit(), answered = true); listAgain()
+        }
+    }
+
+    /** During a review: where it is, its own repository, and "Reviewing as", the account its calls go as, its own pick ([ReviewService.account]). */
     private fun showReviewer() {
         val read = ++reviewerReads
         // the newest read only: an older one (made before a switch) landing late would name the old account; a failed read hides
         // the row, never a balloon, as it only names who reviews
-        background(project, "Reading who reviews", { runCatching { ReviewHosts.reviewer(service.git, service.account, service.lost) }.getOrNull() }, current = { service.isActive && read == reviewerReads }) { inUse ->
-            accountRow.show(inUse)
+        background(project, "Reading who reviews", {
+            val git = service.git; val target = service.meta?.target
+            runCatching { if (git != null && target != null) ReviewHosts.place(git, target) else null }.getOrNull() to runCatching { ReviewHosts.reviewer(git, service.account, service.lost) }.getOrNull()
+        }, current = { service.isActive && read == reviewerReads }) { (place, inUse) ->
+            says(place); accountRow.show(inUse)
             sayHandover(inUse)
         }
     }
@@ -196,12 +315,13 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         val started = switchAccount(project, git, login, via, accountRow.login, noSignIn, onRefused) { listing ->
             // only the switch ends "Switching to…", naming whom its own read was made as: answers landing meanwhile waited (AccountRow.show)
             accountRow.switched(listing?.row)
-            if (listing != null && answered) notify(project, "Reviewing ${listing.repository ?: listing.listed} as $login", "Remembered for this repository.")
+            // with no remote yet, the page itself names the account
+            if (answered) (listing?.repository ?: listing?.listed)?.let { notify(project, "Reviewing $it as $login", "Remembered for this repository.") }
             when {
                 listing == null -> askAgain()
                 service.isActive -> showReviewer()
                 // the switch's own read is shown, after a load already on its way (read as the old account; it shows briefly)
-                waiting.busy -> waiting.add { whenListed(listing) {} }
+                waiting.busy -> websitePicks.let { at -> waiting.add { if (at == websitePicks) whenListed(listing) {} } }
                 else -> whenListed(listing) {}
             }
         }
@@ -228,10 +348,12 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun signedIn(server: String, login: String, title: String, answers: Boolean) {
         // what the load found, never what the click assumed: a Finish may have ended the review while it waited
         val git = gitHere()
+        readBefore = waiting.busy
+        if (listing?.settingUp == true) list.loading(unit()) // the page's last step is the list
         background(project, "Signing in to $server", {
             signInChanged(server, login, git) { p, lost, waited, left -> if (p == project) notify(project, title, signedInLine(ReviewService.of(p).isActive, lost, waited, left)) }
         },
-            current = { true }, failed = { askAgain() }) { (reviews, left) ->
+            current = { true }, failed = { askAgain(); if (listing?.signIn != null && !service.isActive) listAgain() }) { (reviews, left) ->
             if (project in reviews) return@background
             cards.isVisible = true // the question went with its sign-in
             notify(project, title, signedInLine(reviewing = false, lost = false, waited = 0, left))
@@ -263,14 +385,15 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private val hostName get() = ReviewHosts.nameOf(git)
 
     /**
-     * The fork header's switch: [row]'s repository remembered for this checkout (`listed.json`), or the pick forgotten for
-     * gh's default, then listed when it isn't already (spec/README.md, Forks).
+     * The repository line's switch in a fork: [row]'s repository remembered for this checkout (`listed.json`), or the pick forgotten for
+     * the host's tool's default, then listed when it isn't already (spec/README.md, Forks).
      */
     private fun listFrom(row: SwitchRow) {
-        val git = git ?: return
-        background(project, "Switching to ${row.name}", { ListedPick(git).pick(row.repo.takeUnless { row.forgets }) }, current = { true }) {
-            notify(project, "${unit().heading}s on ${row.name}", if (row.forgets) "gh's default: your pick is forgotten." else "Remembered for this project.")
-            if (!row.repo.equals(listing?.listed, ignoreCase = true)) listAgain()
+        val git = git ?: return; val server = listing?.host?.server ?: return
+        background(project, "Switching to ${row.name}", { ListedPick(git).pick(server, row.repo.takeUnless { row.forgets }) }, current = { true }) {
+            notify(project, "${unit().heading}s on ${row.name}", row.default?.let { "${it.name}: your pick is forgotten." } ?: "Remembered for this project.")
+            // a list on its way may have read the pick before this one: listed again after it, whatever shows now
+            if (waiting.busy || !row.repo.equals(listing?.listed, ignoreCase = true)) listAgain()
         }
     }
 
@@ -287,16 +410,22 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     fun whenListed(listed: Listing? = null, then: (Boolean) -> Unit) {
         if (!waiting.add { listed -> if (listed) counted.add(then) else then(false) }) return
         // a review's row is the review's (showReviewer): a list landing during it never touches it
+        // the line stays while the list is read again: the repository rarely changed, and a pick made meanwhile lists again
         list.loading(unit()); if (service.active == null) accountRow.show(null)
         // always current: the newest list is always the one to show, and every waiter must hear
-        background(project, "Listing ${unit().noun}s", {
-            val git = git ?: GitClient.forProject(project.basePath!!)
+        background<Triple<GitClient, Listing, Map<String, ReviewProgress>>?>(project, "Listing ${unit().noun}s", {
+            val git = git ?: project.basePath!!.let { base -> if (GitClient.isNear(base)) GitClient.forProject(base) else return@background null }
             val source = ReviewTargets(git)
             val listing = listed ?: source.list()
             Triple(git, listing, listing.targets.mapNotNull { t -> source.progress(t)?.let { t.target.key to it } }.toMap())
-        }, current = { true }, failed = { if (service.active == null) askAgain(); list.failed(unit()); waiting.settle(false) }) { (git, listing, progress) ->
+        }, current = { true }, failed = { readBefore = false; readElsewhere = false; if (service.active == null) { askAgain(); says(null) }; list.failed(unit()); waiting.settle(false) }) { read ->
+            if (read == null) { readBefore = false; readElsewhere = false; if (service.active == null) says(null); list.failed(unit(), noGit = true); show(card); waiting.settle(false); return@background }
+            val (git, listing, progress) = read
             this.git = git
+            if (readElsewhere) { readElsewhere = false; readBefore = false; waiting.settle(false); return@background } // those waiting hear, the new website's list first
             this.progress = progress
+            // a pull request's page never stays under another repository's name (a pick, an account that sees another)
+            if (card == DETAIL && this.listing?.place != listing.place) card = LIST
             this.listing = listing
             // the next load may start once this list is in; those waiting (a Finish's next PR) hear once its counts are in
             // too; whatever throws, neither is left hanging (a second settle reaches no one)
@@ -305,7 +434,9 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
             val counts = Waiters().also { counted = it }
             try {
                 list.show(listing, progress); if (service.active == null) sayNotice(listing)
-                if (service.active == null) { accountRow.show(listing.row); question(listing); sayHandover(listing.inUse) }
+                if (readBefore && listing.signIn != null) { listCard.offer(null, null, unit()); list.loading(unit()) }
+                readBefore = false
+                if (service.active == null) { says(listing.place.takeUnless { list.settingUp }); accountRow.show(listing.row); question(listing); sayHandover(listing.inUse) }
                 show(card) // the header's words follow the host just picked
                 fillStackCounts(git, listing)
                 waiting.settle(true)
@@ -316,18 +447,17 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
 
     /** A stacked PR's own size: the kept ones at once, the rest from the host, all at once, while the list is already up. */
     private fun fillStackCounts(git: GitClient, listing: Listing) {
-        val repo = listing.listed?.takeIf { listing.stackKeys.isNotEmpty() } ?: return
+        val host = listing.host?.takeIf { listing.stackKeys.isNotEmpty() } ?: return
+        val repo = StackStore.at(host.server, host.repository)
         val counts = StackStore(git)
         list.counts(counts.counts(repo))
         background(project, "Counting stacked ${listing.unit.noun}s", {
-            listing.host?.let { host -> counts.fill(repo, listing.stackKeys.values, host::changedFiles) }
-        }, current = { this.listing === listing }) { filled ->
-            if (filled != null) list.counts(filled)
-        }
+            counts.fill(repo, listing.stackKeys.values, host::changedFiles)
+        }, current = { this.listing === listing }) { list.counts(it) }
     }
 
     /**
-     * For each PR you ticked files on whose head moved, how many of those files the host marks changed since, asked
+     * For each PR you ticked files on whose head moved, how many of those files the host says changed since, asked
      * while the list is already up: it then says "🔄 k files changed since your review", or nothing new for a rebase.
      */
     private fun fillChangedSince(git: GitClient, listing: Listing, done: () -> Unit) {
@@ -337,9 +467,8 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
         background(project, "Checking what changed since your reviews", {
             // ponytail: one call per moved PR, all at once; one aliased query if many PRs move between lists.
             // Quiet when the host can't be asked: the pills just keep "New commits"
-            val viewed = runCatching { listing.host?.viewed }.getOrNull()
             val targets = ReviewTargets(git)
-            if (viewed == null) emptyMap() else askAll(moved) { targets.changedSince(it, viewed) }.mapKeys { it.key.target.key }
+            listing.host?.let { host -> askAll(moved) { targets.changedSince(it, host) }.mapKeys { it.key.target.key } }.orEmpty()
         }, current = { true }, failed = done) { changed ->
             try {
                 if (this.listing === listing && changed.isNotEmpty()) {
@@ -373,10 +502,10 @@ class ReviewPanel(private val project: Project, private val toolWindow: ToolWind
     private fun show(card: String) {
         this.card = card
         (cards.layout as CardLayout).show(cards, card)
-        toolWindow.stripeTitle = if (connecting) "Connect a new account" else when (card) { LIST -> "${unit().heading}s"; DETAIL -> detail.heading; else -> "Review" }
+        toolWindow.stripeTitle = if (connecting) "Connect a new account" else when (card) { LIST -> if (listing?.settingUp == true || list.noGit) "Review" else "${unit().heading}s"; DETAIL -> detail.heading; else -> "Review" }
     }
 
-    override fun dispose() = Unit
+    override fun dispose() { following?.cancel(false) }
 
     companion object {
         /** A sign-in no card shows any more failed: a warning, as nothing was kept. */

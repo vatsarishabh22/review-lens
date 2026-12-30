@@ -1,31 +1,30 @@
 package io.github.vatsarishabh22.reviewlens.core
 
-import com.google.gson.GsonBuilder
 import com.intellij.openapi.diagnostic.logger
-import java.nio.file.Files
 
 /**
  * `.git/review-lens/stacks.json` (spec/README.md, Stacks): the parents the last list saw, and each stacked PR's own file
  * count by `<parent head>..<head>`, which two commit ids fix, so a count never goes stale: a push makes a new key. Runs
  * CLIs: call off EDT.
  */
-class StackStore(private val git: GitClient) {
+class StackStore(git: GitClient) {
     /**
-     * The file's shape, by listed repository (lower case `acme/shop`), so switching a fork's list between it and its parent
-     * keeps both: [seen], PR number → its parent then; [counts], stack key → files. A file from 0.1.5 (one unnamed
+     * The file's shape, by listed repository and its server ([at], lower case `github.com/acme/shop`), so switching a fork's list
+     * between it and its parent, or to a copy on another website, keeps each: [seen], PR number → its parent then; [counts], stack key → files. A file from 0.1.5 (one unnamed
      * repository's `parents`, flat `counts`) reads as empty: whose notes they were is unknown, and read against the
      * wrong repository's PR numbers they would make up a stack. Gson leaves a missing map null, hence the nullable fields.
      */
     private data class Saved(val seen: Map<String, Map<Int, SeenParent>>? = null, val counts: Map<String, Map<String, Int>>? = null)
 
-    private val file get() = git.gitDir.resolve("review-lens/stacks.json")
+    private val file = ProjectFile(git, "stacks.json", "what the last lists saw", Saved::class.java)
 
-    private fun saved(): Saved = runCatching { GSON.fromJson(Files.readString(file), Saved::class.java) }.getOrNull() ?: Saved()
+    /** The notes; none with a file that can't be read, as they are a cache. */
+    private fun saved(): Saved = runCatching { file.read() }.getOrNull() ?: Saved()
 
-    /** The counts kept for [repo]'s list (`acme/shop`, any case). */
+    /** The counts kept for [repo]'s list ([at], any case). */
     fun counts(repo: String): Map<String, Int> = saved().counts?.get(repo.lowercase()).orEmpty()
 
-    /** What the last list of [repo] (`acme/shop`, any case) saw; none for a local origin, which lists no PRs. */
+    /** What the last list of [repo] ([at], any case) saw; none for a local origin, which lists no PRs. */
     fun parentsIn(repo: String?): Map<Int, SeenParent> = repo?.let { saved().seen?.get(it.lowercase()) }.orEmpty()
 
     /**
@@ -50,22 +49,19 @@ class StackStore(private val git: GitClient) {
     }
 
     /**
-     * One read-modify-write at a time (a list's notes and a count fill run on different threads), the file replaced
-     * whole by a move, so a reader never sees it half written and neither write drops the other's half. The file is
-     * a cache of what lists saw: one that can't be written is logged and skipped, and the result still returned.
+     * One change of the file ([ProjectFile.change]: a list's notes and a count fill run on different threads). It is a cache of
+     * what lists saw: one that can't be read or written is skipped, and the result still returned.
      */
-    private fun <T> update(change: (Saved) -> Pair<Saved, T>): T = synchronized(LOCK) {
-        val (next, result) = change(saved())
-        runCatching { writeWhole(file, GSON.toJson(next.copy(seen = next.seen.orEmpty(), counts = next.counts.orEmpty()))) }
-            .onFailure { logger<StackStore>().info("stacks.json not written", it) }
-        result
+    private fun <T> update(change: (Saved) -> Pair<Saved, T>): T {
+        var made: Pair<Saved, T>? = null
+        runCatching { file.change { now -> change(now ?: Saved()).also { made = it }.first.let { it.copy(seen = it.seen.orEmpty(), counts = it.counts.orEmpty()) } } }
+            .onFailure { logger<StackStore>().info("stacks.json skipped", it) }
+        return (made ?: change(Saved())).second
     }
 
     companion object {
-        private val GSON = GsonBuilder().setPrettyPrinting().create()
-
-        // ponytail: one lock for every repository's file; writes are rare and quick, so a lock per file isn't worth it
-        private val LOCK = Any()
+        /** The listed repository as this file names it: a copy on another website has the same path, and its #7 is another review. */
+        fun at(server: String, repository: String) = "$server/$repository"
 
         /**
          * Each stacked PR's key, for a PR still built on its parent's head: the bottom PR, a moved one and one stacked the

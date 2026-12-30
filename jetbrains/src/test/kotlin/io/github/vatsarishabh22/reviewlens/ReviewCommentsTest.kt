@@ -57,7 +57,9 @@ class ReviewCommentsTest {
         assertEquals(listOf(
             "lee resolved a thread you replied to since the review loaded. Your reply still posts; the thread stays resolved.",
             "1 reply is on a thread that's gone from GitHub. It won't post and stays as a draft.",
-        ), replyNotes(drafts, listOf(thread("T2", resolved = true, by = "lee")), "GitHub"))
+        ), replyNotes(drafts, listOf(thread("T2", resolved = true, by = "lee").copy(canUnresolve = true)), "GitHub"))
+        assertEquals("not promised to who may not resolve it: GitLab opens it again", "lee resolved a thread you replied to since the review loaded. Your reply still posts.",
+            replyNotes(drafts, listOf(thread("T2", resolved = true, by = "lee")), "GitLab").first())
         assertEquals(emptyList<String>(), replyNotes(drafts.take(1), listOf(thread("T2")), "GitHub"))
         assertEquals("threads unknown: nothing to say", emptyList<String>(), replyNotes(drafts, null, "GitHub"))
         assertEquals("you resolved it yourself: no news", emptyList<String>(), replyNotes(drafts.take(1), listOf(thread("T2", resolved = true, by = "me", byMe = true)), "GitHub"))

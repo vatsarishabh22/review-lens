@@ -38,6 +38,14 @@
           "type": "string",
           "description": "A PR of origin's own (no repo): origin's full path when it was listed; while origin names another the review's calls are refused (spec/README.md, Forks)"
         },
+        "remote": {
+          "type": "string",
+          "description": "The project's own git remote when this was listed, only when it isn't called origin (spec/gitlab.md, Setting up a project); base, and a branch's head, then start with it. Never set together with repo"
+        },
+        "server": {
+          "type": "string",
+          "description": "A PR's or MR's server when it was listed (gitlab.com), an SSH alias resolved; its calls go to no other, as a mirror there has the same path. Absent when saved before 0.2.0"
+        },
         "base": {
           "type": "string"
         }
@@ -238,6 +246,46 @@
           ],
           "description": "the Finish review summary not posted yet; absent when empty"
         },
+        "uncertain": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "sent",
+            "known"
+          ],
+          "description": "a Finish not known to have reached the host (spec/README.md, An unsettled Finish); saved before anything is sent, gone once it is settled",
+          "properties": {
+            "by": {
+              "type": "string",
+              "description": "the account it went as; absent when no sign-in names one"
+            },
+            "sent": {
+              "type": "array",
+              "description": "the comments and replies it sent, as drafts holds them; no Finish sends them again",
+              "items": {
+                "$ref": "#/$defs/draft"
+              }
+            },
+            "known": {
+              "type": "array",
+              "description": "the ids of your own comments on the host before it, with the words of one of sent",
+              "items": {
+                "type": "string"
+              }
+            },
+            "summary": {
+              "type": "string",
+              "description": "the summary it carried; absent when it had none"
+            },
+            "resent": {
+              "type": "boolean",
+              "description": "true once it was sent again and the host still keeps some of it unpublished; else absent"
+            }
+          }
+        },
         "verdict": {
           "type": [
             "string",
@@ -292,9 +340,9 @@
         "seen": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[^A-Z]+/[^A-Z]+$"
+            "pattern": "^[^A-Z/]+/[^A-Z]+/[^A-Z]+$"
           },
-          "description": "The listed repository's full path in lower case (acme/shop) -> what the last list of it saw, so a fork's list switched between it and its parent keeps both (spec/README.md, Forks)",
+          "description": "The listed repository's server and full path in lower case (github.com/acme/shop) -> what the last list of it saw, so a fork's list switched between it and its parent, and a copy on another website, each keep theirs (spec/README.md, Forks)",
           "additionalProperties": {
             "$ref": "#/$defs/stackNotes"
           }
@@ -302,9 +350,9 @@
         "counts": {
           "type": "object",
           "propertyNames": {
-            "pattern": "^[^A-Z]+/[^A-Z]+$"
+            "pattern": "^[^A-Z/]+/[^A-Z]+/[^A-Z]+$"
           },
-          "description": "The listed repository's full path in lower case, as in seen -> its stacked PRs' own file counts",
+          "description": "The listed repository, as in seen -> its stacked PRs' own file counts",
           "additionalProperties": {
             "type": "object",
             "propertyNames": {
@@ -322,13 +370,19 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "repo"
+        "repos"
       ],
-      "description": "listed.json: the repository you picked in a fork's list header (spec/README.md, Forks)",
+      "description": "listed.json: the repository you picked in a fork's menu, on each server (spec/README.md, Forks)",
       "properties": {
-        "repo": {
-          "type": "string",
-          "description": "Its full path (acme/shop)"
+        "repos": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[^A-Z/]+$"
+          },
+          "description": "The host's server in lower case (github.com) -> the picked repository's full path (acme/shop)",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
     },
@@ -336,29 +390,39 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "server",
-        "login"
+        "accounts"
       ],
-      "description": "account.json: the account this repository is listed and reviewed as, or was signed out of (spec/gitlab.md, Signing in, step 7)",
+      "description": "account.json: the account this repository is listed and reviewed as, or was signed out of, on each server (spec/gitlab.md, Signing in, step 7)",
       "properties": {
-        "server": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The host's server (github.com, gitlab.com)"
-        },
-        "login": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The login as the host's own read spells it; compared ignoring case, passed as is to gh auth token --user"
-        },
-        "via": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Which sign-in of that account this repository uses: Review Lens, gh or glab, the tool's name as plain text; absent until its first list read"
-        },
-        "out": {
-          "type": "boolean",
-          "description": "True once you signed out of this repository: no account is used here, login (and via) being the ones to come back as; absent otherwise"
+        "accounts": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[^A-Z/]+$"
+          },
+          "description": "The host's server in lower case (github.com, gitlab.com) -> the account there",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "login"
+            ],
+            "properties": {
+              "login": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The login as the host's own read spells it; compared ignoring case, passed as is to gh auth token --user"
+              },
+              "via": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Which sign-in of that account this repository uses: Review Lens, gh or glab, the tool's name as plain text; absent until its first list read"
+              },
+              "out": {
+                "type": "boolean",
+                "description": "True once you signed out of this repository: no account is used here, login (and via) being the ones to come back as; absent otherwise"
+              }
+            }
+          }
         }
       }
     },
@@ -389,6 +453,21 @@
           }
         }
       }
+    },
+    "website": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "remote"
+      ],
+      "description": "website.json: which website you review on, for a project on two (spec/gitlab.md, Setting up a project)",
+      "properties": {
+        "remote": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name of the git remote there; one that is gone counts as no answer"
+        }
+      }
     }
   },
   "oneOf": [
@@ -406,6 +485,9 @@
     },
     {
       "$ref": "#/$defs/account"
+    },
+    {
+      "$ref": "#/$defs/website"
     }
   ]
 }

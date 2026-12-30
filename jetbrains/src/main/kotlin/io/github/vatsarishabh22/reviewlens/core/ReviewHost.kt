@@ -26,11 +26,22 @@ interface ReviewHost {
     /** The open reviews, and who the host read them as. */
     fun openPullRequests(): OpenReviews
 
+    /** Whether nothing was ever uploaded to [repository]; false where the host can't say. */
+    fun isEmpty(): Boolean = false
+
     /** The refspec source that fetches review [number]'s head (`pull/7/head` on GitHub). */
     fun headRef(number: Int): String
 
     /** How many files [to] changes on top of [from] (two commits), counted by the host without fetching either: a stacked review's own count. */
     fun changedFiles(from: String, to: String): Int
+
+    /**
+     * How the files of review [number] stand at its [head] since you [viewed] some of your review's [scope]: DISMISSED for one of
+     * those changed since, and a path outside [scope] for a file your review hasn't. By the host's own ticks where it keeps
+     * them, else none: it can't say. Throws when it can't be asked.
+     */
+    fun viewedSince(number: Int, head: String, scope: List<FileChange>, viewed: List<FileChange>): Map<String, ViewedState> =
+        this.viewed?.viewedStates(number)?.files.orEmpty()
 
     /** Everyone's threads on a review and the writes to them that can't wait for Finish; null where the host has none yet. */
     val threads: ThreadSync?
@@ -62,8 +73,18 @@ interface FinishSync {
     /** What the host will take on review [number] now; read again each time Finish opens. */
     fun reviewSlot(number: Int): ReviewSlot
 
-    /** Posts [comments], [replies], [summary] and [verdict] as one review at [commit]; a refusal undoes what it added and throws the host's reason. */
+    /** Posts [comments], [replies], [summary] and [verdict] as one review at [commit]; a refusal undoes what it added and throws the host's reason, and one that can't be undone or told is a [CantTell]. */
     fun submitReview(number: Int, commit: String, summary: String, verdict: Verdict, comments: List<Draft>, replies: List<Draft>)
+}
+
+/** A Finish that may have reached [host], whole or in part: it stays unsettled ([ReviewMeta.uncertain]) until a read says. */
+class CantTell(host: String) : CliException("Review Lens can't tell what reached $host")
+
+/** Why a Finish on [host] failed ([e]), once what it had sent is taken back; not all [undone]: nobody can tell what is there. */
+fun finishFailure(e: CliException, undone: Boolean, host: String): CliException = when {
+    !undone -> CantTell(host)
+    e.timedOut -> CliException("${e.message.orEmpty().trimEnd('.')}. Nothing was posted")
+    else -> e
 }
 
 /** A host's checks on a review's head (spec/README.md, Checks). */
@@ -73,23 +94,30 @@ interface ChecksSource {
 
 /**
  * The host's answer to "what will you take on this review now": the rules, their data and their words are the host's
- * own (GitHub's: `GitHubSlot`). Pure, so the Finish popup can ask on every keystroke on EDT.
+ * own (`GitHubSlot`, `GitLabSlot`). Pure, so the Finish popup can ask on every keystroke on EDT.
  */
 interface ReviewSlot {
     /** Comments the viewer began on the host's website, which Finish posts with theirs. */
     val started: Int
 
-    /** Why [verdict] can't end this review whatever is written (greys its choice), or null. */
-    fun denied(verdict: Verdict): String?
+    /** Whether something of the viewer's waits unpublished on the host: what a Finish that stopped left, or begun on the website. */
+    val open: Boolean
+
+    /** Why [verdict] can't end this review from a scope ending at [scopeEnd] whatever is written (greys its choice), or null. */
+    fun denied(verdict: Verdict, scopeEnd: String): String?
 
     /** Why the [outbox] can't post from a scope ending at [scopeEnd] whatever the verdict (said in place of "will be posted"), or null. */
     fun held(outbox: Outbox, scopeEnd: String): String?
 
-    /** Why the host won't take this review as it is now (greys Submit), or null. */
-    fun refusal(verdict: Verdict, summary: String, outbox: Outbox, scopeEnd: String): String?
+    /** Why the host won't take this review as it is now (greys Submit), or null: [held], [denied], then a review that says nothing. */
+    fun refusal(verdict: Verdict, summary: String, outbox: Outbox, scopeEnd: String): String? = held(outbox, scopeEnd) ?: denied(verdict, scopeEnd)
+        ?: if (verdict != Verdict.APPROVE && summary.isBlank() && outbox.size + started == 0) "Add a summary or an inline comment to post a ${verdict.label.lowercase()} review." else null
 }
 
 enum class ChecksState { NONE, RUNNING, FAILING, PASSED }
+
+/** One check as every host's is read: each host only says which of its own words mean which (spec/README.md, Checks). */
+enum class CheckResult { FAILED, RUNNING, PASSED }
 
 data class Checks(val state: ChecksState, val failing: Int = 0) {
     val text get() = when (state) {
@@ -97,6 +125,19 @@ data class Checks(val state: ChecksState, val failing: Int = 0) {
         ChecksState.RUNNING -> "Checks running"
         ChecksState.FAILING -> if (failing == 1) "1 check failing" else "$failing checks failing"
         ChecksState.PASSED -> "Checks passed"
+    }
+
+    companion object {
+        /** The one line for a review's checks, the same on every host: any failure wins over running, running over passed. */
+        fun of(results: List<CheckResult>): Checks {
+            val failing = results.count { it == CheckResult.FAILED }
+            return when {
+                results.isEmpty() -> Checks(ChecksState.NONE)
+                failing > 0 -> Checks(ChecksState.FAILING, failing)
+                CheckResult.RUNNING in results -> Checks(ChecksState.RUNNING)
+                else -> Checks(ChecksState.PASSED)
+            }
+        }
     }
 }
 
@@ -122,12 +163,14 @@ data class Person(val login: String, val name: String)
  * review"); [requested]: the host asks the viewer to review it ("Waiting on you"); [commits]: its commit ids, oldest
  * first, for finding its stack (null when the host didn't say: its lookup failed, or the PR is past what it lists);
  * [fromFork]: opened from another repository, so its [head] is a branch there, never one this repository's PRs can be
- * based on.
+ * based on; [files]: where an attached file's `/uploads/…` link in its text opens, null where the host writes whole links.
  */
 data class PullRequest(
     val number: Int, val title: String, val head: String, val headSha: String, val base: String, val author: Person,
     val body: String = "", val additions: Int = 0, val deletions: Int = 0, val changedFiles: Int = 0, val updatedAt: String = "",
-    val requested: Boolean = false, val commits: List<String>? = null, val fromFork: Boolean = false,
+    val requested: Boolean = false, val commits: List<String>? = null, val fromFork: Boolean = false, val files: String? = null,
+    /** Whether the host counts an approval of the viewer's now; null when it doesn't say. */
+    val approved: Boolean? = null,
 )
 
 /**
@@ -138,10 +181,13 @@ data class Fork(val origin: String, val parent: String?)
 
 /**
  * What the list header's switch can offer (spec/README.md, Forks): origin's [fork], null when it isn't one or the lookup
- * got no answer; gh's choice of a third repository ([ghDefault]); [unconfirmed] while the lookup gets no answer, so the
- * listed repository (your pick, or gh's) isn't confirmed as the fork or its parent.
+ * got no answer; the host's tool's choice of a third repository ([toolDefault]); [unconfirmed] while the lookup gets no answer, so the
+ * listed repository (your pick, or the tool's) isn't confirmed as the fork or its parent.
  */
-data class Switch(val fork: Fork? = null, val ghDefault: String? = null, val unconfirmed: Boolean = false)
+data class Switch(val fork: Fork? = null, val toolDefault: ToolDefault? = null, val unconfirmed: Boolean = false)
+
+/** The [repo] a host's own tool is set to, in its kind's words: whose default it is ([name], "gh's default"), and the command that sets it ([setBy]). */
+data class ToolDefault(val repo: String, val name: String, val setBy: String)
 
 /** A list read: the open reviews, and the [viewer] the host answered as (its login), null when it named nobody. */
 data class OpenReviews(val items: List<PullRequest>, val viewer: String? = null)

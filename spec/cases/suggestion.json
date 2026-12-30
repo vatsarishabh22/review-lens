@@ -1,6 +1,6 @@
 {
   "rule": "suggestion",
-  "about": "A comment body in order: its text, and each ```suggestion block's lines (an empty block deletes the lines).",
+  "about": "A comment body in order: its text, and each ```suggestion block's lines (an empty block deletes the lines), with the lines above and below the comment's own that GitLab's header says it replaces.",
   "cases": [
     {
       "name": "plain text",
@@ -33,6 +33,94 @@
         },
         {
           "suggestion": []
+        }
+      ]
+    },
+    {
+      "name": "GitLab's header says how many lines above and below the comment's own it replaces",
+      "given": {
+        "body": "```suggestion:-2+1\na = 1\n```\n```suggestion:-0+0\nb = 2\n```"
+      },
+      "expect": [
+        {
+          "suggestion": [
+            "a = 1"
+          ],
+          "above": 2,
+          "below": 1
+        },
+        {
+          "suggestion": [
+            "b = 2"
+          ],
+          "above": 0,
+          "below": 0
+        }
+      ]
+    },
+    {
+      "name": "one half of GitLab's header stands alone",
+      "given": {
+        "body": "```suggestion:-2\nx\n```\n```suggestion:+1\nx\n```"
+      },
+      "expect": [
+        {
+          "suggestion": [
+            "x"
+          ],
+          "above": 2,
+          "below": 0
+        },
+        {
+          "suggestion": [
+            "x"
+          ],
+          "above": 0,
+          "below": 1
+        }
+      ]
+    },
+    {
+      "name": "a longer fence holds a code block",
+      "given": {
+        "body": "````suggestion:-0+1\nRun:\n```shell\nmake\n```\nstop\n````\nafter"
+      },
+      "expect": [
+        {
+          "suggestion": [
+            "Run:",
+            "```shell",
+            "make",
+            "```",
+            "stop"
+          ],
+          "above": 0,
+          "below": 1
+        },
+        {
+          "text": "after"
+        }
+      ]
+    },
+    {
+      "name": "a suggestion inside a list item is one",
+      "given": {
+        "body": "10. Use this:\n\n    ```suggestion:-0+0\n    a = 1\n        b\n    ```\n11. Done"
+      },
+      "expect": [
+        {
+          "text": "10. Use this:"
+        },
+        {
+          "suggestion": [
+            "a = 1",
+            "    b"
+          ],
+          "above": 0,
+          "below": 0
+        },
+        {
+          "text": "11. Done"
         }
       ]
     },

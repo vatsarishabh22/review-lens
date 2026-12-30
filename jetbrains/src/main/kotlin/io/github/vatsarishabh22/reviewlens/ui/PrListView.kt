@@ -10,10 +10,6 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.SearchTextField
-import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.openapi.util.text.StringUtil.escapeXmlEntities as escapeXml
-import com.intellij.openapi.ui.popup.PopupStep
-import com.intellij.openapi.ui.popup.util.BaseListPopupStep
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -21,9 +17,7 @@ import io.github.vatsarishabh22.reviewlens.core.*
 import io.github.vatsarishabh22.reviewlens.services.*
 import java.awt.BorderLayout
 import java.awt.Cursor
-import java.awt.Dimension
 import java.awt.Graphics
-import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JScrollPane
@@ -34,9 +28,20 @@ import javax.swing.event.DocumentEvent
  * a JList's painted stamps: a stack is a [StackCard] that scrolls on its own.
  */
 class PrListView(
-    private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Unit, private val onListFrom: (SwitchRow) -> Unit,
-    /** The sign-in card, when Review Lens can sign in to origin's server itself. */
+    private val onPick: (ListedTarget) -> Unit, onRefresh: () -> Unit,
+    /** The sign-in card, when Review Lens can sign in to origin's server itself; in the setup page before a first account. */
     private val signInCard: SignInCard,
+    /** The project's name, in the setup page's title. */
+    private val project: String,
+    /** The setup page's answer: the website to review on. */
+    onWebsite: (Website) -> Unit = {},
+    onServer: (String, String?) -> Unit = { _, _ -> },
+    /** What connects a project with no remote, in the setup page. */
+    connects: Connects,
+    /** Opens a window of the IDE's, the step before the first upload the card names, null where the project has no git. */
+    private val onStep: (IdeWindow, FirstUpload?) -> Unit = { _, _ -> },
+    /** The setup page took the branches' place, by a click in it. */
+    onSettingUp: () -> Unit = {},
 ) : JPanel(BorderLayout()) {
 
     /** What the last listing's host calls a review: the list's words follow it. */
@@ -45,6 +50,12 @@ class PrListView(
     private val search = SearchTextField(false).apply { textEditor.emptyText.text = "Search pull requests" }
     private val rows = ScrollStack(JBUI.Borders.emptyBottom(8))
     private val empty = mutedLabel("Loading pull requests…", small = false).apply { border = JBUI.Borders.empty(16, 12) }
+    /** What stands in the empty list's place before a first upload, and right after it. */
+    private var instead: JComponent? = null
+    /** Whether the project is in no git repository, as the last load found. */
+    var noGit = false; private set
+    /** Where the first upload was asked for: once a branch is there, the list says so until a review opens. */
+    private var uploading: Place? = null
     private var all: List<ListedTarget> = emptyList()
     private var stacks: List<List<ListedTarget>> = emptyList()
     private var progress: Map<String, ReviewProgress> = emptyMap()
@@ -60,21 +71,15 @@ class PrListView(
     private val notice = wrappingText("", JBFont.small()).apply {
         foreground = ReviewColors.muted; border = JBUI.Borders.empty(8, 12, 0, 12); isVisible = false
     }
-    /** In a fork: which repository is listed, and its switch (spec/README.md, Forks). */
-    private val repoWhat = mutedLabel()
-    private val repoName = JBLabel().apply { font = JBFont.small().asBold() }
-    // a borderless button holding the two lines, so the keyboard reaches the switch too
-    private val repoLine = object : JButton() {
-        // a button sizes itself by its own text; this one by the lines it holds, as wide as the panel
-        override fun getPreferredSize(): Dimension = layout.preferredLayoutSize(this)
-        override fun getMaximumSize() = Dimension(Int.MAX_VALUE, preferredSize.height)
-    }.apply {
-        layout = BorderLayout(); add(stack(repoWhat, repoName))
-        isContentAreaFilled = false; isBorderPainted = false; isVisible = false
-        border = JBUI.Borders.empty(6, 12, 0, 12); cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-    }
-    private var switchRows: List<SwitchRow> = emptyList()
-    private var listed: String? = null
+
+    private val page: SetupPage
+    /** Whether the setup page shows, not the list. */
+    val settingUp get() = page.settingUp
+    /** "Review a branch instead": the branches show under the setup page. */
+    private var branches = false
+    private val bar = JPanel(BorderLayout(JBUI.scale(4), 0))
+    /** What stands above the rows: fixed over a list, scrolling with the taller setup page. */
+    private val head: JComponent
 
     init {
         // IntelliJ's own toolbar button (hover highlight, tooltip): a bare icon was easy to miss
@@ -85,17 +90,16 @@ class PrListView(
         }
         refresh = ActionButton(action, action.templatePresentation.clone(), ActionPlaces.TOOLWINDOW_CONTENT, ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE)
             .apply { cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) }
-        val bar = JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
-            border = JBUI.Borders.empty(6, 10, 6, 6)
-            add(search); add(refresh, BorderLayout.EAST)
-        }
-        repoLine.addActionListener { repoPopup() }
-        add(stack(repoLine, notice, signInCard, bar, fallbackNote), BorderLayout.NORTH)
+        page = SetupPage(project, signInCard, refresh, onWebsite, onServer, onAgain = { lay(); onSettingUp() }, connects) { branches = !branches; lay() }
+        bar.border = JBUI.Borders.empty(6, 10, 6, 6)
+        bar.add(search)
+        head = stack(notice, page, bar, fallbackNote)
+        add(head, BorderLayout.NORTH)
         add(ScrollPaneFactory.createScrollPane(rows, true).apply { horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER })
         search.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = rebuild()
         })
-        showEmpty()
+        lay()
     }
 
     /** The list's words follow [unit]: the search box, Refresh's tooltip, the empty line. */
@@ -103,17 +107,21 @@ class PrListView(
         this.unit = unit; search.textEditor.emptyText.text = "Search ${unit.noun}s"; refresh.update()
     }
 
-    fun loading(unit: ReviewUnit) {
+    /** The list is on its way; [answered], the page's question which website is behind you. */
+    fun loading(unit: ReviewUnit, answered: Boolean = false) {
         named(unit)
-        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false; note(null)
-        empty.text = "Loading ${unit.noun}s…"; showEmpty()
+        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; note(null); instead = null; noGit = false
+        empty.text = "Loading ${unit.noun}s…"; if (answered) page.answered() else page.leaveIfDone(); lay()
     }
 
-    fun failed(unit: ReviewUnit) {
+    /** The list couldn't be read, the project being in no git repository at all when [noGit]. */
+    fun failed(unit: ReviewUnit, noGit: Boolean = false) {
         named(unit)
-        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false; repoLine.isVisible = false
+        instead = if (noGit) UploadCards.noGit { onStep(it, null) } else null
+        this.noGit = noGit
+        all = emptyList(); stacks = emptyList(); fallbackNote.isVisible = false
         note(null); signInCard.offer(null, null, unit) // an old offer never sits above a list that failed outright
-        empty.text = "Couldn't list ${unit.noun}s"; showEmpty()
+        empty.text = "Couldn't list ${unit.noun}s"; page.leave(); lay()
     }
 
     /** [progress] per target key, for PRs this reviewer started before (the "Resume" pill). */
@@ -121,20 +129,19 @@ class PrListView(
         named(listing.unit)
         all = listing.targets; stacks = listing.stacks; stackKeys = listing.stackKeys; counts = emptyMap(); this.progress = progress
         scrolled = emptyMap() // a new listing opens each stack at its next PR
-        listed = listing.listed; switchRows = switchRows(listing.switch, listing.listed)
-        val what = switchRows.takeIf { it.isNotEmpty() && listing.listed != null }?.let { repoLineText(listing.switch.fork, listing.listed, listing.branchesOnly, unit) }
-        repoLine.isVisible = what != null
-        what?.let { repoWhat.text = "$it ▾"; repoName.text = listing.listed; repoLine.toolTipText = listing.listed
-            repoLine.accessibleContext.accessibleName = "${repoWhat.text} ${listing.listed}" }
         // the card's other accounts: each held beside the one it names
         val login = listing.inUse?.login
         val others = if (login == null) emptyList() else listing.held.map { it.login }.filterNot { it.equals(login, ignoreCase = true) }
-        signInCard.offer(listing.signIn, login.takeIf { listing.signedOut == null }, listing.unit, listing.repository, others, listing.signedOut)
-        // the card says why branches stand in; a reason it doesn't carry (an old gh) still shows
-        fallbackNote.isVisible = listing.branchesOnly && listing.question?.beforeList != true && (listing.signIn == null || listing.why != null)
+        signInCard.offer(listing.signIn, login.takeIf { listing.signedOut == null }, listing.unit, listing.repository, others, listing.signedOut, listing.runs)
+        page.show(listing)
+        // the card says why branches stand in; a reason it doesn't carry (an old gh) still shows, on the setup page itself
+        fallbackNote.isVisible = !page.settingUp && listing.branchesOnly && listing.question?.beforeList != true && listing.runs?.other != true && (listing.signIn == null || listing.why != null)
         fallbackNote.text = "${listing.why ?: "Couldn't get ${unit.noun}s from ${listing.hostName}"} · showing branches"
+        if (listing.upload != null) uploading = listing.place else if (!listing.branchesOnly && all.isNotEmpty()) uploading = null
+        val host = listing.place?.host ?: listing.hostName
+        instead = listing.upload?.let { up -> UploadCards.next(project, host, up) { onStep(it, up) } } ?: if (listing.uploaded && uploading != null && uploading == listing.place) UploadCards.done(host, unit) else null
         empty.text = if (listing.branchesOnly) "No branches to review" else "No open ${unit.noun}s"
-        rebuild()
+        lay()
     }
 
     /** [said] above the card ([Listing.notice]), or nothing (null), as each load starts. */
@@ -161,29 +168,20 @@ class PrListView(
     /** Whether the list counts [t]'s own files, not the host's: a PR still built on its parent's head. */
     fun stacked(t: ListedTarget) = t.pr?.number?.let { it in stackKeys } == true
 
-    /** "Pull requests from": [switchRows], a tick on the listed one; a greyed row can't be picked, the popup staying open, as in the prototype. */
-    private fun repoPopup() {
-        JBPopupFactory.getInstance().createListPopup(object : BaseListPopupStep<SwitchRow>("${unit.heading}s from", switchRows) {
-            override fun isSelectable(value: SwitchRow) = value.enabled
-            override fun getTextFor(value: SwitchRow): String {
-                val tick = if (value.repo.equals(listed, ignoreCase = true)) "✓" else "&nbsp;&nbsp;"
-                // one line: the platform's list popup sizes each row for one (two were clipped, seen in the sandbox)
-                return "<html>$tick&nbsp;<b>${escapeXml(value.name)}</b>&nbsp;&nbsp;<small>${value.note}</small></html>"
-            }
-            override fun onChosen(selectedValue: SwitchRow, finalChoice: Boolean): PopupStep<*>? {
-                onListFrom(selectedValue) // even the listed one: a pick is remembered, so a later upstream doesn't move it
-                return FINAL_CHOICE
-            }
-        }).showUnderneathOf(repoLine)
-    }
-
-    private fun showEmpty() {
-        rows.removeAll(); rows.add(empty); rows.revalidate(); rows.repaint()
+    /** Puts [head] where the setup page or the list wants it, and the rows under it. */
+    private fun lay() {
+        bar.isVisible = !page.settingUp || branches; search.isVisible = instead == null // nothing to search beside a card
+        if (page.settingUp != (head.parent === rows)) { if (page.settingUp) rows.add(head, 0) else add(head, BorderLayout.NORTH) }
+        if (!page.settingUp && refresh.parent !== bar) bar.add(refresh, BorderLayout.EAST) // the page had it by its title
+        revalidate(); repaint() // the rows' own ends at their scroll pane
+        rebuild()
     }
 
     private fun rebuild() {
         scrolled = scrolled + rows.components.filterIsInstance<StackCard>().mapNotNull { c -> c.scrolled?.let { c.bottom to it } }
-        rows.removeAll()
+        rows.components.filter { it !== head }.forEach(rows::remove)
+        if (page.settingUp && !branches) { rows.revalidate(); rows.repaint(); return }
+        val above = rows.componentCount
         listSections(all, stacks, search.text).forEach { section ->
             rows.add(row(sectionLabel(section.title)).apply { border = JBUI.Borders.empty(10, 12, 4, 12) })
             section.stacks.forEach { stack ->
@@ -191,7 +189,8 @@ class PrListView(
             }
             section.rows.forEach { rows.add(PrRow(it, progress[it.target.key], ownFiles(it), onPick)) }
         }
-        if (rows.componentCount == 0) showEmpty() else { rows.revalidate(); rows.repaint() }
+        if (rows.componentCount == above) rows.add(instead ?: empty)
+        rows.revalidate(); rows.repaint()
     }
 }
 
@@ -250,35 +249,3 @@ private class PrRow(listed: ListedTarget, progress: ReviewProgress?, files: Int?
     }
 }
 
-/**
- * A row of the header's switch: [repo] null when the fork's parent can't be read; [forgets] for gh's default, which
- * forgets your pick; a row not [enabled] is shown greyed.
- */
-data class SwitchRow(val name: String, val note: String, val repo: String?, val forgets: Boolean = false, val enabled: Boolean = repo != null)
-
-/**
- * What the switch offers (spec/README.md, Forks): the fork's parent and the fork, or while the lookup gets no answer your
- * pick greyed ([listed]); gh's choice of a third repository beside either. None for a repository that isn't a fork.
- */
-fun switchRows(switch: Switch, listed: String?): List<SwitchRow> {
-    val gh = listOfNotNull(switch.ghDefault?.let { SwitchRow(it, "gh's default (gh repo set-default)", it, forgets = true) })
-    val f = switch.fork
-    return when {
-        f != null -> listOf(SwitchRow(f.parent ?: "Its parent", f.parent?.let { "The repository this fork was made from" } ?: "The fork's parent can't be read", f.parent),
-            SwitchRow(f.origin, "This fork (origin)", f.origin)) + gh
-        switch.unconfirmed && listed != null -> listOf(SwitchRow(listed, "Fork not looked up yet", listed, enabled = false)) + gh
-        else -> emptyList()
-    }
-}
-
-/**
- * The header line in a fork, over the listed repository's full path: which of the two it is (spec/README.md, Forks).
- * When it is neither (gh's choice of a third, a parent that can't be read named by an `upstream`) or its PRs couldn't be
- * had ([branchesOnly], the note under it saying why), it names only where they come from, so the switch is always there.
- */
-fun repoLineText(fork: Fork?, listed: String?, branchesOnly: Boolean = false, unit: ReviewUnit = ReviewUnit.PR): String = "${unit.heading}s " + when {
-    fork == null || branchesOnly || listOfNotNull(fork.origin, fork.parent).none { it.equals(listed, ignoreCase = true) } -> "from"
-    fork.parent != null && fork.parent.equals(listed, ignoreCase = true) -> "on the parent of this fork"
-    fork.parent == null -> "on this fork · its parent can't be read"
-    else -> "on this fork"
-}

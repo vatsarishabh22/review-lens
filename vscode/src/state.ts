@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export interface ReviewTarget { key: string; label: string; prNumber?: number | null; head: string; base: string; repo?: string; origin?: string }
+export interface ReviewTarget { key: string; label: string; prNumber?: number | null; head: string; base: string; repo?: string; origin?: string; remote?: string; server?: string }
 export interface ActiveReview { target: ReviewTarget; head: string; reviewBranch: string; originalRef: string; stashMessage?: string | null }
 /** A pending comment on `line`, or on `startLine`..`line` when lines were selected (spec/README.md, Comment). */
 export interface Draft { path: string; startLine?: number | null; line: number; blob: string; body: string; posted?: boolean; replyTo?: string | null }
@@ -21,6 +21,8 @@ export interface ReviewMeta {
   typing?: { draft: Draft; was?: string | null; comment?: string | null }[] | null;
   /** The Finish review summary not posted yet. */
   summary?: string | null;
+  /** A Finish not known to have reached the host: what it sent, which no Finish sends again until it is settled (spec/README.md, An unsettled Finish). */
+  uncertain?: { by?: string; sent: Draft[]; known: string[]; summary?: string; resent?: boolean } | null;
   verdict?: "COMMENT" | "APPROVE" | "REQUEST_CHANGES" | null;
   /** The impact map's ticks: function key -> the places checked while its text hashed to [hash] (spec/impact.md). */
   checked?: Record<string, { hash: string; places: string[] }> | null;
@@ -33,7 +35,7 @@ function pick<T>(o: Json, keys: string[]): T {
   return Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, o[k]])) as T;
 }
 
-const target = (o: Json) => pick<ReviewTarget>(o, ["key", "label", "prNumber", "head", "base", "repo", "origin"]);
+const target = (o: Json) => pick<ReviewTarget>(o, ["key", "label", "prNumber", "head", "base", "repo", "origin", "remote", "server"]);
 
 const draft = (o: Json) => pick<Draft>(o, ["path", "startLine", "line", "blob", "body", "posted", "replyTo"]);
 
@@ -47,6 +49,7 @@ export function parseMeta(o: Json): ReviewMeta {
   meta.range = pick(o.range, ["from", "to"]);
   if ("checked" in o) meta.checked = o.checked && Object.fromEntries(Object.entries(o.checked as Json).map(([k, v]: [string, any]) => [k, pick(v, ["hash", "places"])]));
   if ("drafts" in o) meta.drafts = o.drafts && o.drafts.map(draft);
+  if ("uncertain" in o) meta.uncertain = o.uncertain && { ...pick<Json>(o.uncertain, ["by", "known", "summary", "resent"]), sent: o.uncertain.sent.map(draft) } as ReviewMeta["uncertain"];
   if ("typing" in o) meta.typing = o.typing && o.typing.map((t: Json) => ({ ...pick<Json>(t, ["was", "comment"]), draft: draft(t.draft) }));
   return meta;
 }

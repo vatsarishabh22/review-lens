@@ -221,6 +221,18 @@ class ReviewLifecycleTest {
     }
 
     @Test
+    fun `an approval the host no longer counts isn't said, and one it says nothing of is`() {
+        val head = setUp(); val git = GitClient(repo)
+        fun label(verdict: Verdict, approved: Boolean?): String {
+            saved(git, ReviewMeta(target, ScopeRange(git("rev-parse", "main"), head), "All commits (1)", verdict = verdict))
+            return ReviewTargets(git).progress(ListedTarget(target, "t", PullRequest(1, "t", "h", head, "main", Person("a", "a"), approved = approved)))!!.label
+        }
+        assertEquals(listOf("✓ Approved · 0 of 2 viewed", "✓ Approved · 0 of 2 viewed", "Resume · 0 of 2 viewed"), listOf(true, null, false).map { label(Verdict.APPROVE, it) })
+        assertEquals("only an approval is taken back so", "✓ Changes requested · 0 of 2 viewed", label(Verdict.REQUEST_CHANGES, false))
+        assertEquals("what you posted stays saved", Verdict.APPROVE, label(Verdict.APPROVE, false).let { ReviewMeta.load(git, target.key)!!.verdict })
+    }
+
+    @Test
     fun `a review that posted or drafted without a tick still shows, and one only opened does not`() {
         val head = setUp()
         val git = GitClient(repo)
@@ -258,10 +270,10 @@ class ReviewLifecycleTest {
     fun `starting a review remembers the head it started on, for the next since-your-last-review`() {
         val head = setUp()
         val session = ReviewSession(GitClient(repo))
-        val local = target.copy(base = "main") // the fixture repo has no remote
-        val loaded = session.local(local, head)
+        git("update-ref", "refs/remotes/origin/main", "main")
+        val loaded = session.local(target, head)
         session.begin(loaded, resolveScope(loaded.start, loaded.commits, emptyList()), "All commits (1)")
-        assertEquals(head, ReviewMeta.load(GitClient(repo), local.key)!!.seenHead)
+        assertEquals(head, ReviewMeta.load(GitClient(repo), target.key)!!.seenHead)
     }
 
     @Test
@@ -269,13 +281,13 @@ class ReviewLifecycleTest {
         val head = setUp()
         val git = GitClient(repo)
         val session = ReviewSession(git)
-        val local = target.copy(base = "main")
-        val loaded = session.local(local, head)
+        git("update-ref", "refs/remotes/origin/main", "main")
+        val loaded = session.local(target, head)
         val range = resolveScope(loaded.start, loaded.commits, emptyList())
         session.begin(loaded, range, "All commits (1)")
-        saved(git, ReviewMeta.load(git, local.key)!!.copy(reviewed = mapOf("app.py" to "b"), unsent = mapOf("app.py" to true)))
+        saved(git, ReviewMeta.load(git, target.key)!!.copy(reviewed = mapOf("app.py" to "b"), unsent = mapOf("app.py" to true)))
         session.begin(loaded, range, "Commit abc1234")
-        val meta = ReviewMeta.load(git, local.key)!!
+        val meta = ReviewMeta.load(git, target.key)!!
         assertEquals("Commit abc1234" to mapOf("app.py" to "b"), meta.scopeLabel to meta.reviewed)
         assertEquals(mapOf("app.py" to true), meta.unsent)
     }

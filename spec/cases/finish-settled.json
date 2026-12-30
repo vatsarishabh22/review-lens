@@ -1,0 +1,602 @@
+{
+  "rule": "finish-settled",
+  "about": "An unsettled Finish held against the host's threads, read with nothing of yours unpublished there: what of it is posted, what is pending `again`, and what is `still` unsettled (null: nothing). `final`: the Finish box was opened anew since it stopped.",
+  "cases": [
+    {
+      "name": "all of it shows: posted, nothing unsettled",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          },
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "agreed",
+            "replyTo": "T1"
+          }
+        ],
+        "known": [],
+        "threads": [
+          {
+            "id": "T1",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "1",
+                "body": "q",
+                "mine": false
+              },
+              {
+                "id": "2",
+                "body": "agreed",
+                "mine": true
+              }
+            ]
+          },
+          {
+            "id": "T2",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "3",
+                "body": "why?",
+                "mine": true
+              }
+            ]
+          }
+        ],
+        "final": true
+      },
+      "expect": {
+        "posted": [
+          "why?",
+          "agreed"
+        ],
+        "again": [],
+        "still": null
+      }
+    },
+    {
+      "name": "none of it shows: pending again, its summary in doubt all the same",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          }
+        ],
+        "known": [],
+        "threads": [
+          {
+            "id": "T1",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "1",
+                "body": "q",
+                "mine": false
+              }
+            ]
+          }
+        ],
+        "final": true,
+        "summary": "Fine"
+      },
+      "expect": {
+        "posted": [],
+        "again": [
+          "why?"
+        ],
+        "still": {
+          "sent": [],
+          "summary": "Fine"
+        }
+      }
+    },
+    {
+      "name": "right after it stopped, what does not show may still come",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          },
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "and?"
+          }
+        ],
+        "known": [],
+        "threads": [
+          {
+            "id": "T2",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "3",
+                "body": "why?",
+                "mine": true
+              }
+            ]
+          }
+        ],
+        "final": false
+      },
+      "expect": {
+        "posted": [
+          "why?"
+        ],
+        "again": [],
+        "still": {
+          "sent": [
+            "and?"
+          ]
+        }
+      }
+    },
+    {
+      "name": "some of it shows: the rest is pending again, the summary in doubt",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          },
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "and?"
+          }
+        ],
+        "known": [],
+        "threads": [
+          {
+            "id": "T2",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "3",
+                "body": "why?",
+                "mine": true
+              }
+            ]
+          }
+        ],
+        "final": true,
+        "summary": "Fine"
+      },
+      "expect": {
+        "posted": [
+          "why?"
+        ],
+        "again": [
+          "and?"
+        ],
+        "still": {
+          "sent": [],
+          "summary": "Fine"
+        }
+      }
+    },
+    {
+      "name": "someone else's words, another file and another thread are not it",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          },
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "agreed",
+            "replyTo": "T1"
+          }
+        ],
+        "known": [],
+        "threads": [
+          {
+            "id": "T2",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "3",
+                "body": "why?",
+                "mine": false
+              }
+            ]
+          },
+          {
+            "id": "T3",
+            "path": "b.py",
+            "comments": [
+              {
+                "id": "4",
+                "body": "why?",
+                "mine": true
+              }
+            ]
+          },
+          {
+            "id": "T4",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "5",
+                "body": "q",
+                "mine": false
+              },
+              {
+                "id": "6",
+                "body": "agreed",
+                "mine": true
+              },
+              {
+                "id": "7",
+                "body": "why?",
+                "mine": true
+              }
+            ]
+          }
+        ],
+        "final": true
+      },
+      "expect": {
+        "posted": [],
+        "again": [
+          "why?",
+          "agreed"
+        ],
+        "still": null
+      }
+    },
+    {
+      "name": "one there before it with the same words is not it",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "Same here"
+          }
+        ],
+        "known": [
+          "3"
+        ],
+        "threads": [
+          {
+            "id": "T2",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "3",
+                "body": "Same here",
+                "mine": true
+              }
+            ]
+          }
+        ],
+        "final": true
+      },
+      "expect": {
+        "posted": [],
+        "again": [
+          "Same here"
+        ],
+        "still": null
+      }
+    },
+    {
+      "name": "two that say the same need two there",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          },
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          }
+        ],
+        "known": [],
+        "threads": [
+          {
+            "id": "T2",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "3",
+                "body": "why?",
+                "mine": true
+              }
+            ]
+          }
+        ],
+        "final": true
+      },
+      "expect": {
+        "posted": [
+          "why?"
+        ],
+        "again": [
+          "why?"
+        ],
+        "still": null
+      }
+    },
+    {
+      "name": "as GitLab gives it back: a reach in the suggestion, commands run and gone, blank ends and line ends cut",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "Use\n```suggestion\na\n```\nok"
+          },
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "one\r\ntwo\r\n"
+          },
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "Please check\n/label ~x\nthanks  "
+          }
+        ],
+        "known": [],
+        "threads": [
+          {
+            "id": "T2",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "3",
+                "body": "Use\n```suggestion:-2+0\na\n```\nok",
+                "mine": true
+              }
+            ]
+          },
+          {
+            "id": "T3",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "4",
+                "body": "one\ntwo",
+                "mine": true
+              }
+            ]
+          },
+          {
+            "id": "T4",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "5",
+                "body": "Please check\nthanks",
+                "mine": true
+              }
+            ]
+          }
+        ],
+        "final": true
+      },
+      "expect": {
+        "posted": [
+          "Use\n```suggestion\na\n```\nok",
+          "one\r\ntwo\r\n",
+          "Please check\n/label ~x\nthanks  "
+        ],
+        "again": [],
+        "still": null
+      }
+    },
+    {
+      "name": "replies to one thread that went as one",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "agreed",
+            "replyTo": "T1"
+          },
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "And this\n\nand that",
+            "replyTo": "T1"
+          }
+        ],
+        "known": [],
+        "threads": [
+          {
+            "id": "T1",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "1",
+                "body": "q",
+                "mine": false
+              },
+              {
+                "id": "2",
+                "body": "agreed\n\nAnd this\n\nand that",
+                "mine": true
+              }
+            ]
+          }
+        ],
+        "final": true
+      },
+      "expect": {
+        "posted": [
+          "agreed",
+          "And this\n\nand that"
+        ],
+        "again": [],
+        "still": null
+      }
+    },
+    {
+      "name": "a summary alone can not be read back",
+      "given": {
+        "sent": [],
+        "known": [],
+        "threads": [],
+        "final": true,
+        "summary": "Fine"
+      },
+      "expect": {
+        "posted": [],
+        "again": [],
+        "still": {
+          "sent": [],
+          "summary": "Fine"
+        }
+      }
+    },
+    {
+      "name": "a text of commands only is held as written, never as nothing",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          },
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "/tmp is not portable"
+          }
+        ],
+        "known": [],
+        "threads": [
+          {
+            "id": "T2",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "3",
+                "body": "why?",
+                "mine": true
+              }
+            ]
+          }
+        ],
+        "final": true
+      },
+      "expect": {
+        "posted": [
+          "why?"
+        ],
+        "again": [
+          "/tmp is not portable"
+        ],
+        "still": null
+      }
+    },
+    {
+      "name": "right after it stopped, one there settles one of two that say the same, and is never taken for the other",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          },
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          }
+        ],
+        "known": [],
+        "threads": [
+          {
+            "id": "T2",
+            "path": "a.py",
+            "comments": [
+              {
+                "id": "3",
+                "body": "why?",
+                "mine": true
+              }
+            ]
+          }
+        ],
+        "final": false
+      },
+      "expect": {
+        "posted": [
+          "why?"
+        ],
+        "again": [],
+        "still": {
+          "sent": [
+            "why?"
+          ]
+        }
+      }
+    },
+    {
+      "name": "right after it stopped, none of it there proves nothing",
+      "given": {
+        "sent": [
+          {
+            "path": "a.py",
+            "line": 3,
+            "blob": "a2",
+            "body": "why?"
+          }
+        ],
+        "known": [],
+        "threads": [],
+        "final": false
+      },
+      "expect": {
+        "posted": [],
+        "again": [],
+        "still": {
+          "sent": [
+            "why?"
+          ]
+        }
+      }
+    }
+  ]
+}

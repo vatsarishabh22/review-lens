@@ -1,5 +1,6 @@
 package io.github.vatsarishabh22.reviewlens.core
 
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.invariantSeparatorsPathString
 
@@ -20,32 +21,84 @@ class GitClient(val root: Path) {
     /**
      * Fetches a review's [head] (the host's refspec source) into [reviewRef], plus its [base] branch, and a stack [parent]'s
      * head (its refspec source and state key) in the same call, from [url] with the base [into] a private ref, or else
-     * from `origin` with the base in `origin/`; returns the review's ref.
+     * from [remote] with the base in its own refs (`origin/`); returns the review's ref.
      */
-    fun fetchReview(head: String, key: String, base: String, parent: Pair<String, String>? = null, url: String? = null, into: String? = null): String {
+    fun fetchReview(head: String, key: String, base: String, parent: Pair<String, String>? = null, url: String? = null, into: String? = null, remote: String = REMOTE): String {
         val ref = reviewRef(key)
-        git("fetch", "--no-tags", url ?: REMOTE, "+$head:$ref", "+refs/heads/$base:${into ?: "refs/remotes/$REMOTE/$base"}",
+        git("fetch", "--no-tags", url ?: remote, "+$head:$ref", "+refs/heads/$base:${into ?: "refs/remotes/$remote/$base"}",
             *listOfNotNull(parent?.let { (source, parentKey) -> "+$source:${reviewRef(parentKey)}" }).toTypedArray())
         return ref
     }
 
-    /** `origin`'s URL, or null when there is no `origin`. */
-    fun originUrl(): String? = runCatching { git("remote", "get-url", REMOTE) }.getOrNull()?.ifBlank { null }
+    /**
+     * The project's own remote [among] all of them, or some, usually `origin`; null without remotes. The one you picked between two websites, until
+     * `origin` is on that website too, in another repository: the project moved there. In the same one your pick goes on, as its reviews' drafts are kept under its name.
+     */
+    fun ownRemote(among: List<Remote> = parseRemotes(remoteUrls())): Remote? {
+        val name = if (among.size > 1) WebsiteChoice(this).remote() else null
+        val picked = among.firstOrNull { it.name == name && remotePath(it.url) != null } ?: return ownRemote(remotes = among)
+        val origin = among.firstOrNull { it.name == REMOTE } ?: return picked
+        return if (!remotePath(origin.url).equals(remotePath(picked.url), ignoreCase = true) && serverOf(origin) == serverOf(picked)) origin else picked
+    }
+
+    /** The server [remote] is on; null for a local path. ponytail: a name for SSH over port 443 (`ssh.github.com`) is another server here, as only its kind of host knows it. */
+    private fun serverOf(remote: Remote): String? = remoteHost(remote.url)?.let { resolvedHost(it, ::sshHostname) }
+
+    /** What ssh connects to for [alias]: an `~/.ssh/config` Host alias (`github-personal`) names its real HostName. No network. */
+    fun sshHostname(alias: String): String = runCatching { parseSshHostname(runCli(root, "ssh", "-G", alias, timeoutMs = 10_000)) }.getOrNull() ?: alias
+
+    /** [ownRemote]'s URL: "origin" in this code's words is the project's own remote, whatever its name. */
+    fun originUrl(): String? = ownRemote()?.url
+
+    /** [ownRemote]'s name; `origin` without remotes. */
+    fun ownRemoteName(): String = ownRemote()?.name ?: REMOTE
+
+    /** The URL of the remote named [name]; null when there is none. */
+    fun remoteUrl(name: String): String? = runCatching { git("remote", "get-url", name) }.getOrNull()?.ifBlank { null }
 
     /** Every remote's fetch URL as git uses it (`url.<base>.insteadOf` applied, as gh reads it), `git remote -v` lines; empty without remotes. */
     fun remoteUrls(): String = runCatching { git("remote", "-v") }.getOrDefault("")
 
-    /** Every remote's `gh-resolved` marker as `remote.<name>.gh-resolved <value>` lines; empty without one. */
-    fun remoteMarkers(): String = runCatching { git("config", "--get-regexp", "^remote\\..*\\.gh-resolved$") }.getOrDefault("")
+    /** Every remote's own [setting] as `remote.<name>.<setting> <value>` lines; empty without one. */
+    fun remoteSettings(setting: String): String = runCatching { git("config", "--get-regexp", "^remote\\..*\\.$setting$") }.getOrDefault("")
 
-    fun fetchAll() = git("fetch", "--no-tags", REMOTE)
+    /** The first commits of the project, on any branch: another repository holds one of them exactly when the two share history. None before a first commit. */
+    fun roots(): List<String> = git("rev-list", "--max-parents=0", "--exclude=refs/stash", "--exclude=refs/review-lens/*", "--all").lines().filter { it.isNotBlank() }
+
+    /** Whether git opens [url] with its own sign-in, as every fetch will. Uses the network: off EDT. */
+    fun opens(url: String): Boolean = runCatching { runCli(root, "git", "ls-remote", "--", url, "HEAD", timeoutMs = 10_000) }.isSuccess
+
+    /** Connects the project to [url] as `origin`. Only ever adds: git refuses when there is one, and changes nothing. */
+    fun addOrigin(url: String) { git("remote", "add", "--", REMOTE, url) }
+
+    fun fetchAll(remote: String) = git("fetch", "--no-tags", remote)
 
     fun remoteBranches(): List<String> =
         // lstrip, not short: git shortens refs/remotes/origin/HEAD to a bare "origin", which slipped past the HEAD filter
         git("branch", "-r", "--format=%(refname:lstrip=2)").lines().filter { it.isNotBlank() && !it.endsWith("/HEAD") }
 
-    fun defaultBase(): String =
-        runCatching { git("symbolic-ref", "--short", "refs/remotes/$REMOTE/HEAD") }.getOrDefault("$REMOTE/main")
+    /** What stands before the first upload to [remote]; null once a branch of it was fetched or pushed here. */
+    fun firstUpload(remote: String = ownRemoteName()): FirstUpload? {
+        if (remoteBranches().any { it.startsWith("$remote/") }) return null
+        val on = runCatching { git("symbolic-ref", "--short", "-q", "HEAD") }.getOrNull()?.ifBlank { null }
+        // each branch with the folder it is open in, this one or another worktree
+        val all = git("for-each-ref", "--format=%(refname:lstrip=2)%09%(worktreepath)", "refs/heads").lines().filter { it.isNotBlank() }.associate { it.substringBefore('\t') to it.substringAfter('\t', "") }
+        val usual = listOfNotNull(runCatching { git("config", "init.defaultBranch") }.getOrNull(), "main", "master")
+        val main = usual.firstOrNull { it in all } ?: on ?: all.keys.firstOrNull() ?: usual.first()
+        return FirstUpload(main in all, on, main, all[main]?.takeIf { main != on && it.isNotEmpty() }?.let(Path::of)?.takeIf(Files::exists)?.toString()) // spelled as this system does, git writes / on Windows too
+    }
+
+    fun defaultBase(remote: String): String =
+        // not --short: beside a local branch of the same name git answers `remotes/upstream/main`
+        runCatching { git("symbolic-ref", "refs/remotes/$remote/HEAD").removePrefix("refs/remotes/") }.getOrNull()
+            // a remote added by hand names none before git 2.48's fetch: the usual name it has
+            ?: listOf("$remote/main", "$remote/master").let { usual -> usual.firstOrNull { it in remoteBranches() } ?: usual.first() }
+
+    /** The remote [branch] (`upstream/feat`) is on; null when none has its name. A remote's name may hold a `/`. */
+    fun remoteOf(branch: String): Remote? = parseRemotes(remoteUrls()).filter { branch.startsWith("${it.name}/") }.maxByOrNull { it.name.length }
+
+    /** The ref of [remoteBranch] (`upstream/main`) by its full name: a local branch may have the short one, and git reads that first. */
+    fun remoteRef(remoteBranch: String) = "refs/remotes/$remoteBranch"
 
     fun mergeBase(a: String, b: String): String = git("merge-base", a, b)
 
@@ -81,9 +134,13 @@ class GitClient(val root: Path) {
 
     fun blame(rev: String, path: String): Blame = parseBlame(git("blame", "--porcelain", rev, "--", path))
 
-    /** Every file's changed lines in [range], for the impact map; paths unquoted, so a non-ASCII name reads as itself. */
-    fun changedLines(range: ScopeRange): Map<String, LineChanges> = parseChangedLines(
-        runCli(root, "git", "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-prefix", "-M", range.from, range.to, trim = false))
+    /**
+     * Every file's changed lines in [range]; paths unquoted, so a non-ASCII name reads as itself. A file at least [alike] percent
+     * the same is renamed (git's own 50). By git's defaults whatever the user's config says, as a host's own diff is.
+     */
+    fun changedLines(range: ScopeRange, alike: Int = 50): Map<String, LineChanges> = parseChangedLines(
+        runCli(root, "git", "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-prefix", "--diff-algorithm=myers", "--indent-heuristic",
+            "--inter-hunk-context=0", "-M$alike%", "-l1000", range.from, range.to, trim = false))
 
     /** File content at [rev], or "" when the file does not exist there (added files have no base). */
     fun show(rev: String, path: String): String = runCatching { runCli(root, "git", "show", "$rev:$path", trim = false) }.getOrDefault("")
@@ -151,7 +208,7 @@ class GitClient(val root: Path) {
     private fun git(vararg args: String) = runCli(root, "git", *args)
 
     companion object {
-        // ponytail: assumes the GitHub remote is "origin"; make it a setting when a fork-based repo needs another.
+        /** The usual name of the project's own remote, and the one a review saved without a name is on. */
         const val REMOTE = "origin"
         // The IDE's settings folder. Only its untracked files are left out of a park; an ignored `.idea` (the plugin
         // template's shape) lists none, so no exclude ever names an ignored path, which git add would refuse.
@@ -163,5 +220,14 @@ class GitClient(val root: Path) {
          */
         fun forProject(basePath: String): GitClient =
             GitClient(Path.of(basePath).resolve(runCli(Path.of(basePath), "git", "rev-parse", "--show-cdup")).normalize())
+
+        /**
+         * Whether [basePath] is in a git repository or holds one, by its files alone: git answers the same exit code for one it only distrusts.
+         * ponytail: only the folders directly in it are looked at; the IDE's own roots if projects keep theirs deeper.
+         */
+        fun isNear(basePath: String): Boolean = Path.of(basePath).let { base ->
+            fun has(folder: Path) = Files.exists(folder.resolve(".git"))
+            generateSequence(base) { it.parent }.any(::has) || runCatching { Files.list(base).use { all -> all.anyMatch(::has) } }.getOrDefault(false)
+        }
     }
 }

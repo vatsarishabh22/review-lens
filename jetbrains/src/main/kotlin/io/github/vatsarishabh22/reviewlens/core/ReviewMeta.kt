@@ -15,7 +15,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
  * [unsent] holds ticks GitHub has not confirmed yet (path → viewed); each load sends them again and they win until confirmed.
  * [drafts] are the reviewer's inline comments, kept here (across exit) until Finish review posts them.
  * [typing] are the comments still being typed when the review ended, oldest first, for the next Start; [summary] the Finish summary not
- * posted yet (null when empty).
+ * posted yet (null when empty); [uncertain] a Finish not known to have reached the host.
  * [verdict] is the last verdict GitHub accepted from this reviewer (Mark as reviewed leaves it), for the PR list.
  * [checked] holds the impact map's ticks: per changed function (`path#Class.method`), the places outside the PR the
  * reviewer checked, kept with a hash of the function's text so a later change to it clears them (spec/impact.md).
@@ -31,6 +31,7 @@ data class ReviewMeta(
     val drafts: List<Draft>? = null,
     val typing: List<Typing>? = null,
     val summary: String? = null,
+    val uncertain: Unsettled? = null,
     val verdict: Verdict? = null,
     val checked: Map<String, CheckedFunction>? = null,
 ) {
@@ -112,7 +113,7 @@ data class ReviewMeta(
         fun carryAll(git: GitClient, heads: Map<String, String>, origin: String?): List<String> = heads.keys.sorted().filter { key ->
             runCatching {
                 val saved = load(git, key) ?: return@runCatching false
-                val elsewhere = saved.target.origin?.let { !it.equals(origin, ignoreCase = true) } == true
+                val elsewhere = saved.target.takeIf { it.remote == null }?.origin?.let { !it.equals(origin, ignoreCase = true) } == true // on another remote, the key names its repository
                 if (elsewhere || saved.range.to != heads[key]) return@runCatching false
                 val changes = git.changes(saved.range)
                 change(git, key) { (it ?: saved).carried(changes) }.unsent != saved.unsent
@@ -123,19 +124,19 @@ data class ReviewMeta(
     }
 }
 
-/** Stands in for a blob in [ReviewMeta.reviewed] when GitHub says "changed since viewed" and this laptop never saw the file. */
+/** Stands in for a blob in [ReviewMeta.reviewed] when the host says "changed since viewed" and this laptop never saw the file. */
 const val DISMISSED_BLOB = "dismissed"
 
 /**
- * One checklist from two memories: for files GitHub knows about it wins (VIEWED = viewed at today's version,
+ * One checklist from two memories: for files the [host] knows about it wins (VIEWED = viewed at today's version,
  * DISMISSED = 🔄, UNVIEWED = not viewed), except ticks it has not confirmed yet ([unsent]), which keep this laptop's
  * answer so an offline tick is never erased; every other path keeps what this laptop remembers.
  */
-fun mergeViewed(local: Map<String, String>, github: Map<String, ViewedState>, changes: List<FileChange>, unsent: Map<String, Boolean> = emptyMap()): Map<String, String> {
+fun mergeViewed(local: Map<String, String>, host: Map<String, ViewedState>, changes: List<FileChange>, unsent: Map<String, Boolean> = emptyMap()): Map<String, String> {
     val merged = local.toMutableMap()
     for (change in changes) {
         if (change.path in unsent) continue
-        when (github[change.path]) {
+        when (host[change.path]) {
             ViewedState.VIEWED -> merged[change.path] = change.newBlob
             ViewedState.DISMISSED -> if (merged[change.path].let { it == null || it == change.newBlob }) merged[change.path] = DISMISSED_BLOB
             ViewedState.UNVIEWED -> merged.remove(change.path)
@@ -146,14 +147,14 @@ fun mergeViewed(local: Map<String, String>, github: Map<String, ViewedState>, ch
 }
 
 /**
- * Folds in GitHub's answer at load; the queued ticks keep the laptop's value ([github] was read before they go again),
- * and what is left queued goes through the tick line, never from here. [github] lists every file of the PR on GitHub; a
+ * Folds in the host's answer at load; the queued ticks keep the laptop's value ([host] was read before they go again),
+ * and what is left queued goes through the tick line, never from here. [host] lists every file of the PR there; a
  * queued tick for any other path (a scope file whose change the PR undoes, or one that came in with a merge from the
  * base) has no Viewed box there, so it leaves the queue, kept here.
  */
-fun syncViewed(meta: ReviewMeta, github: Map<String, ViewedState>, changes: List<FileChange>): ReviewMeta {
-    val queued = meta.unsent.orEmpty().filterKeys { it in github }
-    return meta.copy(reviewed = mergeViewed(meta.reviewed, github, changes, queued), unsent = queued.ifEmpty { null })
+fun syncViewed(meta: ReviewMeta, host: Map<String, ViewedState>, changes: List<FileChange>): ReviewMeta {
+    val queued = meta.unsent.orEmpty().filterKeys { it in host }
+    return meta.copy(reviewed = mergeViewed(meta.reviewed, host, changes, queued), unsent = queued.ifEmpty { null })
 }
 
 /** [file]'s text, "" when it isn't text; null when there is none. One there that can't be read throws, saying [what]: never taken as missing. */
@@ -210,13 +211,17 @@ fun allViewed(viewed: Int, total: Int) = total > 0 && viewed == total
 /**
  * A started review's line in the PR list (spec/README.md, the list's table; spec/cases/list-status.json). [ticked] is
  * any tick, of any version; [headMoved] is the PR's head past the one you last reviewed; [changedSince] is how many of
- * the files you viewed the host marks changed since (null until it answers, or with no host to ask).
+ * the files you viewed the host says changed since (null until it answers, or with no host to ask); [withdrawn] is a
+ * [verdict] the host no longer counts (GitLab drops an approval when the author asks again).
  */
 data class ReviewProgress(
     val viewed: Int, val total: Int, val verdict: Verdict? = null, val headMoved: Boolean = false, val drafts: Int = 0,
-    val ticked: Boolean = viewed > 0, val changedSince: Int? = null,
+    val ticked: Boolean = viewed > 0, val changedSince: Int? = null, val withdrawn: Boolean = false,
 ) {
     private val allViewed get() = allViewed(viewed, total)
+
+    /** The verdict as the host has it now: what is said of it. */
+    val stands = verdict?.takeUnless { withdrawn }
 
     /** Whether the host is asked for [changedSince]: a moved head on a review with files viewed at the version last reviewed. */
     val asksHost get() = headMoved && viewed > 0
@@ -224,7 +229,7 @@ data class ReviewProgress(
     /** A push is news only to a review that read or posted something, and not once the host says no file you viewed changed (a rebase). */
     val newCommits get() = headMoved && (ticked || verdict != null) && !(ticked && changedSince == 0)
 
-    val done get() = !newCommits && (allViewed || verdict?.final == true)
+    val done get() = !newCommits && (allViewed || stands?.final == true)
 
     /** The detail view's button; "new commits" only when they can be offered on their own (a force-push can rewrite the commit you reviewed). */
     fun startLabel(sinceOffered: Boolean) = when {
@@ -236,16 +241,16 @@ data class ReviewProgress(
     /** The PR list's pill. */
     val label get() = when {
         newCommits -> changedSince?.takeIf { it > 0 }?.let { "🔄 ${files(it)} changed since your review" } ?: "🔄 New commits since your review"
-        allViewed -> "✓ Reviewed · ${verdict?.done ?: "$viewed of $total"}"
-        verdict != null -> "${if (done) "✓ " else ""}${verdict.done.replaceFirstChar(Char::uppercase)} · $viewed of $total viewed"
+        allViewed -> "✓ Reviewed · ${stands?.done ?: "$viewed of $total"}"
+        stands != null -> "${if (done) "✓ " else ""}${stands.done.replaceFirstChar(Char::uppercase)} · $viewed of $total viewed"
         !ticked && drafts > 0 -> "Resume · $drafts ${if (drafts == 1) "draft" else "drafts"}"
         else -> "Resume · $viewed of $total viewed"
     }
 }
 
 /**
- * How many of [viewedThen] (the files you viewed at the version you last reviewed) the host marks changed since
- * (DISMISSED: it un-marks a file once its content changes, never for a rebase). Null when the host can't say: ticks it
+ * How many of [viewedThen] (the files you viewed at the version you last reviewed) the host says changed since
+ * (DISMISSED: a file's content changed, never for a rebase alone). Null when the host can't say: ticks it
  * hasn't got yet ([unsent]), or none of [viewedThen] ticked on it at all (another login, ticks from before the sync);
  * and null rather than 0 when the PR now has files outside your review's [scope] (a new file, a narrowed scope, a
  * stacked PR's parent), so a push that only touched those is never taken for a rebase.

@@ -1,7 +1,6 @@
 package io.github.vatsarishabh22.reviewlens
 
 import io.github.vatsarishabh22.reviewlens.core.*
-import io.github.vatsarishabh22.reviewlens.ui.repoLineText
 import io.github.vatsarishabh22.reviewlens.ui.viewedTip
 import io.github.vatsarishabh22.reviewlens.services.HostViewed
 import org.junit.Assert.assertEquals
@@ -48,7 +47,6 @@ class ReviewUnitTest {
     @Test fun `GitHub keeps every word it had`() {
         val u = ReviewUnit.PR
         assertEquals(listOf("pr", "#7", "PR", "pull request", "Pull request"), listOf(u.prefix, u.ref(7), u.short, u.noun, u.heading))
-        assertEquals("Pull requests on the parent of this fork", repoLineText(Fork("me/shop", "acme/shop"), "acme/shop"))
     }
 
     @Test fun `a merge request is named by its key, with no host to ask`() {
@@ -58,7 +56,6 @@ class ReviewUnitTest {
         val saved = ReviewTarget("mr-5-1194ea87", "!5 t", 5, "h", "main", "my_team/app")
         assertEquals(listOf(ReviewUnit.MR, "!5"), listOf(saved.unit, saved.ref))
         assertEquals("a branch named like an MR is no MR", null, ReviewTarget.forBranch("origin/mr-5", "origin/main").ref)
-        assertEquals("Merge requests on this fork", repoLineText(Fork("me/shop", "acme/shop"), "me/shop", unit = ReviewUnit.MR))
     }
     @Test fun `the Viewed tooltip adds why only when the host can't take the tick`() {
         assertEquals("Mark viewed (⌥R)", viewedTip(false, null, ReviewUnit.PR, "GitHub", " (⌥R)"))

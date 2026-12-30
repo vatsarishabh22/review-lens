@@ -1,0 +1,166 @@
+{
+  "rule": "gitlab/checks",
+  "about": "An MR's `headPipeline` with its failed and cancelled jobs, as gitlab.com answered it for open MRs: only a job that must pass counts as failing, and it does while the rest still runs. A failed pipeline that lists none (a child pipeline's, a broken configuration) is one failing check.",
+  "cases": [
+    {
+      "name": "no pipeline says nothing",
+      "given": {
+        "pipeline": null
+      },
+      "expect": ""
+    },
+    {
+      "name": "a job allowed to fail is not a failing check (gitlab-org/gitlab !286663)",
+      "given": {
+        "pipeline": {
+          "status": "FAILED",
+          "jobs": {
+            "nodes": [
+              {
+                "allowFailure": true
+              },
+              {
+                "allowFailure": false
+              },
+              {
+                "allowFailure": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": "2 checks failing"
+    },
+    {
+      "name": "a job that must pass failed while others run (inkscape !8207)",
+      "given": {
+        "pipeline": {
+          "status": "RUNNING",
+          "jobs": {
+            "nodes": [
+              {
+                "allowFailure": true
+              },
+              {
+                "allowFailure": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": "1 check failing"
+    },
+    {
+      "name": "only jobs allowed to fail failed while others run (gitlab-org/gitlab !287191)",
+      "given": {
+        "pipeline": {
+          "status": "RUNNING",
+          "jobs": {
+            "nodes": [
+              {
+                "allowFailure": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": "Checks running"
+    },
+    {
+      "name": "passed with a warning (gitlab-org/gitlab !285648)",
+      "given": {
+        "pipeline": {
+          "status": "SUCCESS",
+          "jobs": {
+            "nodes": [
+              {
+                "allowFailure": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": "Checks passed"
+    },
+    {
+      "name": "a failed pipeline that lists no job (gitlab-org/cli !4623)",
+      "given": {
+        "pipeline": {
+          "status": "FAILED",
+          "jobs": {
+            "nodes": []
+          }
+        }
+      },
+      "expect": "1 check failing"
+    },
+    {
+      "name": "a failed pipeline whose listed jobs may all fail",
+      "given": {
+        "pipeline": {
+          "status": "FAILED",
+          "jobs": {
+            "nodes": [
+              {
+                "allowFailure": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": "1 check failing"
+    },
+    {
+      "name": "skipped passes (gitlab-org/gitlab !287193)",
+      "given": {
+        "pipeline": {
+          "status": "SKIPPED",
+          "jobs": {
+            "nodes": []
+          }
+        }
+      },
+      "expect": "Checks passed"
+    },
+    {
+      "name": "cancelled is failing",
+      "given": {
+        "pipeline": {
+          "status": "CANCELED",
+          "jobs": {
+            "nodes": [
+              {
+                "allowFailure": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": "1 check failing"
+    },
+    {
+      "name": "waiting on a person runs",
+      "given": {
+        "pipeline": {
+          "status": "MANUAL",
+          "jobs": {
+            "nodes": []
+          }
+        }
+      },
+      "expect": "Checks running"
+    },
+    {
+      "name": "a status GitLab adds later is never said as passed",
+      "given": {
+        "pipeline": {
+          "status": "SOMETHING_NEW",
+          "jobs": {
+            "nodes": []
+          }
+        }
+      },
+      "expect": "Checks running"
+    }
+  ]
+}

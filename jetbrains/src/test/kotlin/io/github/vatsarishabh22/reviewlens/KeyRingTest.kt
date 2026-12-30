@@ -14,6 +14,17 @@ import java.nio.file.Files
 
 /** Several accounts per server in one IDE, each repository on its own (spec/gitlab.md, Signing in, steps 3, 5 and 7). */
 class KeyRingTest {
+    @Test
+    fun `the panel is the setup page only while no account was ever this repository's and Review Lens can sign in there`() {
+        val place = Place("acme/shop", "GitLab", null); val me = InUse("gitlab.com", "me", null, emptyList(), signedIn = false)
+        val first = io.github.vatsarishabh22.reviewlens.services.Listing(emptyList(), branchesOnly = true, "GitLab", signIn = "gitlab.com", place = place)
+        val held = HeldAccount("me", listOf("glab"))
+        assertEquals("first sign-in=true, with a reason=true, no sign-in there=false, no server=false, ended=false, signed out here=false, asked which=false", mapOf(
+            "first sign-in" to first, "with a reason" to first.copy(why = "Update gh"), "no sign-in there" to first.copy(signIn = null), "no server" to first.copy(place = null),
+            "ended" to first.copy(inUse = me), "signed out here" to first.copy(signedOut = "me"), "asked which" to first.copy(question = FirstQuestion("gitlab.com", listOf(held), null)),
+        ).entries.joinToString { (k, l) -> "$k=${l.settingUp}" })
+    }
+
     private class MapVault(override val forgets: Boolean = false) : Vault {
         val map = java.util.concurrent.ConcurrentHashMap<String, String>(); var reads = 0
         override fun get(key: String): String? { reads++; return map[key] }

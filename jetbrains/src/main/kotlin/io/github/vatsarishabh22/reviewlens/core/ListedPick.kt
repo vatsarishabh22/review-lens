@@ -1,18 +1,17 @@
 package io.github.vatsarishabh22.reviewlens.core
 
-import com.google.gson.Gson
-import java.nio.file.Files
-
-/** `.git/review-lens/listed.json` (spec/README.md, Forks): the repository picked in a fork's list header, kept per checkout. */
-class ListedPick(private val git: GitClient) {
+/** `.git/review-lens/listed.json` (spec/README.md, Forks): the repository picked in a fork's menu, for each server. */
+class ListedPick(git: GitClient) {
     /** The file's shape. */
-    private class Saved(val repo: String? = null)
+    private class Saved(val repos: Map<String, String>? = null)
 
-    private val file get() = git.gitDir.resolve("review-lens/listed.json")
+    private val file = ProjectFile(git, "listed.json", "which repository you picked", Saved::class.java)
 
-    /** The picked repository's full path (`acme/shop`); null before any pick. */
-    fun repo(): String? = runCatching { Gson().fromJson(Files.readString(file), Saved::class.java)?.repo }.getOrNull()
+    /** The full path of the repository picked on [server] (`acme/shop`); null before any pick, or when it can't be read. */
+    fun repo(server: String): String? = runCatching { file.read()?.repos?.get(server.lowercase()) }.getOrNull()
 
-    /** Remembers [repo]; null forgets the pick, so gh's choice is listed again. */
-    fun pick(repo: String?) { if (repo == null) Files.deleteIfExists(file) else writeWhole(file, Gson().toJson(Saved(repo))) }
+    /** Remembers [repo] on [server]; null forgets the pick there, so gh's choice is listed again. */
+    fun pick(server: String, repo: String?) {
+        file.change { now -> Saved(now?.repos.orEmpty().let { if (repo == null) it - server.lowercase() else it + (server.lowercase() to repo) }) }
+    }
 }

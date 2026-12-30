@@ -7,7 +7,6 @@ import io.github.vatsarishabh22.reviewlens.host.github.GitHubApi
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubClient
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubKind
 import io.github.vatsarishabh22.reviewlens.host.github.GitHubRepo
-import io.github.vatsarishabh22.reviewlens.ui.repoLineText
 import io.github.vatsarishabh22.reviewlens.ui.switchRows
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -173,6 +172,122 @@ class ForkFetchTest {
         assertEquals("a review naming its own repository still reaches it", "acme/shop", ReviewHosts.onRepositoryOf(work, listing("me/shop"), target).repository)
     }
 
+    /** The project as cloned with its one remote called [name], on acme/shop itself. */
+    private fun ownRemoteCalled(name: String) {
+        git(work.root, "remote", "set-url", "origin", "git@fakehost:acme/shop"); git(work.root, "remote", "rename", "origin", name); git(work.root, "fetch", "-q", name)
+    }
+
+    /** What the list of acme/shop with its PR 7 gives. */
+    private fun listed(): ReviewTarget {
+        val one = object : ReviewHost by host { override fun openPullRequests() = OpenReviews(listOf(PullRequest(7, "t", "feat", "abc", "main", Person("a", "A")))) }
+        return ReviewTargets(work, { Pick(one) }, held = { _, _, _ -> emptyList() }).list().targets.single().target
+    }
+
+    @Test
+    fun `a project whose only remote isn't called origin is listed, fetched and refused by that remote`() {
+        ownRemoteCalled("team/up") // git allows a slash
+        val mine = listed()
+        assertEquals(listOf("pr-7-fe4abaed", null, "acme/shop", "team/up", "team/up/main", "main", "github.com"), mine.run { listOf(key, repo, origin, remote, base, baseBranch, server) })
+        assertEquals(own, session.load(mine).commits.map { it.subject })
+        assertEquals("a base the host moved keeps the remote", "team/up/release", mine.onBase("release").base)
+        git(work.root, "remote", "set-url", "team/up", "git@fakehost:me/shop")
+        assertEquals("This review is on acme/shop, but `team/up` now names me/shop: point `team/up` back to acme/shop, or exit the review",
+            assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, host, mine) }.message)
+    }
+
+    @Test
+    fun `a review stays on its own remote when origin appears later, and one saved without a name is on origin`() {
+        ownRemoteCalled("upstream")
+        val mine = listed().copy(server = "fakehost")
+        git(work.root, "remote", "add", "origin", "git@fakehost:me/shop")
+        assertEquals("the project's own is origin again", "git@fakehost:me/shop", work.originUrl())
+        fun on(server: String) = object : ReviewHost by listing("me/shop") { override val server = server }
+        assertEquals("acme/shop", ReviewHosts.onRepositoryOf(work, on("fakehost"), mine).repository)
+        assertEquals(own, ReviewSession(work) { ReviewHosts.onRepositoryOf(work, on("fakehost"), it) }.load(mine).commits.map { it.subject })
+        git(work.root, "remote", "set-url", "origin", "https://github.com/acme/shop") // a mirror on another server, the same path
+        val e = assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, on("github.com"), mine) }
+        assertEquals("This review is on fakehost, but `upstream` isn't any more: point it back there, or exit the review", e.message)
+        val parents = ReviewTarget.forPr(7, "t", "feat", "main", "acme/shop", "fakehost", unit = ReviewUnit.PR)
+        assertEquals("a parent's review too, which names no remote", "This review is on fakehost, but no remote is any more: add one there, or exit the review", assertThrows(CliException::class.java) { ReviewHosts.onRepositoryOf(work, on("github.com"), parents) }.message)
+        assertEquals("one saved before servers were goes on as it did", "acme/shop", ReviewHosts.onRepositoryOf(work, on("github.com"), mine.copy(server = null)).repository)
+        git(work.root, "remote", "set-url", "origin", "git@fakehost:me/shop")
+        assertEquals("acme/shop", ReviewHosts.repositoryOf(work, mine.copy(origin = null)))
+        assertEquals("me/shop", ReviewHosts.repositoryOf(work, ReviewTarget.forPr(7, "t", "feat", "origin/main", unit = ReviewUnit.PR)))
+        assertEquals("origin is never written, so a review saved before reads the same", null, ReviewTarget.forPr(7, "t", "feat", "origin/main", remote = "origin", unit = ReviewUnit.PR).remote)
+        assertEquals("a parent's PR is on no remote of the project", null, ReviewTarget.forPr(7, "t", "feat", "main", "acme/shop", "github.com", remote = "upstream", unit = ReviewUnit.PR).remote)
+    }
+
+    @Test
+    fun `a sign-in kept for a mirror's server is never used for the review, whatever remotes are left`() {
+        val mirror = Pick(host) // on github.com
+        val mine = target.copy(server = "gitlab.com")
+        assertEquals("the list may", true, ReviewHosts.usable(work, mirror))
+        assertEquals(false, ReviewHosts.usable(work, mirror, mine))
+        assertEquals(true, ReviewHosts.usable(work, mirror, target))
+        assertEquals("one saved before servers were", true, ReviewHosts.usable(work, mirror, mine.copy(server = null)))
+        ReviewHosts.picked[work.root] = mirror
+        val kinds = ReviewHosts.kinds; ReviewHosts.kinds = emptyList() // no real gh is asked
+        try {
+            assertSame(host, ReviewHosts.of(work, target))
+            // a call picks again, and nobody is signed in to fakehost: the mirror's isn't taken
+            assertEquals("This review is on gitlab.com, but no remote is any more: add one there, or exit the review", assertThrows(CliException::class.java) { ReviewHosts.forReview(work, mine) }.message)
+            // signed in to the review's own server: the call goes on there, not stopped by the mirror's sign-in
+            val own = object : ReviewHost by listing("me/shop") { override val server = "fakehost" }
+            ReviewHosts.kinds = listOf(object : HostKind by GitHubKind {
+                override fun claims(server: String, on: Machine) = server == "fakehost"
+                override fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?) = Pick(own)
+            })
+            ReviewHosts.picked[work.root] = mirror
+            assertEquals("acme/shop", ReviewHosts.forReview(work, target.copy(server = "fakehost")).repository)
+        } finally { ReviewHosts.kinds = kinds; ReviewHosts.picked.remove(work.root) }
+    }
+
+    @Test
+    fun `drafts on a remote not called origin stay with their PR when your fork becomes origin`() {
+        ownRemoteCalled("upstream")
+        val before = listed()
+        assertEquals("its stack parent is in the same repository", "pr-77-fe4abaed", before.keyOf(77))
+        git(work.root, "remote", "add", "origin", "git@fakehost:me/shop")
+        assertEquals("the same PR, now of the fork's parent", before.key to "acme/shop", listed().run { key to repo })
+        assertEquals("the fork's own #7 is another", "pr-7", ReviewTarget.forPr(7, "t", "feat", "origin/main", null, "github.com", "me/shop", unit = ReviewUnit.PR).key)
+    }
+
+    @Test
+    fun `a local branch called as a remote's branch is never read for it`() {
+        ownRemoteCalled("upstream")
+        git(work.root, "remote", "set-head", "upstream", "main")
+        val first = git(work.root, "rev-list", "--max-parents=0", "upstream/main")
+        git(work.root, "branch", "upstream/main", first); git(work.root, "branch", "upstream/feat", first)
+        assertEquals("the base", own, session.load(listed()).commits.map { it.subject })
+        val feat = ReviewTargets(work, { Pick(null) }, held = { _, _, _ -> emptyList() }).list().targets.also { all -> assertFalse(all.any { it.title == "main" }) }.single { it.title == "feat" }
+        assertEquals("a branch's head", own, session.load(feat.target).commits.map { it.subject })
+    }
+
+    @Test
+    fun `without a host, the branches of a remote not called origin are listed by their own names and reviewed`() {
+        ownRemoteCalled("upstream")
+        val branches = ReviewTargets(work, { Pick(null) }, held = { _, _, _ -> emptyList() }).list().targets
+        val feat = branches.single { it.title == "feat" }.target
+        assertEquals(listOf("branch-upstream_feat", "upstream/feat", "upstream/main", "upstream"), feat.run { listOf(key, head, base, remote) })
+        assertEquals("the same review once origin is the project's own", feat.key, ReviewTarget.forBranch("upstream/feat", "origin/main").key)
+        assertEquals("origin's own branch is another", "branch-feat", ReviewTarget.forBranch("origin/feat", "origin/main").key)
+        assertEquals("the base itself isn't offered", emptyList<String>(), branches.map { it.title }.filter { it == "main" })
+        assertEquals(own, session.load(feat).commits.map { it.subject })
+    }
+
+    @Test
+    fun `the project's own remote is origin, else upstream, else the first by name on a server`() {
+        fun own(vararg r: Pair<String, String>) = ownRemote(parseRemotes(r.joinToString("\n") { (n, u) -> "$n\t$u (fetch)\n$n\t$u (push)" }))?.name
+        assertEquals("origin", own("gitlab" to "git@gitlab.com:a/b.git", "origin" to "git@github.com:a/b.git"))
+        assertEquals("a local origin stays the project's own", "origin", own("gitlab" to "git@gitlab.com:a/b.git", "origin" to "/srv/b.git"))
+        assertEquals("a deploy remote sorts first", "upstream", own("heroku" to "https://git.heroku.com/app.git", "upstream" to "git@github.com:a/b.git"))
+        assertEquals("gitlab", own("work" to "git@github.com:a/b.git", "gitlab" to "https://gitlab.com/a/b.git"))
+        assertEquals("an upstream on a disk names no repository", "gitlab", own("upstream" to "/srv/b.git", "gitlab" to "https://gitlab.com/a/b.git"))
+        assertEquals("a backup on a disk is passed over", "gitlab", own("backup" to "/Volumes/usb/b.git", "gitlab" to "https://gitlab.com/a/b.git"))
+        assertEquals("backup", own("backup" to "/Volumes/usb/b.git"))
+        assertEquals(null, own())
+    }
+
     @Test
     fun `a host's list names its reviews its own way, keys and words`() {
         val gitlab = object : ReviewHost by listing("me/shop") {
@@ -205,7 +320,7 @@ class ForkFetchTest {
     @Test
     fun `offline, a review reads the stack the last list saw only when that list was of its repository`() {
         fun pr(n: Int, commits: List<String>) = PullRequest(n, "t", "b$n", commits.last(), "main", Person("a", "A"), commits = commits)
-        StackStore(work).observe(listOf(pr(6, listOf("a")), pr(7, listOf("a", "b"))), "acme/shop") // the parent's #7 sits on its #6
+        StackStore(work).observe(listOf(pr(6, listOf("a")), pr(7, listOf("a", "b"))), "github.com/acme/shop") // the parent's #7 sits on its #6
         val offline = ReviewSession(work) { throw CliException("Can't reach github.com") }
         assertEquals(StackParent(6), offline.current(target).second)
         val mine = ReviewTarget.forPr(7, "t", "feat", "origin/main", unit = ReviewUnit.PR) // origin's #7 is another PR
@@ -224,11 +339,11 @@ class ForkFetchTest {
 
     /**
      * Every combination of the order's inputs (spec/README.md, Forks), from the real functions: what gh would list, the
-     * fork lookup (a fork, one whose parent can't be read, not a fork, no answer) and your pick, to the listed repository,
-     * its header and what its switch offers (greyed rows in brackets, gh's default starred).
+     * fork lookup (a fork, one whose parent can't be read, not a fork, no answer) and your pick, to the listed repository
+     * and what the line's switch offers (greyed rows in brackets, gh's default starred).
      */
     @Test
-    fun `the listed repository, its header and its switch for every pick, gh choice and fork lookup`() {
+    fun `the listed repository and its switch for every pick, gh choice and fork lookup`() {
         val ghs = listOf("origin" to (GitHubRepo("me", "shop") to false), "marker on origin" to (GitHubRepo("me", "shop") to true),
             "upstream parent" to (GitHubRepo("acme", "shop") to true), "third" to (GitHubRepo("up", "shop") to true))
         val lookups = listOf("fork" to Result.success(Fork("me/shop", "acme/shop")), "unread" to Result.success(Fork("me/shop", null)),
@@ -237,80 +352,79 @@ class ForkFetchTest {
             for ((g, gc) in ghs) for ((l, looked) in lookups) for (pick in listOf(null, "me/shop", "Acme/Shop", "else/where")) {
                 val (repo, switch) = GitHubKind.listedOf(gc.first, gc.second, looked, pick, "me/shop")
                 val rows = switchRows(switch, repo.path)
-                val header = repoLineText(switch.fork, repo.path).takeIf { rows.isNotEmpty() }
-                add("gh=$g lookup=$l pick=$pick -> ${repo.path} | $header | ${rows.joinToString { r -> (if (r.enabled) r.name else "[${r.name}]") + if (r.forgets) "*" else "" }}")
+                add("gh=$g lookup=$l pick=$pick -> ${repo.path} | ${rows.joinToString { r -> (if (r.enabled) r.name else "[${r.name}]") + if (r.forgets) "*" else "" }}")
             }
         }
         // every row checked by hand against spec/README.md, Forks
         assertEquals(listOf(
             // gh lists origin: the parent, or your pick of the two; no lookup answer: what is listed (your pick as it is) greyed, until it answers
-            "gh=origin lookup=fork pick=null -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=origin lookup=fork pick=me/shop -> me/shop | Pull requests on this fork | acme/shop, me/shop",
-            "gh=origin lookup=fork pick=Acme/Shop -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=origin lookup=fork pick=else/where -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=origin lookup=unread pick=null -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=origin lookup=unread pick=me/shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=origin lookup=unread pick=Acme/Shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=origin lookup=unread pick=else/where -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=origin lookup=none pick=null -> me/shop | null | ",
-            "gh=origin lookup=none pick=me/shop -> me/shop | null | ",
-            "gh=origin lookup=none pick=Acme/Shop -> me/shop | null | ",
-            "gh=origin lookup=none pick=else/where -> me/shop | null | ",
-            "gh=origin lookup=failed pick=null -> me/shop | Pull requests from | [me/shop]",
-            "gh=origin lookup=failed pick=me/shop -> me/shop | Pull requests from | [me/shop]",
-            "gh=origin lookup=failed pick=Acme/Shop -> Acme/Shop | Pull requests from | [Acme/Shop]",
-            "gh=origin lookup=failed pick=else/where -> else/where | Pull requests from | [else/where]",
+            "gh=origin lookup=fork pick=null -> acme/shop | acme/shop, me/shop",
+            "gh=origin lookup=fork pick=me/shop -> me/shop | acme/shop, me/shop",
+            "gh=origin lookup=fork pick=Acme/Shop -> acme/shop | acme/shop, me/shop",
+            "gh=origin lookup=fork pick=else/where -> acme/shop | acme/shop, me/shop",
+            "gh=origin lookup=unread pick=null -> me/shop | [Its parent], me/shop",
+            "gh=origin lookup=unread pick=me/shop -> me/shop | [Its parent], me/shop",
+            "gh=origin lookup=unread pick=Acme/Shop -> me/shop | [Its parent], me/shop",
+            "gh=origin lookup=unread pick=else/where -> me/shop | [Its parent], me/shop",
+            "gh=origin lookup=none pick=null -> me/shop | ",
+            "gh=origin lookup=none pick=me/shop -> me/shop | ",
+            "gh=origin lookup=none pick=Acme/Shop -> me/shop | ",
+            "gh=origin lookup=none pick=else/where -> me/shop | ",
+            "gh=origin lookup=failed pick=null -> me/shop | [me/shop]",
+            "gh=origin lookup=failed pick=me/shop -> me/shop | [me/shop]",
+            "gh=origin lookup=failed pick=Acme/Shop -> Acme/Shop | [Acme/Shop]",
+            "gh=origin lookup=failed pick=else/where -> else/where | [else/where]",
             // a set-default naming origin keeps origin listed, under the header, so the switch reaches the parent (#8)
-            "gh=marker on origin lookup=fork pick=null -> me/shop | Pull requests on this fork | acme/shop, me/shop",
-            "gh=marker on origin lookup=fork pick=me/shop -> me/shop | Pull requests on this fork | acme/shop, me/shop",
-            "gh=marker on origin lookup=fork pick=Acme/Shop -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=marker on origin lookup=fork pick=else/where -> me/shop | Pull requests on this fork | acme/shop, me/shop",
-            "gh=marker on origin lookup=unread pick=null -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=marker on origin lookup=unread pick=me/shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=marker on origin lookup=unread pick=Acme/Shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=marker on origin lookup=unread pick=else/where -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop",
-            "gh=marker on origin lookup=none pick=null -> me/shop | null | ",
-            "gh=marker on origin lookup=none pick=me/shop -> me/shop | null | ",
-            "gh=marker on origin lookup=none pick=Acme/Shop -> me/shop | null | ",
-            "gh=marker on origin lookup=none pick=else/where -> me/shop | null | ",
-            "gh=marker on origin lookup=failed pick=null -> me/shop | Pull requests from | [me/shop]",
-            "gh=marker on origin lookup=failed pick=me/shop -> me/shop | Pull requests from | [me/shop]",
-            "gh=marker on origin lookup=failed pick=Acme/Shop -> Acme/Shop | Pull requests from | [Acme/Shop]",
-            "gh=marker on origin lookup=failed pick=else/where -> else/where | Pull requests from | [else/where]",
+            "gh=marker on origin lookup=fork pick=null -> me/shop | acme/shop, me/shop",
+            "gh=marker on origin lookup=fork pick=me/shop -> me/shop | acme/shop, me/shop",
+            "gh=marker on origin lookup=fork pick=Acme/Shop -> acme/shop | acme/shop, me/shop",
+            "gh=marker on origin lookup=fork pick=else/where -> me/shop | acme/shop, me/shop",
+            "gh=marker on origin lookup=unread pick=null -> me/shop | [Its parent], me/shop",
+            "gh=marker on origin lookup=unread pick=me/shop -> me/shop | [Its parent], me/shop",
+            "gh=marker on origin lookup=unread pick=Acme/Shop -> me/shop | [Its parent], me/shop",
+            "gh=marker on origin lookup=unread pick=else/where -> me/shop | [Its parent], me/shop",
+            "gh=marker on origin lookup=none pick=null -> me/shop | ",
+            "gh=marker on origin lookup=none pick=me/shop -> me/shop | ",
+            "gh=marker on origin lookup=none pick=Acme/Shop -> me/shop | ",
+            "gh=marker on origin lookup=none pick=else/where -> me/shop | ",
+            "gh=marker on origin lookup=failed pick=null -> me/shop | [me/shop]",
+            "gh=marker on origin lookup=failed pick=me/shop -> me/shop | [me/shop]",
+            "gh=marker on origin lookup=failed pick=Acme/Shop -> Acme/Shop | [Acme/Shop]",
+            "gh=marker on origin lookup=failed pick=else/where -> else/where | [else/where]",
             // an upstream naming the parent: gh's choice, offered as gh's default only where the parent isn't confirmed
-            "gh=upstream parent lookup=fork pick=null -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=upstream parent lookup=fork pick=me/shop -> me/shop | Pull requests on this fork | acme/shop, me/shop",
-            "gh=upstream parent lookup=fork pick=Acme/Shop -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=upstream parent lookup=fork pick=else/where -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop",
-            "gh=upstream parent lookup=unread pick=null -> acme/shop | Pull requests from | [Its parent], me/shop, acme/shop*",
-            "gh=upstream parent lookup=unread pick=me/shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop, acme/shop*",
-            "gh=upstream parent lookup=unread pick=Acme/Shop -> acme/shop | Pull requests from | [Its parent], me/shop, acme/shop*",
-            "gh=upstream parent lookup=unread pick=else/where -> acme/shop | Pull requests from | [Its parent], me/shop, acme/shop*",
-            "gh=upstream parent lookup=none pick=null -> acme/shop | null | ",
-            "gh=upstream parent lookup=none pick=me/shop -> me/shop | null | ",
-            "gh=upstream parent lookup=none pick=Acme/Shop -> acme/shop | null | ",
-            "gh=upstream parent lookup=none pick=else/where -> acme/shop | null | ",
-            "gh=upstream parent lookup=failed pick=null -> acme/shop | Pull requests from | [acme/shop]",
-            "gh=upstream parent lookup=failed pick=me/shop -> me/shop | Pull requests from | [me/shop], acme/shop*",
-            "gh=upstream parent lookup=failed pick=Acme/Shop -> Acme/Shop | Pull requests from | [Acme/Shop]",
-            "gh=upstream parent lookup=failed pick=else/where -> else/where | Pull requests from | [else/where], acme/shop*",
+            "gh=upstream parent lookup=fork pick=null -> acme/shop | acme/shop, me/shop",
+            "gh=upstream parent lookup=fork pick=me/shop -> me/shop | acme/shop, me/shop",
+            "gh=upstream parent lookup=fork pick=Acme/Shop -> acme/shop | acme/shop, me/shop",
+            "gh=upstream parent lookup=fork pick=else/where -> acme/shop | acme/shop, me/shop",
+            "gh=upstream parent lookup=unread pick=null -> acme/shop | [Its parent], me/shop, acme/shop*",
+            "gh=upstream parent lookup=unread pick=me/shop -> me/shop | [Its parent], me/shop, acme/shop*",
+            "gh=upstream parent lookup=unread pick=Acme/Shop -> acme/shop | [Its parent], me/shop, acme/shop*",
+            "gh=upstream parent lookup=unread pick=else/where -> acme/shop | [Its parent], me/shop, acme/shop*",
+            "gh=upstream parent lookup=none pick=null -> acme/shop | ",
+            "gh=upstream parent lookup=none pick=me/shop -> me/shop | ",
+            "gh=upstream parent lookup=none pick=Acme/Shop -> acme/shop | ",
+            "gh=upstream parent lookup=none pick=else/where -> acme/shop | ",
+            "gh=upstream parent lookup=failed pick=null -> acme/shop | [acme/shop]",
+            "gh=upstream parent lookup=failed pick=me/shop -> me/shop | [me/shop], acme/shop*",
+            "gh=upstream parent lookup=failed pick=Acme/Shop -> Acme/Shop | [Acme/Shop]",
+            "gh=upstream parent lookup=failed pick=else/where -> else/where | [else/where], acme/shop*",
             // gh's choice of a third repository: offered beside the two, ticked when listed, and forgetting your pick
-            "gh=third lookup=fork pick=null -> up/shop | Pull requests from | acme/shop, me/shop, up/shop*",
-            "gh=third lookup=fork pick=me/shop -> me/shop | Pull requests on this fork | acme/shop, me/shop, up/shop*",
-            "gh=third lookup=fork pick=Acme/Shop -> acme/shop | Pull requests on the parent of this fork | acme/shop, me/shop, up/shop*",
-            "gh=third lookup=fork pick=else/where -> up/shop | Pull requests from | acme/shop, me/shop, up/shop*",
-            "gh=third lookup=unread pick=null -> up/shop | Pull requests from | [Its parent], me/shop, up/shop*",
-            "gh=third lookup=unread pick=me/shop -> me/shop | Pull requests on this fork · its parent can't be read | [Its parent], me/shop, up/shop*",
-            "gh=third lookup=unread pick=Acme/Shop -> up/shop | Pull requests from | [Its parent], me/shop, up/shop*",
-            "gh=third lookup=unread pick=else/where -> up/shop | Pull requests from | [Its parent], me/shop, up/shop*",
-            "gh=third lookup=none pick=null -> up/shop | null | ",
-            "gh=third lookup=none pick=me/shop -> me/shop | null | ",
-            "gh=third lookup=none pick=Acme/Shop -> up/shop | null | ",
-            "gh=third lookup=none pick=else/where -> up/shop | null | ",
-            "gh=third lookup=failed pick=null -> up/shop | Pull requests from | [up/shop]",
-            "gh=third lookup=failed pick=me/shop -> me/shop | Pull requests from | [me/shop], up/shop*",
-            "gh=third lookup=failed pick=Acme/Shop -> Acme/Shop | Pull requests from | [Acme/Shop], up/shop*",
-            "gh=third lookup=failed pick=else/where -> else/where | Pull requests from | [else/where], up/shop*",
+            "gh=third lookup=fork pick=null -> up/shop | acme/shop, me/shop, up/shop*",
+            "gh=third lookup=fork pick=me/shop -> me/shop | acme/shop, me/shop, up/shop*",
+            "gh=third lookup=fork pick=Acme/Shop -> acme/shop | acme/shop, me/shop, up/shop*",
+            "gh=third lookup=fork pick=else/where -> up/shop | acme/shop, me/shop, up/shop*",
+            "gh=third lookup=unread pick=null -> up/shop | [Its parent], me/shop, up/shop*",
+            "gh=third lookup=unread pick=me/shop -> me/shop | [Its parent], me/shop, up/shop*",
+            "gh=third lookup=unread pick=Acme/Shop -> up/shop | [Its parent], me/shop, up/shop*",
+            "gh=third lookup=unread pick=else/where -> up/shop | [Its parent], me/shop, up/shop*",
+            "gh=third lookup=none pick=null -> up/shop | ",
+            "gh=third lookup=none pick=me/shop -> me/shop | ",
+            "gh=third lookup=none pick=Acme/Shop -> up/shop | ",
+            "gh=third lookup=none pick=else/where -> up/shop | ",
+            "gh=third lookup=failed pick=null -> up/shop | [up/shop]",
+            "gh=third lookup=failed pick=me/shop -> me/shop | [me/shop], up/shop*",
+            "gh=third lookup=failed pick=Acme/Shop -> Acme/Shop | [Acme/Shop], up/shop*",
+            "gh=third lookup=failed pick=else/where -> else/where | [else/where], up/shop*",
         ), table)
     }
 
@@ -347,19 +461,20 @@ class ForkFetchTest {
     }
 
     @Test
-    fun `the header names the listed repository, and the pick is kept for the checkout`() {
-        assertEquals("Pull requests on the parent of this fork", repoLineText(Fork("me/shop", "acme/shop"), "Acme/Shop"))
-        assertEquals("Pull requests on this fork", repoLineText(Fork("me/shop", "acme/shop"), "me/shop"))
-        assertEquals("Pull requests on this fork · its parent can't be read", repoLineText(Fork("me/shop", null), "me/shop"))
-        assertEquals("gh's choice of a third repository: named, not claimed, the switch there", "Pull requests from", repoLineText(Fork("me/shop", null), "up/shop"))
-        assertEquals("branches stand in: no claim on them, the switch stays", "Pull requests from", repoLineText(Fork("me/shop", "acme/shop"), "acme/shop", branchesOnly = true))
-        assertEquals(null, ListedPick(work).repo())
-        ListedPick(work).pick("me/shop")
-        assertEquals("me/shop", ListedPick(work).repo())
+    fun `gh's choice of a third repository is offered in gh's words`() {
+        val (repo, switch) = GitHubKind.listedOf(GitHubRepo("up", "shop"), true, Result.success(Fork("me/shop", "acme/shop")), null, "me/shop")
+        assertEquals("up/shop | gh's default (gh repo set-default) | gh's default", switchRows(switch, repo.path).single { it.forgets }.let { "${it.repo} | ${it.note} | ${it.default?.name}" })
+    }
+
+    @Test
+    fun `the pick is kept for the checkout`() {
+        assertEquals(null, ListedPick(work).repo("github.com"))
+        ListedPick(work).pick("github.com", "me/shop")
+        assertEquals("me/shop", ListedPick(work).repo("github.com"))
         val listing = ReviewTargets(work, { Pick(host, switch = Switch(Fork("me/shop", "acme/shop"))) }, held = { _, _, _ -> emptyList() }).list()
         assertEquals(Fork("me/shop", "acme/shop") to "acme/shop", listing.switch.fork to listing.listed)
-        ListedPick(work).pick(null)
-        assertEquals("gh's default forgets the pick", null, ListedPick(work).repo())
+        ListedPick(work).pick("github.com", null)
+        assertEquals("gh's default forgets the pick", null, ListedPick(work).repo("github.com"))
     }
 
     @Test

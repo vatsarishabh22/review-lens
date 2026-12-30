@@ -5,11 +5,11 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import io.github.vatsarishabh22.reviewlens.core.CliException
 import io.github.vatsarishabh22.reviewlens.core.TokenSource
-import io.github.vatsarishabh22.reviewlens.core.waited
 import io.github.vatsarishabh22.reviewlens.host.http.HostDialect
 import io.github.vatsarishabh22.reviewlens.host.http.HostHttp
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 
 /**
@@ -65,23 +65,14 @@ class GitHubApi(
      * Every page of a GraphQL [query] whose [connection] (a path in `data`, like `repository.pullRequest.files`) has
      * `pageInfo{hasNextPage endCursor}` and takes `$endCursor`, all within one [timeoutMs] (spec rule 7: one read).
      */
-    fun pages(query: String, variables: Map<String, Any?>, connection: String, timeoutMs: Int): List<JsonObject> {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        val pages = mutableListOf<JsonObject>()
-        var cursor: String? = null
-        do {
-            val left = ((deadline - System.nanoTime()) / 1_000_000).toInt()
-            if (left <= 0) throw transport.stopped("GitHub didn't answer in ${waited(timeoutMs)}")
-            val data = graphql(graphqlBody(query, variables + ("endCursor" to cursor)), timeoutMs, left)
-            pages += data
-            val info = data.at(connection)?.getAsJsonObject("pageInfo")
-            cursor = info?.get("endCursor")?.takeUnless { it.isJsonNull }?.asString
-        } while (info?.get("hasNextPage")?.asBoolean == true && cursor != null)
-        return pages
-    }
+    fun pages(query: String, variables: Map<String, Any?>, connection: String, timeoutMs: Int): List<JsonObject> =
+        transport.pages(timeoutMs, { it.at(connection)?.getAsJsonObject("pageInfo") }) { after, left -> graphql(graphqlBody(query, variables + ("endCursor" to after)), timeoutMs, left) }
 
     /** A REST read, [path] under the API root (`repos/acme/shop/compare/a...b`). */
-    fun get(path: String, timeoutMs: Int): JsonElement = transport.send(HttpRequest.newBuilder(URI("$rest/$path")).GET(), timeoutMs)
+    fun get(path: String, timeoutMs: Int, headers: (HttpHeaders) -> Unit = {}): JsonElement = transport.send(HttpRequest.newBuilder(URI("$rest/$path")).GET(), timeoutMs, headers = headers)
+
+    /** Whether [repository] (`acme/shop`) has no commit: GitHub answers 409 then (measured). */
+    fun isEmpty(repository: String, timeoutMs: Int): Boolean = try { get("repos/$repository/commits?per_page=1", timeoutMs); false } catch (e: CliException) { if (e.status == 409) true else throw e }
 }
 
 /** GitHub's headers and refusal words on the shared transport. */

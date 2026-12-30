@@ -1,13 +1,13 @@
 {
   "seen": {
-    "acme/shop": {
+    "github.com/acme/shop": {
       "4": {
         "number": 3,
         "head": "b6b52f2e82049c4ed9984a0296eda9bdc2188f88",
         "onBranch": false
       }
     },
-    "me/shop": {
+    "github.com/me/shop": {
       "2": {
         "number": 1,
         "head": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
@@ -16,7 +16,7 @@
     }
   },
   "counts": {
-    "acme/shop": {
+    "github.com/acme/shop": {
       "b6b52f2e82049c4ed9984a0296eda9bdc2188f88..d2abd608faa7b1a3392b6b71e7b72a19a04fe867": 1
     }
   }

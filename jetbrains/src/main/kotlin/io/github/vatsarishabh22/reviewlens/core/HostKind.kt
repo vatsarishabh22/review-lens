@@ -32,7 +32,13 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
                 /** Whom you signed out as in this checkout ([AccountFile.signedOut]): no account is used, nobody was asked. */
                 val signedOut: String? = null,
                 /** What a list's first open asks, known once read ([FirstQuestion]); with no [host], asked before any account was used. */
-                val question: Lazy<FirstQuestion?>? = null) {
+                val question: Lazy<FirstQuestion?>? = null,
+                /** For a list, the websites there are to choose from; null with one. Not answered: asked before any account was used. */
+                val websites: Websites? = null,
+                /** On a company's own server, what it runs, known or to be asked, or the public website it is that no kind works with; null on a public one of theirs. */
+                val runs: ServerRuns? = null,
+                /** For a list of a project with no remote: how far connecting it has come, and once an account is known there, what [finder] finds with it, in [host]'s place. */
+                val unlinked: Unlinked? = null, val finder: RepositoryFinder? = null) {
     /** Why a call finds no host, in the words the list would use. */
     val said: String? get() = why ?: notice
 
@@ -56,7 +62,7 @@ data class Pick(val host: ReviewHost?, val why: String? = null, val switch: Swit
 
 /**
  * One kind of code host (GitHub, GitLab): the picker asks each registered kind in turn whether it [claims] origin's
- * server, and the first that does [connect]s the checkout (spec/gitlab.md, Picking the host).
+ * server, and the one that does [connect]s the checkout (spec/gitlab.md, Picking the host).
  */
 interface HostKind {
     /** What this kind of host calls one review (`#7` pull request, `!5` merge request). */
@@ -65,13 +71,29 @@ interface HostKind {
     /** The host's name in the UI's words ("GitHub", "GitLab"), the same as its [ReviewHost.name]. */
     val name: String
 
-    /** Whether [server] (origin's host, an SSH alias resolved) is this kind's, as the CLIs [on] the project's computer know it. */
+    /** Its mark before the repository's name. */
+    val badge: HostBadge
+
+    /** Whether [server] (origin's host, an SSH alias resolved) is surely this kind's, as the CLIs [on] the project's computer know it: never a guess, as the UI says so. */
     fun claims(server: String, on: Machine): Boolean
+
+    /** Its name on a company's own server, where that is another product. */
+    val serverName: String get() = name
+
+    /** How a company's server is told to be this kind's, signed out; null: only you or a CLI can say. */
+    val sign: ServerSign? get() = null
+
+    /** How a company's server of this kind takes a pasted token; null: the CLI's sign-in only. */
+    val tokens: PersonalTokens? get() = null
+
+    /** The page on [server] that makes a new repository, [name] filled in where it takes one; null: none known, so none is offered. */
+    fun newRepository(server: String, name: String): NewPage? = null
 
     /**
      * The host for [git] on [server], whose [remotes] are the ones on that server: the account's token, the repository
      * every call names, and for a [list] the one it lists and its header's switch, as the [remembered] account (spec/gitlab.md,
      * Signing in, step 7; null while none is) through the sign-in [via] names (null: any). No account: a [Pick] without a host.
+     * With no [remotes], a project not connected yet: a [Pick.finder] in the host's place.
      */
     fun connect(git: GitClient, server: String, remotes: List<Remote>, list: Boolean, remembered: String?, via: String?): Pick
 
@@ -80,7 +102,28 @@ interface HostKind {
      * Signing in, step 7); none when it can't tell offline.
      */
     fun held(server: String, on: Machine): List<HeldAccount> = emptyList()
+
+    /** Those of [held] a first open counts, [env] being the project's computer's variables: all, unless one there overrules the CLI's accounts. */
+    fun counted(server: String, held: List<HeldAccount>, env: (String) -> String?): List<HeldAccount> = held
+
+    /** The other names its servers answer SSH under (port 443), each with the server it is; every kind is asked, before one [claims]. */
+    val sshNames: Map<String, String> get() = emptyMap()
+
+    /** How git names an account of this kind (spec/gitlab.md, Picking the host, steps 2 and 3); null: git isn't asked. */
+    val gitLogin: GitLogin? get() = null
+
+    /** How this kind's tokens start: such a word is never shown as an account's name, on any kind's server. */
+    val tokenStart: Regex? get() = null
+
+    /** Review Lens's own app on the one server of this kind it signs in to; null: the CLI's sign-in only. */
+    val signInApp: SignInApp? get() = null
 }
+
+/** This kind's [HostKind.signInApp] when it is [server]'s. */
+fun HostKind.appOn(server: String): SignInApp? = signInApp?.takeIf { it.server == server }
+
+/** A login's whole [shape] on a kind of host, and the [greeting] ssh gets there, its first group the account's name. */
+class GitLogin(val shape: Regex, val greeting: Regex)
 
 /** An account [login] that can be picked in "Reviewing as", and the sign-ins holding it ("Review Lens", "gh"). */
 data class HeldAccount(val login: String, val from: List<String>) {

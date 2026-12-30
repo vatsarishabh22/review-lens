@@ -66,7 +66,7 @@ class SpecCasesTest(private val rule: String) {
                 tree(savedPicks(ScopeRange(g.str("from")!!, g.str("to")!!), g.str("label")!!, all).map { all[it].sha })
             },
             "list-status" to { g ->
-                val p = ReviewProgress(g["viewed"].asInt, g["total"].asInt, g.str("verdict")?.let(Verdict::valueOf), g["headMoved"].asBoolean, g["drafts"].asInt, g["ticked"].asBoolean, g["changedSince"]?.takeUnless { it.isJsonNull }?.asInt)
+                val p = ReviewProgress(g["viewed"].asInt, g["total"].asInt, g.str("verdict")?.let(Verdict::valueOf), g["headMoved"].asBoolean, g["drafts"].asInt, g["ticked"].asBoolean, g["changedSince"]?.takeUnless { it.isJsonNull }?.asInt, withdrawn = g["withdrawn"]?.asBoolean == true)
                 JsonObject().apply { addProperty("label", p.label); addProperty("button", p.startLabel(g["sinceOffered"].asBoolean)); addProperty("done", p.done) }
             },
             "stack-parent" to { g ->
@@ -89,6 +89,18 @@ class SpecCasesTest(private val rule: String) {
                 val scope = g.changes("changes")
                 JsonObject().apply { add("comments", tree(toPost(drafts, scope).map { it.body })); add("replies", tree(repliesToPost(drafts, threads).map { it.body })) }
             },
+            "finish-settled" to { g ->
+                val threads = g["threads"].asJsonArray.map { it.asJsonObject }.map { t -> thread(t.str("id")!!).copy(path = t.str("path")!!, comments = t["comments"].asJsonArray.map { GSON.fromJson(it, ThreadComment::class.java) }) }
+                val sent = GSON.fromJson(g["sent"], Array<Draft>::class.java).toList()
+                val review = ReviewMeta(ReviewTarget("pr-1", "t", 1, "h", "main"), ScopeRange("a", "b"), "All", drafts = sent, uncertain = Unsettled(null, sent, g["known"].asJsonArray.map { it.asString }, g.str("summary")))
+                val (after, said) = review.settled(threads, g["final"].asBoolean)
+                after.uncertain?.takeIf { it.sent.isNotEmpty() }?.let { assertEquals("a second read of the same settles no other", emptyList<Draft>(), it.landed(threads).first) }
+                assertEquals("each posted one is marked once", said.posted.map { it.body }.sorted(), after.drafts!!.filter { it.posted }.map { it.body }.sorted())
+                JsonObject().apply {
+                    add("posted", tree(said.posted.map { it.body })); add("again", tree(said.again.map { it.body }))
+                    add("still", after.uncertain?.let { u -> tree(linkedMapOf("sent" to u.sent.map { it.body }) + u.summary?.let { mapOf("summary" to it) }.orEmpty()) } ?: JsonNull.INSTANCE)
+                }
+            },
             "state-key" to { g ->
                 val unit = if (g.has("mr")) ReviewUnit.MR else ReviewUnit.PR
                 tree((g["pr"] ?: g["mr"])?.let { ReviewTarget.forPr(it.asInt, "t", "h", "origin/main", g.str("repo"), g.str("host"), unit = unit).key } ?: ReviewTarget.forBranch(g.str("branch")!!, "origin/main").key)
@@ -107,20 +119,25 @@ class SpecCasesTest(private val rule: String) {
                 }
             },
             "suggestion" to { g ->
-                tree(bodyParts(g.str("body")!!).map { part -> when (part) { is BodyPart.Text -> mapOf("text" to part.markdown); is BodyPart.Suggestion -> mapOf("suggestion" to part.lines) } })
+                tree(bodyParts(g.str("body")!!).map { part -> when (part) { is BodyPart.Text -> mapOf("text" to part.markdown); is BodyPart.Suggestion -> mapOf("suggestion" to part.lines) + part.reach?.let { (up, down) -> mapOf("above" to up, "below" to down) }.orEmpty() } })
             },
             "github/viewed-answer" to { g ->
                 parseViewedStates(g["pages"].asJsonArray.map { it.asJsonObject }).let { s -> JsonObject().apply { addProperty("pullRequestId", s.pullRequestId); add("files", tree(s.files.mapValues { it.value.name })) } }
             },
             "github/refusal" to { g -> tree(githubRefusal(g.str("body")!!)) },
             "github/checks" to { g -> tree(summarizeChecks(g["contexts"].asJsonArray).text) },
+            "gitlab/checks" to { g -> tree(parsePipeline(JsonObject().apply { add("project", JsonObject().apply { add("mergeRequest", JsonObject().apply { add("headPipeline", g["pipeline"]) }) }) }).text) },
             "gitlab/list-answer" to { g ->
                 fun data(key: String) = g[key]?.takeIf { it.isJsonObject }?.asJsonObject
                 runCatching { gitlabList(data("list")!!, data("commits"), data("counts"), data("reviewers")) }.fold({ read ->
                     PRETTY.toJsonTree(linkedMapOf("viewer" to read.viewer, "reviews" to read.items.map { linkedMapOf("number" to it.number, "title" to it.title, "head" to it.head, "headSha" to it.headSha, "base" to it.base,
                         "author" to it.author.login, "name" to it.author.name, "requested" to it.requested, "commits" to it.commits,
-                        "additions" to it.additions, "deletions" to it.deletions, "changedFiles" to it.changedFiles, "fromFork" to it.fromFork) }))
+                        "additions" to it.additions, "deletions" to it.deletions, "changedFiles" to it.changedFiles, "fromFork" to it.fromFork) + it.approved?.let { yes -> mapOf("approved" to yes) }.orEmpty() }))
                 }, { JsonObject().apply { addProperty("refused", it.message) } })
+            },
+            "gitlab/comment-draft" to { g ->
+                val c = Draft(g.str("path")!!, g["line"].asInt, "", g.str("body")!!, startLine = g["startLine"]?.asInt)
+                tree(commentBody(c, Push("b1", "s1", "h1"), parseChangedLines(g.str("diff")!!)[c.path]))
             },
             "gitlab/refusal" to { g -> tree(gitlabRefusal(g.str("body")!!)) },
         )
