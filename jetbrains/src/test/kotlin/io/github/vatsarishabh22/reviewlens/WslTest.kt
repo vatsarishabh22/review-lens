@@ -28,6 +28,24 @@ class WslTest : BasePlatformTestCase() {
         ApplicationManager.getApplication().replaceService(type, shipped, testRootDisposable)
     }
 
+    private var steps = 0
+    private val began = System.nanoTime()
+
+    /** Its CI log shows this as it runs: how far it is, and what it waits for if it hangs. 27 steps: 13 answers twice, and the project opened between. */
+    private fun say(now: String) {
+        val esc = "\u001b["; val spent = (System.nanoTime() - began) / 1_000_000_000; val full = steps * 30 / 27
+        println("${esc}42m${" ".repeat(full)}${esc}100m${" ".repeat(30 - full)}${esc}0m ${esc}1m${"%3d".format(steps * 100 / 27)}%${esc}0m | step $steps of 27 | ${spent / 60}m ${"%02d".format(spent % 60)}s | ${esc}36m$now${esc}0m")
+    }
+
+    override fun setUp() { if (System.getenv("REVIEW_LENS_WSL") != null) endIfHung(); super.setUp() }
+
+    /** Once hung for its job's whole 45 minutes with nothing said: after 8 (it takes about half of one), where every thread stands, and the end. */
+    private fun endIfHung() = kotlin.concurrent.thread(isDaemon = true) {
+        Thread.sleep(8 * 60_000L); say("hung: every thread")
+        Thread.getAllStackTraces().forEach { (t, at) -> println("\n${t.name} ${t.state}\n" + at.joinToString("\n") { "    $it" }) }
+        System.out.flush(); Runtime.getRuntime().halt(1)
+    }
+
     private fun answers(home: Path): String {
         val shop = home.resolve("shop"); val on = GitClient(shop).machine
         val said = linkedMapOf<String, () -> Any?>(
@@ -45,7 +63,7 @@ class WslTest : BasePlatformTestCase() {
             "a review, work parked and back" to { review(GitClient(shop)) + " mine=${Files.exists(shop.resolve("mine.txt"))}" },
             "a review in a worktree" to { review(GitClient(home.resolve("tree"))) },
         )
-        return said.map { (what, ask) -> "$what: ${runCatching(ask).getOrElse { "FAILED $it" }}" }.joinToString("\n")
+        return said.map { (what, ask) -> say("asking: $what"); "$what: ${runCatching(ask).getOrElse { "FAILED $it" }}".also { steps++ } }.joinToString("\n")
     }
 
     private fun review(git: GitClient): String {
@@ -76,7 +94,7 @@ class WslTest : BasePlatformTestCase() {
             a review in a worktree: review/branch-feat two saved=true NOTHING_TO_RESTORE true
         """.trimIndent()
         assertEquals(wanted, answers(home))
-        PlatformTestUtil.loadAndOpenProject(home.resolve("shop"), testRootDisposable)
-        assertEquals("its project open", wanted, answers(home))
+        say("opening the project"); PlatformTestUtil.loadAndOpenProject(home.resolve("shop"), testRootDisposable); steps++
+        assertEquals("its project open", wanted, answers(home)); say("finished")
     }
 }

@@ -214,6 +214,12 @@ class LostRaceTest : BasePlatformTestCase() {
     private val target = ReviewTarget.forPr(next.incrementAndGet(), "t", "pr", "main", unit = ReviewUnit.PR)
     private lateinit var head: String
 
+    /** CI on Windows runs this class in parts, side by side (`TEST_PART`, "2 of 3"): a test's name puts it in exactly one. */
+    override fun run(result: junit.framework.TestResult) {
+        val (part, of) = Regex("""(\d+) of (\d+)""").matchEntire(System.getenv("TEST_PART").orEmpty())?.destructured ?: return super.run(result)
+        if (Math.floorMod(name.hashCode(), of.toInt()) == part.toInt() - 1) super.run(result)
+    }
+
     override fun setUp() {
         super.setUp()
         sh("init", "-q", "-b", "main"); sh("remote", "add", "origin", "git@github.com:acme/shop.git"); sh("config", "core.sshCommand", "ssh -F /dev/null -o ProxyCommand=false") // no fetch ever leaves the machine
