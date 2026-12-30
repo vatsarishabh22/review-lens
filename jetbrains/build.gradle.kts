@@ -1,5 +1,6 @@
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel
 import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
@@ -105,6 +106,8 @@ intellijPlatform {
     pluginConfiguration { ideaVersion { sinceBuild = "261" } }
     // JetBrains' compatibility check, against the IDEs the README promises
     pluginVerification {
+        // its defaults, and deprecated calls: 0.2.0 went out with one, as the check only warned
+        failureLevel = listOf(FailureLevel.COMPATIBILITY_PROBLEMS, FailureLevel.INTERNAL_API_USAGES, FailureLevel.OVERRIDE_ONLY_API_USAGES, FailureLevel.DEPRECATED_API_USAGES)
         // verifyIdes in gradle.properties; CI runs one per job (-PverifyIdes=IU:2026.2.3), since all of them overflow a runner's disk
         ides {
             providers.gradleProperty("verifyIdes").get().split(",").forEach {

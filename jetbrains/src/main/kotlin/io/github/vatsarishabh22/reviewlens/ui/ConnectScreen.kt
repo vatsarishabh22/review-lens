@@ -10,6 +10,7 @@ import com.intellij.ui.RoundedLineBorder
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -221,7 +222,7 @@ class ConnectScreen(
             g2.fillOval(0, 0, s, s)
             g2.color = if (bad) ReviewColors.reviewLine else ReviewColors.accent
             val dash = floatArrayOf(JBUI.scale(4).toFloat(), JBUI.scale(3).toFloat())
-            g2.stroke = if (bad) BasicStroke(JBUI.scale(1.5f)) else BasicStroke(JBUI.scale(1.5f), BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, dash, 0f)
+            g2.stroke = if (bad) BasicStroke(JBUIScale.scale(1.5f)) else BasicStroke(JBUIScale.scale(1.5f), BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, dash, 0f)
             g2.drawOval(0, 0, s, s)
             centred(g2, if (bad) "!" else "+", s, s * 0.42f, if (bad) ReviewColors.warn else ReviewColors.accent)
         }
